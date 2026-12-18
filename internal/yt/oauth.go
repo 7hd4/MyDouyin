@@ -437,7 +437,11 @@ func (c *Client) postTVWithToken(ctx context.Context, path string, body map[stri
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Cookie", consentCookie)
 
-		resp, err := c.http.Do(req)
+		// OAuth belongs only to this exact API request. Do not forward it to a
+		// redirect, even one targeting a sibling YouTube host or a watch page.
+		hc := *c.http
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		resp, err := hc.Do(req)
 		if err != nil {
 			return 0, nil, err
 		}

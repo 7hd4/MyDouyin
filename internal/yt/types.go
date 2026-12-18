@@ -200,6 +200,7 @@ type WatchSession struct {
 	ServerABRURL    string
 	UstreamerConfig []byte
 	HLSManifestURL  string
+	LiveTV          bool // Live player response from the authorized TV client.
 	Formats         []Format
 	Subtitles       []SubtitleTrack
 	ClientVersion   string

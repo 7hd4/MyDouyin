@@ -861,6 +861,7 @@ func (a *app) ytLogout() {
 			y.signedIn = false
 			y.account = yt.Account{}
 			y.accountOpen = false
+			a.liveReloadPlatformCells("youtube")
 			y.subs.reset()
 			y.subsFilter = ytSubsFilter{}
 			for _, ml := range y.mineLists {

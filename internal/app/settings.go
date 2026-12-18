@@ -2627,7 +2627,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 
 	case modeLive:
 		a.settingsModeCard(s, modeLive, "聚合直播（MyLive）", isCurrent, false, func() {
-			s.row("四平台直播状态", a.liveAccountsSummary(), func() {
+			s.row("五平台直播状态", a.liveAccountsSummary(), func() {
 				if ui.Button(c.Key("live-manage-auth"), tl("管理直播登录")).Clicked() {
 					a.settingsOpen = false
 					a.switchMode(modeLive)
@@ -3651,13 +3651,14 @@ func (a *app) liveAccountsSummary() string {
 	douyuIn := a.ml != nil && a.livePlatformLoggedIn(a.ml, livepkg.PlatformDouyu)
 	biliIn := a.bili != nil && (a.bili.signedIn || (a.bili.svc != nil && a.bili.svc.LoggedIn()))
 	dyIn, _ := a.douyinAccountState()
+	ytIn := a.yt != nil && a.yt.svc != nil && a.yt.svc.HasSession()
 	n := 0
-	for _, ok := range []bool{huyaIn, douyuIn, biliIn, dyIn} {
+	for _, ok := range []bool{huyaIn, douyuIn, biliIn, dyIn, ytIn} {
 		if ok {
 			n++
 		}
 	}
-	return fmt.Sprintf("虎牙 / 斗鱼 / B站 / 抖音 · 已登录 %d / 4 平台", n)
+	return fmt.Sprintf("虎牙 / 斗鱼 / B站 / 抖音 / YouTube · 已登录 %d / 5 平台", n)
 }
 
 // allAccountsRows lists all platform accounts in one place under 频道与账号.

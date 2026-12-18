@@ -910,6 +910,10 @@ func (a *app) view(c *ui.Context) {
 		a.ytVerifyDialog(c)
 		a.ytDownloadDialogs(c)
 	}
+	if a.mode == modeLive {
+		a.ytLoginDialog(c)
+		a.ytAccountDialog(c)
+	}
 	if a.mode == modeRenren {
 		a.rrLoginDialog(c)
 		a.rrAccountDialog(c)
