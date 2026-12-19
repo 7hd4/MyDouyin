@@ -718,6 +718,8 @@ type app struct {
 	rightClick, middleClick pictureAction
 	rightClickFullScreen    bool
 	stageWheel              stageWheel // 播放画面鼠标滚轮 over 抖音's and TikTok's picture (#972)
+	stageClock              stageClock // 播放画面时间显示 (#1077)
+	stageClockLeft          bool       // its 时间显示位置 is 左上角
 
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 

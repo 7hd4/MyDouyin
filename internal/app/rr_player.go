@@ -1919,6 +1919,7 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		a.rrStageStatusOverlay(c, rp)
 		a.boostBadge(c)
 		a.stageIndicator(c)
+		a.drawStageClock(c, a.fullScreen(), alpha)
 		subBottom := onOff(wantControls, float32(78), 28)
 		a.syncAndDrawAISubtitle(c, "rr", rp.aiSubSource(), at, rp.paused, false, subBottom, bounds.H)
 

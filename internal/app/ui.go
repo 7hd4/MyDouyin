@@ -2521,6 +2521,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		a.boostBadge(c)
 		a.stageIndicator(c)
+		a.drawStageClock(c, a.fullScreen(), alpha)
 	})
 }
 

@@ -750,6 +750,18 @@ var enTextSettings = map[string]string{
 	"竖屏宽屏三栏布局开关": "Three columns for portrait videos toggle",
 	"左栏宽度分隔条":    "Left column width divider",
 
+	// 播放画面时间显示 (#1077)
+	"播放画面时间显示": "Clock on the video",
+	"在播放画面上角显示当前时间（时:分），不挡画面点击；全屏时看时间无需退出全屏": "Shows the time (hours:minutes) in a top corner of the video without taking its clicks, so you can see it without leaving full screen",
+	"播放画面时间显示选择": "Clock on the video",
+	"仅全屏显示":      "In full screen only",
+	"始终显示":       "Always",
+	"时间显示位置":     "Clock position",
+	"控制栏显示时自动下移，避开返回键与窗口按钮": "Moves down while the controls show, clear of the back and window buttons",
+	"时间显示位置选择": "Clock position",
+	"右上角":      "Top right",
+	"左上角":      "Top left",
+
 	// Ctrl + 鼠标滚轮缩放界面 (#965)
 	"允许 Ctrl + 鼠标滚轮缩放界面": "Ctrl + mouse wheel zooms the interface",
 	"按住 Ctrl（macOS 上 Ctrl 或 ⌘）滚动滚轮放大或缩小界面，右上角短暂显示百分比，Ctrl + 0（macOS ⌘0）恢复 100%；开启后这个组合键不再翻页、切视频、调音量或缩放视频画面": "Hold Ctrl (Ctrl or ⌘ on macOS) and turn the wheel to zoom the interface in or out; the top right corner shows the percentage briefly, and Ctrl + 0 (⌘0 on macOS) goes back to 100%. Turned on, this combination no longer scrolls, switches videos, changes the volume or zooms the video picture",

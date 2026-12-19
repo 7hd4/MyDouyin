@@ -2558,6 +2558,9 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 				a.liveCellHeaderContent(c, l, slotIdx, paneKey, true, head.Bounds().W)
 			})
 		}
+		if inFullScreen || slotIdx == l.focusedSlot { // one clock for the grid, on the room in focus
+			a.drawStageClock(c, inFullScreen, alpha)
+		}
 
 		// The bar, as the other players': at the bottom, gone 2.5 s after
 		// the pointer stops. 弹幕 and 互动 are at its right, 互动 last, at
