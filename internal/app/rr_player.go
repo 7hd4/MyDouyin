@@ -2032,8 +2032,9 @@ func (a *app) rrStageStatusOverlay(c *ui.Context, rp *rrPlayer) {
 const (
 	rrPlayerBarDrawer = iota
 	rrPlayerBarNav
-	rrPlayerBarSplit // 分屏 (#166)
-	rrPlayerBarExt   // 外部播放 (#201)
+	rrPlayerBarSplit    // 分屏 (#166)
+	rrPlayerBarExt      // 外部播放 (#201)
+	rrPlayerBarDownload // 下载这一集 (#1082)
 	rrPlayerBarDanmaku
 	rrPlayerBarQuality
 	rrPlayerBarSkip
@@ -2068,6 +2069,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 		rrPlayerBarDanmakuSet: onOff(!rp.playingTrailer, float32(34), 0),
 		rrPlayerBarClear:      73,
 		rrPlayerBarRotate:     onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
+		rrPlayerBarDownload:   onOff(!rp.playingTrailer, float32(36), 0),
 	})
 	col := ui.Column(c.Key("rr-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2140,6 +2142,9 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 
 			if show[rrPlayerBarExt] {
 				a.extPlayerButton(c, "rr-ext", a.rrHandoff)
+			}
+			if !rp.playingTrailer && show[rrPlayerBarDownload] {
+				a.rrDownloadButton(c, rp)
 			}
 			if show[rrPlayerBarSplit] {
 				a.splitButton(c)
