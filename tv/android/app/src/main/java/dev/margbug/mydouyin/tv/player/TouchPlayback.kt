@@ -609,6 +609,10 @@ internal class ShortSlide(
     private var shownIndex = -1
     private var shownKey: Any? = null
 
+    /** The key of the page the stage last slid in to, null once a change of page landed in place. */
+    var slidIn by mutableStateOf<Any?>(null)
+        private set
+
     /** The stage's height in px, the distance of one card. */
     var height = 0f
 
@@ -630,8 +634,11 @@ internal class ShortSlide(
         }
     }
 
-    /** Slides the new page in after a one-page step; another change of page (a new list) lands at once. */
-    suspend fun follow(): Boolean {
+    /**
+     * Slides the new page in after a one-page step; another change of page (a new list), or any change when not
+     * [animate], lands at once.
+     */
+    suspend fun follow(animate: Boolean = true): Boolean {
         val p = page()
         val index = p?.index ?: -1
         val key = p?.key
@@ -641,10 +648,12 @@ internal class ShortSlide(
         shownIndex = index
         shownKey = key
         if (!wasShown) return false
-        if (abs(d) != 1) {
+        if (!animate || abs(d) != 1) {
+            slidIn = null
             settled.snapTo(0f)
             return true
         }
+        slidIn = key
         settled.snapTo((settled.value + d * height).coerceIn(-height, height))
         settled.animateTo(0f, tween(SHORT_SLIDE_MS, easing = FastOutSlowInEasing))
         return true

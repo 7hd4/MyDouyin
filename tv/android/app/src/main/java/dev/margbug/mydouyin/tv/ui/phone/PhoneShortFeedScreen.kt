@@ -384,7 +384,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
     }
     val page = shortSlidePage(vm)
-    LaunchedEffect(page?.index, page?.key) { slide.follow() }
+    // Only a drag slides between episodes: auto-play, a pick, a button or a key land in place on the last frame (#1121).
+    LaunchedEffect(page?.index, page?.key) { slide.follow(animate = !vm.swipeStepsEpisodes) }
 
     // The pushed feed follows a swipe back (iOS: 44pt edge, or anywhere the page leaves the drag),
     // except in clean screen, while scrubbing, under its drawer or options, or from the scrubber zone.
@@ -457,7 +458,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         val stageOffset = Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) }
         slots.stage(coverUrl, stageOffset, !clean, layout)
         WarmFrame(pool, vm, stageOffset)
-        EpisodeLoadingCover(vm, coverUrl, stageOffset)
+        EpisodeLoadingCover(vm, coverUrl, slid = page?.key != null && page.key == slide.slidIn, stageOffset)
 
         // Landscape playback hides the status bar, so pulling the shade down from the top edge reaches the
         // stage; a swipe that starts in the top bar band never steps the feed (#882).
