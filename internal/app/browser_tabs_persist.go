@@ -588,16 +588,12 @@ func (a *app) browserRestoreSavedSession(tabs []browserSavedTab, groups []browse
 
 	if activeTab.kind == browserTabNew {
 		a.applyModeStage(modeMemory{})
-		activeTab.savedMuted = a.muted
-		a.setVolume(a.volume, a.muted || activeTab.muted)
 		a.browserApplyTabVolume(activeTab)
 	} else {
 		a.browser.switching = true
 		a.browserMountTab(activeTab, true)
 		a.browser.switching = false
 		a.browserApplyRestoredContext(activeTab)
-		activeTab.savedMuted = a.muted
-		a.setVolume(a.volume, a.muted || activeTab.muted)
 		a.browserApplyTabVolume(activeTab)
 	}
 
