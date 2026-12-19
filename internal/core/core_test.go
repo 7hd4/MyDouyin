@@ -700,3 +700,29 @@ func TestIOSDataDirMustBeApplicationSupport(t *testing.T) {
 		t.Fatal("dataDir outside Application Support accepted")
 	}
 }
+
+// #1116: without a limit the history returns far more than the old 60, newest first.
+func TestHistoryWithoutALimitReturnsHundredsNewestFirst(t *testing.T) {
+	c := startCore(t, Config{})
+	const total = 240
+	base := time.Now().Add(-time.Hour)
+	items := make([]hub.Item, total)
+	for i := range items {
+		items[i] = hub.Item{Source: hub.Douyin, ID: fmt.Sprintf("73%017d", i), Title: fmt.Sprintf("视频 %d", i), WatchedAt: base.Add(time.Duration(i) * time.Second)}
+	}
+	c.env.hub.RecordBatch(items)
+	var h struct{ Items []MediaCard }
+	call(t, c, "GET", "/api/v1/hub/history", nil, &h)
+	if len(h.Items) != total {
+		t.Fatalf("got %d records, want %d", len(h.Items), total)
+	}
+	for i, it := range h.Items {
+		if want := fmt.Sprintf("73%017d", total-1-i); it.ID != want {
+			t.Fatalf("item %d = %s, want %s (newest first)", i, it.ID, want)
+		}
+	}
+	call(t, c, "GET", "/api/v1/hub/history?limit=60", nil, &h)
+	if len(h.Items) != 60 {
+		t.Fatalf("an explicit limit=60 returned %d", len(h.Items))
+	}
+}

@@ -285,7 +285,8 @@ class CoreClient(
 
     // --- hub history ---
 
-    suspend fun history(limit: Int = 60): List<MediaCard> =
+    /** The newest [limit] records, as many as the core's own default (#1116). */
+    suspend fun history(limit: Int = 500): List<MediaCard> =
         get<HistoryResponse>(v1("hub", "history").addQueryParameter("limit", limit.toString())).items
 
     suspend fun deleteHistory(source: Mode, id: String) {

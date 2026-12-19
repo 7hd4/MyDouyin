@@ -913,10 +913,14 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
+// historyLimit is how many records GET /hub/history returns without a limit,
+// as the phone's 观看记录 lists them (#1116).
+const historyLimit = 500
+
 func (c *Core) history(r *http.Request) (any, error) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 {
-		limit = 60
+		limit = historyLimit
 	}
 	items := c.mergedHistory(r.Context())
 	if len(items) > limit {
