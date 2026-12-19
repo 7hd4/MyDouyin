@@ -5,6 +5,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.swipeUp
+import dev.margbug.mydouyin.tv.player.TouchLock
+import dev.margbug.mydouyin.tv.remote.RemoteState
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
@@ -41,7 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The phone 红果 刷剧 feed's controls: 自动隐藏控制栏 (#1118), the progress bar's two places (#1124). */
+/** The phone 红果 刷剧 feed's controls: 自动隐藏控制栏 (#1118), the progress bar's two places (#1124), 锁屏 (#1119). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w390dp-h844dp-port-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -190,5 +194,53 @@ class PhoneFeedControlsTest {
         advance(400)
         compose.onNodeWithContentDescription("播放进度").assertExists()
         compose.onNodeWithTag(SHORT_PEEK_PROGRESS_TAG).assertDoesNotExist()
+    }
+
+    // ------------------------------------------------------------------ 锁屏 (#1119)
+
+    private fun unlockKeyShown() = compose.onAllNodes(hasContentDescription("解锁屏幕")).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun lockedFeedTakesNoTouchAndBackOnlyShowsTheUnlockKey() {
+        val vm = bingeFeed()
+        compose.onNodeWithText("锁屏").performClick()
+        compose.waitForIdle()
+        assertTrue("locking hides the controls", !controlsShown())
+        compose.onNodeWithText("设置").assertDoesNotExist()
+        compose.onNodeWithTag(SHORT_PEEK_PROGRESS_TAG).assertExists()
+        assertTrue("with the unlock key for a moment", unlockKeyShown())
+        advance(TouchLock.ICON_MS + 500)
+        assertTrue(!unlockKeyShown())
+
+        // A swipe up does not reach the next episode, and a tap only brings up the key.
+        compose.onRoot().performTouchInput { swipeUp() }
+        advance(600)
+        compose.runOnIdle { assertEquals(0, vm.playback.session?.currentEpisodeIndex) }
+        compose.onRoot().performTouchInput { click(center) }
+        advance(400)
+        assertTrue(!controlsShown())
+        assertTrue(unlockKeyShown())
+
+        advance(TouchLock.ICON_MS + 500)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertTrue("back stays on 刷剧", vm.remote is RemoteState.Browse && vm.page == Page.FEED)
+        assertTrue("and shows the key", unlockKeyShown())
+
+        compose.onNodeWithContentDescription("解锁屏幕").performClick()
+        compose.waitForIdle()
+        assertTrue("unlocking brings the controls back", controlsShown())
+        compose.onNodeWithText("设置").assertIsDisplayed()
+    }
+
+    @Test fun leavingTheFeedUnlocksIt() {
+        val vm = bingeFeed()
+        compose.onNodeWithText("锁屏").performClick()
+        compose.runOnIdle { vm.showPage(Page.SETTINGS) }
+        compose.waitForIdle()
+        compose.runOnIdle { vm.showPage(Page.FEED) }
+        core.await { vm.playback.session?.id == drama.id }
+        compose.waitForIdle()
+        assertTrue("back on 刷剧 it is unlocked", controlsShown())
+        assertTrue(!unlockKeyShown())
     }
 }
