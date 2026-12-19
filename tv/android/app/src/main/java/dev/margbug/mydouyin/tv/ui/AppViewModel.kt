@@ -341,6 +341,7 @@ private const val PREF_DOUYIN_GRID_ASPECT = "douyinGridAspect"
 private const val PREF_COMMENT_SWIPE_GESTURES = "commentSwipeGestures"
 private const val PREF_DOUYIN_RECOMMEND_HIDES_LIVE = "douyinRecommendHidesLive"
 private const val PREF_DOUYIN_AUTO_LANDSCAPE = "douyinAutoLandscape"
+private const val PREF_DOUYIN_LANDSCAPE_HIDES_INFO = "douyinLandscapeHidesInfo"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
@@ -1182,6 +1183,18 @@ class AppViewModel internal constructor(
     fun updateDouyinAutoLandscape(on: Boolean) {
         douyinAutoLandscape = on
         modePreferences.edit().putBoolean(PREF_DOUYIN_AUTO_LANDSCAPE, on).apply()
+    }
+
+    /**
+     * 横屏进入时自动隐藏作者信息 (#1080): Douyin turned to landscape on a phone starts with the picture alone,
+     * and a tap brings the author, caption and controls. On by default.
+     */
+    var douyinLandscapeHidesInfo by mutableStateOf(modePreferences.getBoolean(PREF_DOUYIN_LANDSCAPE_HIDES_INFO, true))
+        private set
+
+    fun updateDouyinLandscapeHidesInfo(on: Boolean) {
+        douyinLandscapeHidesInfo = on
+        modePreferences.edit().putBoolean(PREF_DOUYIN_LANDSCAPE_HIDES_INFO, on).apply()
     }
 
     /** What feed [key] shows of [cards]: Douyin 推荐 without its live rooms while 推荐过滤直播 is on (#989). */

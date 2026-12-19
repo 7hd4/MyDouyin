@@ -332,6 +332,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     val landscapeNow = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val turned = host.embedded && canTurn && landscapeNow
     BackHandler(enabled = turned) { pb.turnLandscape(false) }
+    val turnedDouyin = canTurn && landscapeNow && LocalTouchLayout.current == TouchLayout.Phone && session?.isDouyinShortVideo == true
     // In the embedded feed, clean screen also hides the shell's header and the tablet sidebar (#866).
     val hideShell = host.embedded && (clean || hidden || fullScreen || turned)
     DisposableEffect(hideShell) {
@@ -395,6 +396,11 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             ),
     ) {
         val portrait = maxHeight >= maxWidth
+        // A Douyin video turned to landscape on a phone starts on the picture alone with 横屏进入时自动隐藏作者信息; a tap
+        // there shows or hides the author, caption and controls with a play/pause key (#1080). Portrait is unchanged.
+        val douyinLandscape = turnedDouyin && !portrait
+        var landscapeInfo by rememberSaveable(douyinLandscape) { mutableStateOf(!vm.douyinLandscapeHidesInfo) }
+        val controlsHidden = if (douyinLandscape) !landscapeInfo else hidden
         slide.height = constraints.maxHeight.toFloat()
         val topSafeInset = with(LocalDensity.current) {
             WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
@@ -448,15 +454,17 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 leftward -> openCreator?.invoke()
             }
         }
+        fun playPause() {
+            val pausing = pb.player?.playWhenReady == true
+            pb.togglePlayPause()
+            userPaused = pausing
+        }
         if (gestures) {
             StageGestures(
                 vm, live,
-                onPause = {
-                    val pausing = pb.player?.playWhenReady == true
-                    pb.togglePlayPause()
-                    userPaused = pausing
-                },
-                onToggleControls = ::toggleControls,
+                onPause = ::playPause,
+                tapTogglesControls = douyinLandscape,
+                onToggleControls = { if (douyinLandscape && !clean) landscapeInfo = !landscapeInfo else toggleControls() },
                 onHeart = { hearts += it },
                 onSeek = ::seekTo,
                 onStep = host.step,
@@ -471,7 +479,10 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         hearts.toList().forEach { burst -> key(burst.id) { HeartBurstView(burst) { hearts.remove(burst) } } }
 
-        if (userPaused && !listening && !inPip) {
+        val chrome = !clean && !controlsHidden && !drawer && !options && !listening && !inPip
+        if (douyinLandscape && chrome) {
+            LandscapePlayPauseKey(paused = userPaused || !pb.isPlaying && pb.player?.playWhenReady == false, ::playPause, Modifier.align(Alignment.Center))
+        } else if (userPaused && !listening && !inPip) {
             PhoneIcon(PhoneIcons.Play, "已暂停", Modifier.align(Alignment.Center).size(64.dp), tint = Color(0xCCFFFFFF))
         }
         scrubMs?.let { target ->
@@ -479,7 +490,29 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         meters.shown?.let { (kind, value) -> MeterPill(kind, value, Modifier.align(Alignment.Center)) }
 
-        val chrome = !clean && !hidden && !drawer && !options && !listening && !inPip
+        if (douyinLandscape && !landscapeInfo && !clean && !drawer && !options && !listening && !inPip) {
+            // The picture alone still keeps 竖屏 and 锁定横屏 a tap away (#1021), and the hairline progress under them.
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(start = 14.dp, end = 10.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TurnPills(TurnState(landscape = true, locked = pb.landscapeLocked, pill = true), pb)
+                }
+                if (hasProgress) {
+                    HairlineScrubber(
+                        positionMs, durationMs, scrubMs,
+                        onScrub = { target ->
+                            if (target != null && scrubMs == null) scrubStartMs = positionMs
+                            scrubMs = target
+                        },
+                        onSeek = ::seekTo,
+                    )
+                }
+            }
+        }
         if (clean && !listening && !inPip) {
             // Landscape keeps the whole picture: the controls' tap or a pinch leaves clean screen (#882).
             if (portrait) {
@@ -654,6 +687,8 @@ private fun StageGestures(
     vm: AppViewModel,
     live: Boolean,
     onPause: () -> Unit,
+    /** Whether a single tap shows or hides the controls rather than pausing: Douyin in landscape (#1080). */
+    tapTogglesControls: Boolean,
     onToggleControls: () -> Unit,
     onHeart: (HeartBurst) -> Unit,
     onSeek: (Long) -> Unit,
@@ -670,13 +705,15 @@ private fun StageGestures(
     val toggleControls by rememberUpdatedState(onToggleControls)
     val heart by rememberUpdatedState(onHeart)
     val tapToPause by rememberUpdatedState(vm.settings.tapToPause)
+    val singleTapToggles by rememberUpdatedState(tapTogglesControls)
     val sessionId = pb.session?.sessionId
     Box(
         modifier.pointerInput(pb, sessionId, live) {
             var boosted = false
             fun tapped(double: Boolean, at: Offset) {
                 val actions = pb.session?.actions
-                when (shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true)) {
+                val action = if (!double && singleTapToggles) StageTap.TOGGLE_CONTROLS else shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true)
+                when (action) {
                     StageTap.PLAY_PAUSE -> pause()
                     StageTap.TOGGLE_CONTROLS -> toggleControls()
                     StageTap.LIKE -> {
@@ -967,6 +1004,19 @@ private fun DanmakuToggle(on: Boolean, onToggle: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         PhoneText("弹", style = PhoneTypography.label.copy(fontSize = 13.5.sp), color = if (on) Color.White else Color(0x73FFFFFF), maxLines = 1)
+    }
+}
+
+/** Landscape Douyin's play/pause over the middle of the picture while its controls show (#1080). */
+@Composable
+private fun LandscapePlayPauseKey(paused: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    Box(
+        modifier.size(72.dp).clip(CircleShape).background(Color(0x66000000)).border(1.dp, Color(0x52FFFFFF), CircleShape)
+            .semantics { contentDescription = if (paused) "继续播放" else "暂停" }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        PhoneIcon(if (paused) PhoneIcons.Play else PhoneIcons.Pause, null, Modifier.size(34.dp), tint = Color.White)
     }
 }
 

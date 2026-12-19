@@ -956,6 +956,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                     }
                     add {
                         SettingsSwitchRow(
+                            PhoneIcons.EyeOff,
+                            "横屏进入时自动隐藏作者信息",
+                            vm.douyinLandscapeHidesInfo,
+                            subtitle = "横屏时只留画面，轻点画面唤出作者信息与暂停键，再点收起",
+                        ) { on -> vm.updateDouyinLandscapeHidesInfo(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
                             PhoneIcons.Comment,
                             "评论区左右滑手势",
                             vm.commentSwipeGestures,
