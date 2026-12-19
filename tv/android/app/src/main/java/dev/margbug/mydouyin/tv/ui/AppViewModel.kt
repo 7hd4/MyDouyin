@@ -1372,6 +1372,7 @@ class AppViewModel internal constructor(
         ::onLivePlayerStall,
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
+        onVodStreamError = ::onVodStreamError,
         youtubeSponsorBlock = { youtubeSponsorBlock },
         isTv = isTv,
     )
@@ -3116,6 +3117,16 @@ class AppViewModel internal constructor(
         return true
     }
 
+    /** Refreshes a TVBox direct URL once after a transient HTTP or container failure (#1127). */
+    internal fun onVodStreamError(error: PlaybackException, positionMs: Long): Boolean {
+        val s = playback.session ?: return false
+        val r = playback.request ?: return false
+        if (s.source != Mode.TVBOX) return false
+        playback.prepareSwitch(playOrigin)
+        resolve(r, (positionMs.coerceAtLeast(0L) / 1000L).toInt())
+        return true
+    }
+
     private fun resolve(request: PlayRequest, startAtSec: Int? = null, beforeOpen: (() -> Unit)? = null) {
         val c = client ?: return
         episodeSwitch.resolving(request)
@@ -3210,7 +3221,9 @@ class AppViewModel internal constructor(
     /** 重试 on the phone audio player's error: asks the core again for the same episode, where it stopped. */
     internal fun retryPlayback() {
         val r = playback.request ?: return
-        resolve(r, (playback.positionMs() / 1000).toInt())
+        val resumeSec = (playback.positionMs() / 1000).toInt()
+        playback.prepareSwitch(playOrigin)
+        resolve(r, resumeSec)
     }
 
     fun switchAudioQuality(id: String) {
