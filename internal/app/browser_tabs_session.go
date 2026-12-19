@@ -321,6 +321,139 @@ func (a *app) browserTabTitle(t *browserTab) string {
 	return tl(a.modeTitle(t.mode))
 }
 
+func (a *app) browserTabPlaying(t *browserTab) bool {
+	if t == nil || t.kind == browserTabNew {
+		return false
+	}
+	if a.browser.activeID == t.id {
+		_, playing := a.playback(t.mode)
+		return playing
+	}
+	return false
+}
+
+func (a *app) duplicateBrowserTab(id uint64) *browserTab {
+	var src *browserTab
+	for _, t := range a.browser.tabs {
+		if t != nil && t.id == id {
+			src = t
+			break
+		}
+	}
+	if src == nil {
+		return nil
+	}
+	if src.kind == browserTabNew {
+		return a.openNewBrowserTab()
+	}
+	return a.openModeBrowserTab(src.mode, false)
+}
+
+func (a *app) togglePinBrowserTab(id uint64) {
+	idx := -1
+	for i, t := range a.browser.tabs {
+		if t != nil && t.id == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	t := a.browser.tabs[idx]
+	t.pinned = !t.pinned
+	a.browser.tabs = append(a.browser.tabs[:idx], a.browser.tabs[idx+1:]...)
+	insertAt := 0
+	for insertAt < len(a.browser.tabs) && a.browser.tabs[insertAt].pinned {
+		insertAt++
+	}
+	a.browser.tabs = append(a.browser.tabs, nil)
+	copy(a.browser.tabs[insertAt+1:], a.browser.tabs[insertAt:])
+	a.browser.tabs[insertAt] = t
+	a.redraw()
+}
+
+func (a *app) toggleMuteBrowserTab(id uint64) {
+	for _, t := range a.browser.tabs {
+		if t != nil && t.id == id {
+			t.muted = !t.muted
+			if t.id == a.browser.activeID {
+				a.setVolume(a.volume, a.muted || t.muted)
+			}
+			a.redraw()
+			return
+		}
+	}
+}
+
+func (a *app) closeOtherBrowserTabs(keepID uint64) {
+	var ids []uint64
+	for _, t := range a.browser.tabs {
+		if t != nil && t.id != keepID && !t.pinned {
+			ids = append(ids, t.id)
+		}
+	}
+	for _, id := range ids {
+		a.closeBrowserTab(id)
+	}
+}
+
+func (a *app) closeBrowserTabsToRight(id uint64) {
+	seen := false
+	var ids []uint64
+	for _, t := range a.browser.tabs {
+		if t == nil {
+			continue
+		}
+		if t.id == id {
+			seen = true
+			continue
+		}
+		if seen && !t.pinned {
+			ids = append(ids, t.id)
+		}
+	}
+	for _, rid := range ids {
+		a.closeBrowserTab(rid)
+	}
+}
+
+func (a *app) moveBrowserTab(fromIdx, toIdx int) {
+	n := len(a.browser.tabs)
+	if fromIdx < 0 || fromIdx >= n || toIdx < 0 || toIdx >= n || fromIdx == toIdx {
+		return
+	}
+	if a.browser.tabs[fromIdx].pinned != a.browser.tabs[toIdx].pinned {
+		return
+	}
+	t := a.browser.tabs[fromIdx]
+	a.browser.tabs = append(a.browser.tabs[:fromIdx], a.browser.tabs[fromIdx+1:]...)
+	a.browser.tabs = append(a.browser.tabs, nil)
+	copy(a.browser.tabs[toIdx+1:], a.browser.tabs[toIdx:])
+	a.browser.tabs[toIdx] = t
+	a.redraw()
+}
+
+// browserRunInTab executes fn against tab t's isolated mode state. When t is a
+// background tab, foreground state and active playback are preserved.
+func (a *app) browserRunInTab(t *browserTab, fn func()) {
+	if t == nil || fn == nil {
+		return
+	}
+	if t.id == a.browser.activeID {
+		fn()
+		a.browserCaptureCurrentIntoTab(t)
+		return
+	}
+	prev := a.browser.activeID
+	a.activateBrowserTab(t.id)
+	fn()
+	a.browserCaptureCurrentIntoTab(t)
+	if prev != 0 {
+		a.activateBrowserTab(prev)
+	}
+}
+
 func (a *app) browserHandleModeSwitch(next appMode, returning bool) bool {
 	if !a.browser.on || a.browser.switching {
 		return false
