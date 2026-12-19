@@ -3969,7 +3969,7 @@ func (a *app) syncWindowSize(win sizedWindow, w, h, z float32) {
 
 // uiScales are 界面大小's steps (#37): the whole view zooms, text, icons
 // and spacing alike, as a browser zooms a page.
-var uiScales = []float32{0.9, 1, 1.1, 1.25, 1.5}
+var uiScales = []float32{0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5}
 
 // zoomScale is 界面大小, 1 unless chosen.
 func (a *app) zoomScale() float32 { return onOff(a.uiScale > 0, a.uiScale, 1) }

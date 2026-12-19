@@ -140,6 +140,20 @@ func TestSystemMediaControlsSettingDefaultsOnAndPersistsOff(t *testing.T) {
 	}
 }
 
+func TestWindowBoundsSettingPersistsNormalFrame(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := &app{}
+	a.loadSettings(file)
+	a.windowBounds = &windowBounds{X: 140, Y: 90, Width: 1280, Height: 820}
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(file)
+	if want := (&windowBounds{X: 140, Y: 90, Width: 1280, Height: 820}); !equalWindowBounds(next.windowBounds, want) {
+		t.Fatalf("window bounds read back as %+v, want %+v", next.windowBounds, want)
+	}
+}
+
 // ⌘⇧] makes the window see-through for watching over other work (#15),
 // pinning it, up to 70%; ⌘⇧[ takes it back; the next launch has it again.
 func TestSeeThroughKeys(t *testing.T) {
