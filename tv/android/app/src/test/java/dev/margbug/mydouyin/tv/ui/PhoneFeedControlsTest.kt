@@ -5,6 +5,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
+import dev.margbug.mydouyin.tv.ui.phone.FEED_SCRUBBER_TOUCH_HEIGHT
+import dev.margbug.mydouyin.tv.ui.phone.SHORT_PEEK_PROGRESS_TAG
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
@@ -26,6 +31,7 @@ import dev.margbug.mydouyin.tv.ui.phone.CONTROLS_HIDE_AFTER_MS
 import dev.margbug.mydouyin.tv.ui.phone.PhoneOverlaySettingsPage
 import kotlinx.serialization.encodeToString
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -35,7 +41,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The phone 红果 刷剧 feed's controls: 自动隐藏控制栏 (#1118). */
+/** The phone 红果 刷剧 feed's controls: 自动隐藏控制栏 (#1118), the progress bar's two places (#1124). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w390dp-h844dp-port-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -157,5 +163,32 @@ class PhoneFeedControlsTest {
         assertTrue("back from the sheet, they are still there", controlsShown())
         advance(CONTROLS_HIDE_AFTER_MS + 200)
         assertTrue("and go 2.5 s later", !controlsShown())
+    }
+
+    // ------------------------------------------------------------------ 进度条抬高 (#1124)
+
+    @Test fun withControlsTheBarSitsBesideTheTimeAndHiddenAHairlineHugsTheBottom() {
+        bingeFeed()
+        val bar = compose.onNodeWithContentDescription("播放进度").getBoundsInRoot()
+        val time = compose.onNodeWithText("00:00 / 01:00").getBoundsInRoot()
+        assertTrue("a thumb-sized bar: ${(bar.bottom - bar.top)}", (bar.bottom - bar.top) >= FEED_SCRUBBER_TOUCH_HEIGHT)
+        val timeMiddle = (time.top + time.bottom) / 2
+        assertTrue("the time sits on the bar's row: $time vs $bar", timeMiddle > bar.top && timeMiddle < bar.bottom)
+        assertTrue("the time follows the bar", time.left >= bar.right)
+        compose.onNodeWithTag(SHORT_PEEK_PROGRESS_TAG).assertDoesNotExist()
+
+        // 双击暂停 (the default): a tap hides the controls, leaving the hairline at the very bottom.
+        compose.onRoot().performTouchInput { click(center) }
+        advance(400)
+        compose.onNodeWithContentDescription("播放进度").assertDoesNotExist()
+        val peek = compose.onNodeWithTag(SHORT_PEEK_PROGRESS_TAG).assertExists().getBoundsInRoot()
+        val root = compose.onRoot().getBoundsInRoot()
+        assertEquals("flush with the bottom", root.bottom.value, peek.bottom.value, 0.5f)
+        assertTrue("a hairline: ${(peek.bottom - peek.top)}", (peek.bottom - peek.top) <= 2.dp)
+
+        compose.onRoot().performTouchInput { click(center) }
+        advance(400)
+        compose.onNodeWithContentDescription("播放进度").assertExists()
+        compose.onNodeWithTag(SHORT_PEEK_PROGRESS_TAG).assertDoesNotExist()
     }
 }

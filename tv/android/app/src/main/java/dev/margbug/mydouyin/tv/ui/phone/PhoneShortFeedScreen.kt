@@ -143,7 +143,6 @@ import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwipeBackRulesEffect
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcons
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneText
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
-import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.reservationOnly
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
@@ -569,6 +568,9 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 }
             }
         }
+        if (controlsHidden && !douyinLandscape && hasProgress && !clean && !drawer && !options && !listening && !inPip) {
+            FeedPeekProgress(scrubMs ?: positionMs, durationMs, look, Modifier.align(Alignment.BottomCenter))
+        }
         if (clean && !listening && !inPip) {
             // Landscape keeps the whole picture: the controls' tap or a pinch leaves clean screen (#882).
             if (portrait) {
@@ -932,18 +934,7 @@ private fun ShortBottomChrome(
                 ),
             )
         }
-        if (durationMs > 0L) {
-            Column(Modifier.testTag(SHORT_PROGRESS_TAG).alpha(look.controlsAlpha)) {
-                PhoneText(
-                    "${formatTime((scrubMs ?: positionMs) / 1000)} / ${formatTime(durationMs / 1000)}",
-                    Modifier.fillMaxWidth().padding(top = 4.dp, end = 4.dp),
-                    style = onVideo(PhoneTypography.meta.copy(fontSize = 11.sp, fontFeatureSettings = "tnum")),
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                )
-                HairlineScrubber(positionMs, durationMs, scrubMs, onScrub, onSeek, played = look.progressColor.color)
-            }
-        }
+        if (durationMs > 0L) FeedProgressRow(positionMs, durationMs, scrubMs, onScrub, onSeek, look)
     }
 }
 
