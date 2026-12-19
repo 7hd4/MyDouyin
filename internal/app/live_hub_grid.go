@@ -1014,7 +1014,7 @@ func (a *app) liveOpenBroadcastForCell(cell *liveCell, room liveChanDrag) {
 
 	a.recordItem(hub.Item{
 		Source:    hub.Live,
-		ID:        liveEncodeHubID(cell.platform, cell.roomID),
+		ID:        liveEncodeHubID(cell.platform, cell.roomID, cell.videoID),
 		Title:     firstNonEmptyStr(cell.title, cell.anchor, livePlatformLabel(cell.platform)+" "+cell.roomID),
 		Author:    cell.anchor,
 		Cover:     cell.coverURL,
@@ -1378,7 +1378,7 @@ func (a *app) liveUpdatePlan(cell *liveCell, plan livepkg.StreamPlan) {
 
 	a.recordItem(hub.Item{
 		Source:    hub.Live,
-		ID:        liveEncodeHubID(cell.platform, cell.roomID),
+		ID:        liveEncodeHubID(cell.platform, cell.roomID, cell.videoID),
 		Title:     firstNonEmptyStr(cell.title, cell.anchor, livePlatformLabel(cell.platform)+" "+cell.roomID),
 		Author:    cell.anchor,
 		Cover:     cell.coverURL,
@@ -3239,14 +3239,13 @@ func (a *app) liveSplitFeed() ([]hub.Item, bool, string) {
 	channels := l.filteredChannels()
 	items := make([]hub.Item, 0, len(channels))
 	for _, ch := range channels {
-		st, _ := l.roomStatus(ch)
-		title := firstNonEmptyStr(st.Title, ch.Name)
+		room := l.channelDrag(ch)
 		items = append(items, hub.Item{
 			Source: hub.Live,
-			ID:     liveEncodeHubID(ch.Platform, ch.RoomID),
-			Title:  title,
+			ID:     liveEncodeHubID(ch.Platform, ch.RoomID, room.VideoID),
+			Title:  firstNonEmptyStr(room.Title, ch.Name),
 			Author: ch.Name,
-			Cover:  st.Cover,
+			Cover:  room.Cover,
 			Live:   true,
 		})
 	}

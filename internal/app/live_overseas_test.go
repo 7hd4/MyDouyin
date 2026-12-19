@@ -28,6 +28,47 @@ func TestMyLiveYouTubePlatformFilterVisibleAndSelectable(t *testing.T) {
 	}
 }
 
+type liveHubVideoService struct{ liveService }
+
+func (s liveHubVideoService) ResolveInput(context.Context, string, livepkg.Platform) (livepkg.ParsedInput, error) {
+	return livepkg.ParsedInput{OK: true, Platform: livepkg.PlatformYouTube, RoomID: "UC1234567890123456789012", VideoID: "AbC00000001"}, nil
+}
+
+func TestMyLiveHubVideoHistoryAndSnapshot(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	a := env.a
+	a.switchMode(modeLive)
+	env.settle()
+	l := a.ml
+	for _, id := range []string{"UC123456789012345678901A", "UC123456789012345678901a"} {
+		ch, _, err := l.follows.Add(livepkg.Channel{Platform: livepkg.PlatformYouTube, RoomID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.statuses[ch.ID] = livepkg.RoomStatus{Title: "Snapshot"}
+	}
+	p := newLiveHubProvider(a)
+	clear(l.statuses)
+	items, err := p.Search(t.Context(), "Snapshot")
+	if err != nil || len(items) != 2 {
+		t.Fatalf("snapshot or case-sensitive IDs lost: %+v %v", items, err)
+	}
+	p.svc = liveHubVideoService{p.svc}
+	items, err = p.Search(t.Context(), "https://youtu.be/AbC00000001")
+	if err != nil || len(items) != 1 || !strings.Contains(items[0].Title, "AbC00000001") {
+		t.Fatalf("lookup used the wrong broadcast: %+v %v", items, err)
+	}
+	a.liveHubOpen(items[0])
+	env.settle()
+	history, err := p.Recent(t.Context())
+	if err != nil || len(history) == 0 || history[0].ID != items[0].ID || env.backend.lastRequest.VideoID != "AbC00000001" {
+		t.Fatalf("history or playback lost broadcast: %+v %v", history, err)
+	}
+	if old, ok := liveDecodeHubID("youtube:UC1234567890123456789012"); !ok || old.VideoID != "" || old.RoomID != "UC1234567890123456789012" {
+		t.Fatal("legacy history lost")
+	}
+}
+
 func TestMyLiveYouTubePinnedBroadcastAndNetwork(t *testing.T) {
 	env := newMyLiveTestEnv(t)
 	a := env.a

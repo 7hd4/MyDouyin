@@ -218,26 +218,29 @@ func livePlatformColor(p livepkg.Platform) ui.Color {
 	}
 }
 
-func liveEncodeHubID(p livepkg.Platform, roomID string) string {
+func liveEncodeHubID(p livepkg.Platform, roomID, videoID string) string {
 	pStr := strings.TrimSpace(string(p))
 	rStr := strings.TrimSpace(roomID)
 	if pStr == "" || rStr == "" {
 		return ""
 	}
+	if p == livepkg.PlatformYouTube && livepkg.IsYouTubeVideoID(videoID) {
+		rStr += ":" + videoID
+	}
 	return pStr + ":" + rStr
 }
 
-func liveDecodeHubID(id string) (livepkg.Platform, string, bool) {
+func liveDecodeHubID(id string) (liveChanDrag, bool) {
 	rawP, rawR, ok := strings.Cut(strings.TrimSpace(id), ":")
-	if !ok {
-		return "", "", false
+	room := liveChanDrag{Platform: livepkg.Platform(strings.ToLower(strings.TrimSpace(rawP))), RoomID: strings.TrimSpace(rawR)}
+	if room.Platform == livepkg.PlatformYouTube {
+		var pinned bool
+		room.RoomID, room.VideoID, pinned = strings.Cut(room.RoomID, ":")
+		if pinned && !livepkg.IsYouTubeVideoID(room.VideoID) {
+			return liveChanDrag{}, false
+		}
 	}
-	p := livepkg.Platform(strings.ToLower(strings.TrimSpace(rawP)))
-	r := strings.TrimSpace(rawR)
-	if !livepkg.IsLivePlatform(p) || r == "" {
-		return "", "", false
-	}
-	return p, r, true
+	return room, ok && livepkg.IsLivePlatform(room.Platform) && room.RoomID != ""
 }
 
 // liveService is satisfied directly by *livehub.Hub; tests may wrap or stub it
