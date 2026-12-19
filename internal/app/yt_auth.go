@@ -185,6 +185,7 @@ func (a *app) ytPollDeviceAuth(ctx context.Context, y *ytApp, gen int, deviceCod
 				y.authMsg = res.Message
 				stop.Store(true)
 			case yt.DeviceAuthSuccess:
+				y.accountGen++
 				y.signedIn = true
 				y.account = res.Account
 				a.ytCloseLogin()

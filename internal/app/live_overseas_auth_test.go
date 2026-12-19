@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	livepkg "douyin/internal/live"
 	"douyin/internal/yt"
+	"github.com/egoist/mygo"
 )
 
 func newLiveAccountEnv(t *testing.T, svc *stubYTService) *myLiveTestEnv {
@@ -62,7 +64,15 @@ func TestMyLiveYouTubeAccountRailAndFocusedEntry(t *testing.T) {
 	}
 }
 
+func isolateLiveLogoutCookies(t *testing.T) {
+	t.Helper()
+	read := overseasCookies
+	overseasCookies = func(*mygo.Session, string) ([]mygo.Cookie, error) { return nil, nil }
+	t.Cleanup(func() { overseasCookies = read })
+}
+
 func TestMyLiveYouTubeSharedAccountNameCountAndLogout(t *testing.T) {
+	isolateLiveLogoutCookies(t)
 	svc := &stubYTService{hasSession: true, account: yt.Account{Name: "Shared YouTube Account", Handle: "@shared"}}
 	env := newLiveAccountEnv(t, svc)
 	a, l := env.a, env.a.ml
@@ -75,9 +85,76 @@ func TestMyLiveYouTubeSharedAccountNameCountAndLogout(t *testing.T) {
 		t.Fatal("shared YouTube account identity or five-platform count missing")
 	}
 	a.liveLogoutPlatform(livepkg.PlatformYouTube)
-	waitYTPost(t, a, env.tt, func() bool { return !svc.HasSession() && !a.livePlatformLoggedIn(l, livepkg.PlatformYouTube) })
+	waitYTPost(t, a, env.tt, func() bool {
+		return !a.yt.logoutBusy && !svc.HasSession() && !a.livePlatformLoggedIn(l, livepkg.PlatformYouTube)
+	})
 	if a.mode != modeLive || a.liveLoggedInCount(l) != 0 {
 		t.Fatal("YouTube logout did not update MyLive shared state")
+	}
+}
+
+func TestMyLiveYouTubeLogoutReflectsService(t *testing.T) {
+	isolateLiveLogoutCookies(t)
+	for _, tc := range []struct {
+		name, remaining, toast string
+		failed                 bool
+	}{
+		{"switch", "A", "已切换到其他已保存的 YouTube 账号", false},
+		{"failure", "B", "YouTube 退出失败，请检查账号状态", true},
+		{"save failure", "", "YouTube 退出失败，请检查账号状态", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &stubYTService{hasSession: true, account: yt.Account{Name: "B"}}
+			svc.logoutFn = func() error {
+				svc.mu.Lock()
+				svc.hasSession, svc.account = tc.remaining != "", yt.Account{Name: tc.remaining}
+				svc.mu.Unlock()
+				if tc.failed {
+					return errors.New("save failed")
+				}
+				return nil
+			}
+			env := newLiveAccountEnv(t, svc)
+			a := env.a
+			a.yt.signedIn, a.yt.account = true, svc.CurrentAccount()
+			a.liveLogoutPlatform(livepkg.PlatformYouTube)
+			deadline := time.After(2 * time.Second)
+			for a.yt.logoutBusy {
+				select {
+				case fn := <-a.posted:
+					fn()
+				case <-deadline:
+					t.Fatal("logout did not finish")
+				}
+			}
+			if a.toast != tc.toast || a.yt.account.Name != tc.remaining || a.yt.signedIn != svc.HasSession() || a.livePlatformLoggedIn(a.ml, livepkg.PlatformYouTube) != a.yt.signedIn {
+				t.Fatalf("logout: %q, signed in=%v, account=%q", a.toast, a.yt.signedIn, a.yt.account.Name)
+			}
+		})
+	}
+}
+
+func TestMyLiveYouTubeSessionExpired(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	a := env.a
+	var expire func()
+	a.newYTService = func(cfg yt.Config) yt.Service {
+		expire = cfg.OnSessionExpired
+		return &stubYTService{}
+	}
+	a.switchMode(modeLive)
+	env.settle()
+	t.Cleanup(a.ytClose)
+	a.yt.signedIn, a.yt.account = true, yt.Account{Name: "A"}
+	l := a.ml
+	l.account.update([]livepkg.AccountFollows{{Platform: livepkg.PlatformYouTube, Rooms: []livepkg.RoomStatus{{Platform: livepkg.PlatformYouTube, RoomID: "old"}}}}, nil, l.statuses)
+	l.resolving, l.rawInput = true, "https://youtu.be/live0000001"
+	ctx, cancel := context.WithCancel(t.Context())
+	l.resolveCancel = cancel
+	expire()
+	env.settle()
+	if a.yt.signedIn || a.yt.account.Name != "" || len(l.account.channels) != 0 || ctx.Err() == nil || l.resolving {
+		t.Fatal("revoked session retained old account data or pending input")
 	}
 }
 

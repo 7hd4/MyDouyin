@@ -310,6 +310,9 @@ type liveApp struct {
 	pendingRoomID    string
 	resolving        bool
 	resolveGen       int
+	resolveCancel    context.CancelFunc
+	ytEnrichCtx      context.Context
+	ytEnrichCancel   context.CancelFunc
 	inputHint        string
 	inputBrowserURL  string
 
@@ -716,6 +719,8 @@ func (a *app) liveClose() {
 	a.liveCloseAllWindows()
 	a.liveSuspend()
 	if a.ml != nil {
+		a.ml.cancelResolve()
+		a.ml.cancelYTEnrichment()
 		if a.ml.checkCancel != nil {
 			a.ml.checkCancel()
 		}
@@ -1177,13 +1182,14 @@ func (a *app) liveSubmitInput() {
 		return
 	}
 
+	l.cancelResolve()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	l.resolveCancel = cancel
 	l.resolving = true
-	l.resolveGen++
 	gen := l.resolveGen
 	l.inputHint = "正在解析直播间链接…"
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		resolved, err := svc.ResolveInput(ctx, raw, fallback)
 		cancel()
 		a.post(func() {
@@ -1191,6 +1197,7 @@ func (a *app) liveSubmitInput() {
 				return
 			}
 			l.resolving = false
+			l.resolveCancel = nil
 			if parsed.Platform == livepkg.PlatformYouTube && err != nil {
 				l.inputHint = liveYouTubeError(err)
 				if errors.Is(err, livepkg.ErrExternalPlayback) {
@@ -1299,21 +1306,44 @@ func (a *app) liveCommitParsedInput(parsed livepkg.ParsedInput, subscribe bool) 
 	a.liveEnrichSingleChannel(ch)
 }
 
+func (l *liveApp) cancelResolve() {
+	l.resolveGen++
+	l.resolving = false
+	if l.resolveCancel != nil {
+		l.resolveCancel()
+		l.resolveCancel = nil
+	}
+}
+
+func (l *liveApp) cancelYTEnrichment() {
+	if l.ytEnrichCancel != nil {
+		l.ytEnrichCancel()
+		l.ytEnrichCtx, l.ytEnrichCancel = nil, nil
+	}
+}
+
 func (a *app) liveEnrichSingleChannel(ch livepkg.Channel) {
 	l := a.ml
 	svc := l.service()
 	if l == nil || svc == nil || !livepkg.IsLivePlatform(ch.Platform) {
 		return
 	}
+	parent := context.Background()
+	if ch.Platform == livepkg.PlatformYouTube {
+		if l.ytEnrichCtx == nil {
+			l.ytEnrichCtx, l.ytEnrichCancel = context.WithCancel(parent)
+		}
+		parent = l.ytEnrichCtx
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		st, err := svc.CheckStatus(ctx, ch.Platform, ch.RoomID)
 		cancel()
 		if err != nil {
 			return
 		}
 		a.post(func() {
-			if a.ml != l {
+			if a.ml != l || parent.Err() != nil {
 				return
 			}
 			if l.statuses == nil {
@@ -1670,8 +1700,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				in := ui.TextInputBase(c.Key("live-smart-input"), &l.rawInput).Bind(&l.inputBox).Grow(1).MinWidth(0).
 					Placeholder(tl("搜全网直播 / 筛订阅 / 粘贴链接")).FontSize(12).Label(tl("智能直播间输入框"))
 				if in.Changed() {
-					l.resolveGen++
-					l.resolving = false
+					l.cancelResolve()
 					l.pendingRoomID = ""
 					l.inputHint = ""
 					l.inputBrowserURL = ""
@@ -1684,8 +1713,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				}
 				if l.rawInput != "" {
 					if iconButton(c.Key("live-smart-clear"), iconClose, 11, pal.muted, "清空输入").Clicked() {
-						l.resolveGen++
-						l.resolving = false
+						l.cancelResolve()
 						l.rawInput = ""
 						l.searchQuery = ""
 						l.discoverOpen = false

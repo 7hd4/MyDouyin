@@ -381,6 +381,9 @@ func (c *Client) accessTokenForSession(ctx context.Context, forceRefresh bool, t
 	c.mu.Unlock()
 	_ = c.saveSession()
 	if revoked {
+		if notify := c.cfg.OnSessionExpired; notify != nil {
+			notify()
+		}
 		return "", ErrNeedLogin
 	}
 	return res.AccessToken, nil

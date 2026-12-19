@@ -747,13 +747,13 @@ func (a *app) liveReloadPlatformCells(p livepkg.Platform) {
 			fallback = l.platformFilter
 		}
 		if parsed := livepkg.ParseInput(strings.TrimSpace(l.rawInput), fallback); parsed.Platform == p {
-			l.resolveGen++
-			l.resolving = false
+			l.cancelResolve()
 			l.inputHint = "账号状态已更新，请重新解析直播链接"
 			l.inputBrowserURL = livepkg.CanonicalURL(p, parsed.RoomID)
 		}
 	}
 	if p == livepkg.PlatformYouTube {
+		l.cancelYTEnrichment()
 		reload := func(cell *liveCell) {
 			if !cell.hasRoom() || cell.platform != p {
 				return

@@ -526,6 +526,13 @@ func (a *app) ensureYT() *ytApp {
 	}
 	cfg := a.ytConfig()
 	y := newYTApp(cfg)
+	cfg.OnSessionExpired = func() {
+		a.post(func() {
+			if a.yt == y && !y.logoutBusy && !y.svc.HasSession() {
+				a.ytSyncSession()
+			}
+		})
+	}
 	newSvc := a.newYTService
 	if newSvc == nil {
 		newSvc = func(c yt.Config) yt.Service {

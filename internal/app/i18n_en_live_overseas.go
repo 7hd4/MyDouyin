@@ -36,6 +36,8 @@ func init() {
 	enText["已登录 %d/%d 平台"] = "Signed in to %d/%d platforms"
 	enText["管理直播平台登录状态"] = "Manage live platform sign-ins"
 	enText["YouTube 账号"] = "YouTube account"
+	enText["YouTube 退出失败，请检查账号状态"] = "YouTube sign-out failed. Check your account status."
+	enText["已切换到其他已保存的 YouTube 账号"] = "Switched to another saved YouTube account"
 	enText["%s 账号"] = "%s account"
 	enText["与 YouTube 模式共用登录状态"] = "Uses the same account as YouTube mode"
 	enText["登录 YouTube 后自动读取订阅"] = "Sign in to YouTube to load subscriptions"

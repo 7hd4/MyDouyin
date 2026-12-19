@@ -160,6 +160,7 @@ type ytApp struct {
 	downloadOptionsOpen bool
 
 	authChecked       bool
+	accountGen        int
 	signedIn          bool
 	account           yt.Account
 	loginOpen         bool
@@ -819,19 +820,18 @@ func (a *app) ytRefreshAccount() {
 	if y == nil || y.svc == nil {
 		return
 	}
-	svc := y.svc
+	svc, gen := y.svc, y.accountGen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		acc, err := svc.Account(ctx)
 		cancel()
 		a.post(func() {
-			if a.yt != y {
+			if a.yt != y || y.accountGen != gen || y.logoutBusy {
 				return
 			}
 			if err != nil {
-				if errors.Is(err, yt.ErrNeedLogin) {
-					y.signedIn = false
-					y.account = yt.Account{}
+				if errors.Is(err, yt.ErrNeedLogin) && !svc.HasSession() {
+					a.ytSyncSession()
 				}
 				return
 			}
@@ -839,6 +839,26 @@ func (a *app) ytRefreshAccount() {
 			y.account = acc
 		})
 	}()
+}
+
+func (a *app) ytSyncSession() {
+	y := a.yt
+	y.accountGen++
+	y.signedIn = y.svc.HasSession()
+	y.account = yt.Account{}
+	if y.signedIn {
+		y.account = y.svc.CurrentAccount()
+	}
+	y.accountOpen = false
+	y.subs.reset()
+	y.subsFilter = ytSubsFilter{}
+	for _, ml := range y.mineLists {
+		ml.reset()
+	}
+	y.playlists = ytPlaylistsState{gen: y.playlists.gen + 1}
+	y.mineTab = 0
+	a.liveReloadPlatformCells("youtube")
+	a.ytLoadHome(true)
 }
 
 func (a *app) ytLogout() {
@@ -851,26 +871,22 @@ func (a *app) ytLogout() {
 	session := a.overseas.session
 	svc := y.svc
 	go func() {
-		_ = svc.Logout()
+		err := svc.Logout()
 		clearOverseasCookies(session, "youtube.com")
 		a.post(func() {
 			if a.yt != y {
 				return
 			}
 			y.logoutBusy = false
-			y.signedIn = false
-			y.account = yt.Account{}
-			y.accountOpen = false
-			a.liveReloadPlatformCells("youtube")
-			y.subs.reset()
-			y.subsFilter = ytSubsFilter{}
-			for _, ml := range y.mineLists {
-				ml.reset()
+			a.ytSyncSession()
+			switch {
+			case err != nil:
+				a.toast = "YouTube 退出失败，请检查账号状态"
+			case y.signedIn:
+				a.toast = "已切换到其他已保存的 YouTube 账号"
+			default:
+				a.toast = "已退出 YouTube 登录"
 			}
-			y.playlists = ytPlaylistsState{gen: y.playlists.gen + 1}
-			y.mineTab = 0
-			a.toast = "已退出 YouTube 登录"
-			a.ytLoadHome(true)
 		})
 	}()
 }
