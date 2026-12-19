@@ -917,12 +917,33 @@ func truncate(s string, n int) string {
 // as the phone's 观看记录 lists them (#1116).
 const historyLimit = 500
 
+// historyResponse is GET /hub/history: the newest records, of ?mode= alone
+// when asked, and Modes, every platform that has a record, past the limit
+// too, for 观看记录's filter (#1117).
+type historyResponse struct {
+	Items []MediaCard `json:"items"`
+	Modes []Mode      `json:"modes"`
+}
+
 func (c *Core) history(r *http.Request) (any, error) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 {
 		limit = historyLimit
 	}
 	items := c.mergedHistory(r.Context())
+	modes := []Mode{}
+	for _, it := range items {
+		if m := Mode(it.Source); !slices.Contains(modes, m) {
+			modes = append(modes, m)
+		}
+	}
+	if src := r.URL.Query().Get("mode"); src != "" {
+		m, ok := c.parseMode(src)
+		if !ok {
+			return nil, errNotFound("未知模式：" + src)
+		}
+		items = slices.DeleteFunc(items, func(it hub.Item) bool { return it.Source != hubSource(m) })
+	}
 	if len(items) > limit {
 		items = items[:limit]
 	}
@@ -930,7 +951,7 @@ func (c *Core) history(r *http.Request) (any, error) {
 	for _, it := range items {
 		cards = append(cards, c.itemCard(it))
 	}
-	return map[string]any{"items": cards}, nil
+	return historyResponse{cards, modes}, nil
 }
 
 // mergedHistory is the hub's log with the sites' histories of the modes

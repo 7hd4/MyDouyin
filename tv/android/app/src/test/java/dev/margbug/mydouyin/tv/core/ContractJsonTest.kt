@@ -228,6 +228,8 @@ class ContractJsonTest {
 
         val history = fixture("historyResponse", HistoryResponse.serializer())
         assertEquals("BV1xx411c7mD", history.items.single().id)
+        assertEquals(listOf(Mode.BILI, Mode.DOUYIN), history.modes)
+        assertTrue("older cores answer without modes", CoreJson.decodeFromString(HistoryResponse.serializer(), """{"items":[]}""").modes.isEmpty())
 
         val sources = fixture("tvboxSources", TvboxSources.serializer())
         assertEquals(listOf("本机站"), sources.localType3)

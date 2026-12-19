@@ -431,6 +431,7 @@ func contractFixtures() map[string]any {
 		},
 		"historyResponse": map[string]any{
 			"items": []MediaCard{card},
+			"modes": []Mode{ModeBili, ModeDouyin},
 		},
 		"tvboxSearch": SearchSection{Source: ModeTVBox, Label: "影视", Items: []MediaCard{}, LocalType3: []string{"本机站"}, SkippedType3: []string{"伴侣站"}},
 		"tvboxSources": map[string]any{

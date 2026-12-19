@@ -868,7 +868,11 @@ data class LiveCommentRequest(val source: Mode, val id: String, val text: String
 data class LiveCommentResult(val item: DanmakuItem)
 
 @Serializable
-data class HistoryResponse(val items: List<MediaCard> = emptyList())
+data class HistoryResponse(
+    val items: List<MediaCard> = emptyList(),
+    /** Every platform with a record, those past the limit included, for 观看记录's filter (#1117). */
+    val modes: List<Mode> = emptyList(),
+)
 
 @Serializable
 data class SourceEntry(

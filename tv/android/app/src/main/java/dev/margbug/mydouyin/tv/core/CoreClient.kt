@@ -285,9 +285,12 @@ class CoreClient(
 
     // --- hub history ---
 
-    /** The newest [limit] records, as many as the core's own default (#1116). */
-    suspend fun history(limit: Int = 500): List<MediaCard> =
-        get<HistoryResponse>(v1("hub", "history").addQueryParameter("limit", limit.toString())).items
+    /** The newest [limit] records, as many as the core's own default (#1116), of [mode] alone when given (#1117). */
+    suspend fun history(limit: Int = 500, mode: Mode? = null): HistoryResponse =
+        get<HistoryResponse>(
+            v1("hub", "history").addQueryParameter("limit", limit.toString())
+                .apply { if (mode != null) addQueryParameter("mode", mode.id) },
+        )
 
     suspend fun deleteHistory(source: Mode, id: String) {
         send<Unit>("DELETE", v1("hub", "history").addQueryParameter("source", source.id).addQueryParameter("id", id))

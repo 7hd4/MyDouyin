@@ -1460,6 +1460,18 @@ class AppViewModel internal constructor(
         private set
     var history by mutableStateOf<Load<List<MediaCard>>>(Load.Loading)
         private set
+
+    /** Every platform with a record, those older than [history]'s cut included (#1117). */
+    var historyModes by mutableStateOf<List<Mode>>(emptyList())
+        private set
+
+    /** 片库 › 观看记录's platform filter (#1117); null is 全部. */
+    var historyFilter by mutableStateOf<Mode?>(null)
+        private set
+
+    /** [historyFilter]'s records as the core answers for that platform alone, older ones past [history]'s cut included. */
+    var filteredHistory by mutableStateOf<Load<List<MediaCard>>>(Load.Loading)
+        private set
     var auth by mutableStateOf(AuthStatus())
         private set
     var login by mutableStateOf<LoginUi?>(null)
@@ -4334,8 +4346,37 @@ class AppViewModel internal constructor(
         historyJob = viewModelScope.launch {
             val result = runCatching { c.history() }
             ensureActive()
-            history = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
+            result.onSuccess { historyModes = it.modes }
+            history = result.fold({ Load.Ready(it.items) }, { Load.Failed(errorOf(it)) })
         }
+        historyFilter?.let(::loadFilteredHistory)
+    }
+
+    private var filteredHistoryJob: Job? = null
+
+    /** Shows [mode]'s records at once from [history], then all of them from the core; null shows every platform. */
+    fun filterHistory(mode: Mode?) {
+        historyFilter = mode
+        filteredHistoryJob?.cancel()
+        if (mode == null) return
+        filteredHistory = history.valueOrNull?.let { all -> Load.Ready(all.filter { it.source == mode }) } ?: Load.Loading
+        loadFilteredHistory(mode)
+    }
+
+    private fun loadFilteredHistory(mode: Mode) {
+        val c = client ?: return
+        filteredHistoryJob?.cancel()
+        filteredHistoryJob = viewModelScope.launch {
+            val result = runCatching { c.history(mode = mode) }
+            ensureActive()
+            filteredHistory = result.fold({ Load.Ready(it.items) }, { e -> filteredHistory.takeIf { it is Load.Ready } ?: Load.Failed(errorOf(e)) })
+        }
+    }
+
+    /** Takes the records [gone] picks out of [history] and [filteredHistory] once the core has deleted them. */
+    private fun dropHistory(gone: (MediaCard) -> Boolean) {
+        history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot(gone)) } ?: history
+        filteredHistory = filteredHistory.valueOrNull?.let { list -> Load.Ready(list.filterNot(gone)) } ?: filteredHistory
     }
 
     private fun refreshHongguoHistory() {
@@ -4435,7 +4476,7 @@ class AppViewModel internal constructor(
             runCatching { c.deleteHistory(Mode.YOUTUBE, card.id) }
                 .onSuccess {
                     dropFromLibraryShelf(YOUTUBE_HISTORY, card.id)
-                    history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { it.source == Mode.YOUTUBE && it.id == card.id }) } ?: history
+                    dropHistory { it.source == Mode.YOUTUBE && it.id == card.id }
                     showToast("已从观看记录中删除「${card.title}」")
                 }
                 .onFailure(::showError)
@@ -4448,7 +4489,7 @@ class AppViewModel internal constructor(
         viewModelScope.launch {
             runCatching { c.clearHistory(Mode.YOUTUBE) }
                 .onSuccess {
-                    history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { it.source == Mode.YOUTUBE }) } ?: history
+                    dropHistory { it.source == Mode.YOUTUBE }
                     showToast("已清空本机的 YouTube 观看记录")
                 }
                 .onFailure(::showError)
@@ -4508,7 +4549,7 @@ class AppViewModel internal constructor(
                     .exceptionOrNull()
             }
             val gone = deleted.mapTo(HashSet(), ::historyPickKey)
-            history = history.valueOrNull?.let { list -> Load.Ready(list.filterNot { historyPickKey(it) in gone }) } ?: history
+            dropHistory { historyPickKey(it) in gone }
             historyPicks = historyPicks?.minus(gone)
             val hongguo = deleted.filter { it.source == Mode.HONGGUO }.mapTo(HashSet()) { it.id }
             if (hongguo.isNotEmpty()) {

@@ -691,6 +691,10 @@
         "watchedAt": "2026-12-03T18:00:00Z",
         "extra": {}
       }
+    ],
+    "modes": [
+      "bili",
+      "douyin"
     ]
   },
   "interaction": {
