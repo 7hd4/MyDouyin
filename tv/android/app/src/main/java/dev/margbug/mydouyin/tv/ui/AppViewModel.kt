@@ -4907,8 +4907,10 @@ class AppViewModel internal constructor(
             return
         }
 
+        val adding = addingAccount.takeIf { it == m } // a retried QR code still adds an account
         closeWebLogin()
         closeLogin()
+        addingAccount = adding
         login = LoginUi(m)
         intent(UiIntent.OpenModal(ModalKind.LOGIN))
         loginJob = viewModelScope.launch {
@@ -4953,7 +4955,9 @@ class AppViewModel internal constructor(
                     refreshAuth()
                     loadModes()
                     invalidateMode(m)
+                    val backToAccounts = addingAccount == m
                     closeLogin()
+                    if (backToAccounts) openAccount(m)
                     return@launch
                 }
                 if (poll.dead) return@launch
@@ -4971,6 +4975,7 @@ class AppViewModel internal constructor(
     fun closeLogin() {
         loginJob?.cancel()
         login = null
+        addingAccount = null
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.LOGIN) intent(UiIntent.CloseModal)
     }
 
@@ -5064,8 +5069,11 @@ class AppViewModel internal constructor(
 
     /** Makes a saved login the mode's session; the AuthUpdated event that follows reloads its feeds. */
     fun switchAccount(m: Mode, account: SavedAccount) {
-        changeAccount(m, "已切换到 ${account.name}") { it.switchAccount(m, account.id) }
+        changeAccount(m, "已切换至账号「${account.name}」") { it.switchAccount(m, account.id) }
     }
+
+    /** The mode whose QR login [addAccount] started: its accounts show again once it signs in, the new one among them. */
+    private var addingAccount: Mode? = null
 
     /**
      * Signs another account in beside those kept. Douyin's WebViews forget the login in use first, or its web
@@ -5074,10 +5082,11 @@ class AppViewModel internal constructor(
     fun addAccount(m: Mode, preferWeb: Boolean) {
         if (m == Mode.DOUYIN) bridge?.forgetDouyinWebLogin()
         startLogin(m, preferWeb = preferWeb)
+        if (login?.mode == m) addingAccount = m
     }
 
     fun removeAccount(m: Mode, account: SavedAccount) {
-        changeAccount(m, "已移除 ${account.name}") { it.removeAccount(m, account.id) }
+        changeAccount(m, "已移除账号「${account.name}」") { it.removeAccount(m, account.id) }
     }
 
     private fun changeAccount(m: Mode, done: String, change: suspend (CoreClient) -> List<SavedAccount>) {
