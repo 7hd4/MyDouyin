@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	browserTopBarHeight      float32 = 40
+	browserTopBarHeight      float32 = 42
 	browserSideBarWidth      float32 = 220
 	browserMaxClosedTabs     int     = 20
 	browserEdgePeekZone      float32 = 14
@@ -108,11 +108,12 @@ type browserWorkspace struct {
 	sidePeek   bool
 	sidePeekAt time.Time
 
-	tabs      []*browserTab
-	activeID  uint64
-	nextID    uint64
-	closed    []*browserTab
-	switching bool
+	tabs         []*browserTab
+	activeID     uint64
+	hoveredTabID uint64
+	nextID       uint64
+	closed       []*browserTab
+	switching    bool
 
 	// Shared canonical mode instances whose backend Service, Store, and cover
 	// cache are reused across sibling tabs of the same platform.

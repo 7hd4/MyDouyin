@@ -15,6 +15,7 @@ func init() {
 		"关闭右侧标签页":    "Close Tabs to the Right",
 		"恢复刚关闭的标签页":  "Reopen Closed Tab",
 		"切换左侧竖向标签栏":  "Switch to Left Vertical Tab Bar",
+		"全部标签页":      "All Tabs",
 		"切换顶部水平标签栏":  "Switch to Top Horizontal Tab Bar",
 		"收起侧边标签栏":    "Collapse Sidebar",
 		"展开侧边标签栏":    "Expand Sidebar",
