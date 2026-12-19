@@ -49,7 +49,7 @@ func TestLiveWatchDeviceOAuthUsesTVPlayerAfterPageLoginRequired(t *testing.T) {
 				switch r.URL.Path {
 				case "/watch":
 					pages++
-					if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+					if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != consentCookie {
 						t.Fatal("device OAuth leaked into watch page")
 					}
 					return liveAuthResponse(200, liveLoginPage), nil
@@ -113,7 +113,7 @@ func TestLiveWatchOAuthRecoversBotCheckUnplayable(t *testing.T) {
 				switch r.URL.Path {
 				case "/watch":
 					pages++
-					wantCookie := ""
+					wantCookie := consentCookie
 					if pages > 1 {
 						wantCookie = "SID=fake-web-session"
 					}
@@ -166,7 +166,7 @@ func TestLiveWatchWebCookieRetryRemainsSeparateFromDeviceOAuth(t *testing.T) {
 		}
 		pages++
 		if pages == 1 {
-			if r.Header.Get("Cookie") != "" {
+			if r.Header.Get("Cookie") != consentCookie {
 				t.Fatal("first watch fetch should remain anonymous")
 			}
 			return liveAuthResponse(200, liveLoginPage), nil
