@@ -86,6 +86,7 @@ import dev.margbug.mydouyin.tv.core.hongguoReservationOnline
 import dev.margbug.mydouyin.tv.core.hongguoSubscribeItemId
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
+import dev.margbug.mydouyin.tv.core.isPhotoNote
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.core.pickId
@@ -157,6 +158,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -2593,6 +2595,8 @@ class AppViewModel internal constructor(
         private set
 
     fun openDetail(card: MediaCard) {
+        // A photo note has no episodes to play: its page is the note itself, from the shelves too (#1100).
+        if (card.isPhotoNote) return openDynamicPost(card)
         beginPhoneRoute()
         val ui = DetailUi(card)
         detail = ui
@@ -2606,6 +2610,7 @@ class AppViewModel internal constructor(
         dynamicPost = DynamicPostUi(card)
         intent(UiIntent.OpenModal(ModalKind.DYNAMIC_POST))
         val c = client ?: return
+        if (card.isPhotoNote) return loadPhotoNote(c, card)
         val opusId = card.extra["opusId"] ?: return
         val ref = buildJsonObject {
             put("opusId", opusId)
@@ -2621,6 +2626,29 @@ class AppViewModel internal constructor(
                 body = body,
                 selectedImageIndex = current.selectedImageIndex.coerceIn(0, body.images.lastIndex.coerceAtLeast(0)),
                 fullscreenImage = current.fullscreenImage && body.images.isNotEmpty(),
+            )
+        }
+    }
+
+    /**
+     * A photo note's pictures, text, author and counts are its detail's (#1100): the post body, and
+     * the detail card over the tapped one, so the author row and counts fill in.
+     */
+    private fun loadPhotoNote(c: CoreClient, card: MediaCard) {
+        postJob = viewModelScope.launch {
+            val det = runCatching { withContext(Dispatchers.Default) { c.detail(card) } }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrElse { e ->
+                    if (dynamicPost?.card == card) showToast("加载笔记失败：${e.message.orEmpty()}", ToastLevel.ERROR)
+                    return@launch
+                }
+            val current = dynamicPost?.takeIf { it.card == card } ?: return@launch
+            val body = det.postBody?.takeIf { it.blocks.isNotEmpty() }
+            val shown = det.card?.let { it.copy(source = card.source, id = card.id, extra = JsonObject(card.extra + it.extra)) } ?: card
+            dynamicPost = current.copy(
+                card = shown,
+                body = body ?: current.body,
+                selectedImageIndex = current.selectedImageIndex.coerceIn(0, (body?.images?.lastIndex ?: 0).coerceAtLeast(0)),
             )
         }
     }

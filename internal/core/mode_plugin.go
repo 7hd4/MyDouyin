@@ -355,6 +355,8 @@ func (p *pluginMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	switch {
 	case chosen.ID == "calendar" || chosen.Kind == "calendar":
 		return p.calendarFeed(ctx, q)
+	case (chosen.Kind == "short_feed" || chosen.ID == "short") && p.manifest().Layout == plugin.LayoutWaterfall:
+		return p.waterfallVideoFeed(ctx, *chosen, q)
 	case chosen.Kind == "short_feed" || chosen.ID == "short":
 		return p.shortFeed(ctx, q)
 	case chosen.Kind == "shelves" || chosen.ID == "home":
@@ -460,6 +462,25 @@ func (p *pluginMode) shortFeed(ctx context.Context, q FeedQuery) (FeedPage, erro
 		out.HasMore = true
 	}
 	return out, nil
+}
+
+// waterfallVideoFeed is a note community's 视频 channel (#1100). The desktop's
+// waterfall loads every channel through browseCatalog, where MyXHS falls back
+// to the videos of 推荐 when the site hands a visitor an empty video feed; the
+// shortDramaFeed hook has no fallback and left the phone's tab empty. Photo
+// notes have no stream for the swipe player.
+func (p *pluginMode) waterfallVideoFeed(ctx context.Context, spec plugin.ChannelSpec, q FeedQuery) (FeedPage, error) {
+	pg, err := p.catalogFeed(ctx, spec, q)
+	if err != nil {
+		return FeedPage{}, err
+	}
+	pg.Filters = nil
+	pg.Items = slices.DeleteFunc(pg.Items, func(c MediaCard) bool { return c.Extra["contentKind"] == plugin.ContentKindGallery })
+	for i := range pg.Items {
+		pg.Items[i].IsVertical = true
+		pg.Items[i].Aspect = Aspect9x16
+	}
+	return pg, nil
 }
 
 func defaultPluginBrowseFilters() []FilterGroup {

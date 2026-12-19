@@ -789,9 +789,13 @@ val MediaCard.episodeIndex: Int get() = (episode - 1).coerceAtLeast(0)
 val MediaCard.isUserCard: Boolean
     get() = extra["kind"]?.jsonPrimitive?.contentOrNull == "user" || id.startsWith("user:")
 
-/** True when this card represents a non-video dynamic post (picture, text, or forwarded post). */
+/** True when this card represents a non-video dynamic post (picture, text, or forwarded post), a photo note included. */
 val MediaCard.isDynamicPostCard: Boolean
-    get() = extra["kind"]?.jsonPrimitive?.contentOrNull == "dynamic" || id.startsWith("dyn:")
+    get() = extra["kind"]?.jsonPrimitive?.contentOrNull == "dynamic" || id.startsWith("dyn:") || isPhotoNote
+
+/** A note community plugin's photo note (小红书图文): its pictures come from the detail, it has no stream (#1100). */
+val MediaCard.isPhotoNote: Boolean
+    get() = extra["contentKind"]?.jsonPrimitive?.contentOrNull.equals("gallery", ignoreCase = true)
 
 /** Creator identifier (`sec_uid` for Douyin) carried by a video, live, or user card. */
 val MediaCard.creatorAuthorId: String
