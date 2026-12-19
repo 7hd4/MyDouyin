@@ -460,6 +460,46 @@ internal fun DramaBar(
     }
 }
 
+/**
+ * 红果 刷剧's capsules over the picture, as the desktop's top bar has them (#1122): 第 N/M 季, the
+ * score, and 追剧 with how many follow the drama, so none of it waits on the detail page.
+ */
+@Composable
+internal fun DramaPills(session: PlaySession, onFollow: () -> Unit) {
+    val drama = session.drama
+    val a = session.actions
+    val pill = Modifier.height(26.dp).clip(CircleShape).background(Color(0x33000000)).border(0.5.dp, Color(0x29FFFFFF), CircleShape)
+    val style = PhoneTypography.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val score = drama?.score.orEmpty().trim()
+        val labels = listOfNotNull(
+            drama?.takeIf { it.seasonCount > 1 }?.let { "第 ${it.seasonNumber}/${it.seasonCount} 季" },
+            score.takeIf { it.isNotEmpty() }?.let { if (it.toDoubleOrNull() != null) "$it 分" else it },
+        )
+        for (label in labels) {
+            Box(pill.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                PhoneText(label, style = style, color = Color.White, maxLines = 1)
+            }
+        }
+        if (a.canCollect) {
+            Row(
+                pill.background(if (a.collected) ShortLikeRed.copy(alpha = 0.28f) else Color.Transparent)
+                    .semantics {
+                        contentDescription = if (a.collected) "取消追剧" else "追剧"
+                        selected = a.collected
+                    }
+                    .clickable(role = Role.Button, onClick = onFollow).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PhoneIcon(if (a.collected) PhoneIcons.HeartFilled else PhoneIcons.Heart, null, Modifier.size(13.dp), tint = if (a.collected) ShortLikeRed else Color.White)
+                val label = if (a.collected) "已追剧" else "追剧"
+                PhoneText(if (a.favoriteCount > 0) "$label · ${compactCount(a.favoriteCount)}" else label, style = style, color = Color.White, maxLines = 1)
+            }
+        }
+    }
+}
+
 /** The live room's streamer pill: avatar, name, likes and a follow button. */
 @Composable
 internal fun LiveStreamerPill(

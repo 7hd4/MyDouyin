@@ -129,6 +129,7 @@ class ContractJsonTest {
         assertFalse(actions.coined)
         assertNull(session.nextCard)
         assertTrue(session.seekPreviewEndpoint.startsWith("/api/v1/seek-preview?"))
+        assertEquals(DramaInfo(seasonNumber = 2, seasonCount = 3, score = "9.1"), session.drama)
         val preview = fixture("seekPreview", SeekPreview.serializer())
         assertEquals(listOf(3, 10, 10, 160, 90), listOf(preview.count, preview.cols, preview.rows, preview.width, preview.height))
         assertEquals(listOf(0L, 4000L, 8000L), preview.timesMs)

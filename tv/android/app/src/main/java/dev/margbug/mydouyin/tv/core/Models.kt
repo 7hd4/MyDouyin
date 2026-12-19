@@ -481,6 +481,8 @@ data class PlaySession(
     val seekPreviewEndpoint: String = "",
     /** The stretches the SponsorBlock community marked (YouTube, #758), to skip or color on the bar. */
     val skipSegments: List<SkipSegment> = emptyList(),
+    /** 红果: which season of how many and the score, beside the title (#1122); 追剧 is [actions]. */
+    val drama: DramaInfo? = null,
 ) {
     val streamKind: StreamType
         get() = when (streamType.lowercase()) {
@@ -497,6 +499,10 @@ data class PlaySession(
             }
         }
 }
+
+/** A drama's place among its seasons, [seasonCount] 0 for a single season, and its score (internal/core DramaInfo). */
+@Serializable
+data class DramaInfo(val seasonNumber: Int = 0, val seasonCount: Int = 0, val score: String = "")
 
 /**
  * Body of `POST /api/v1/play/progress` (internal/core ProgressReport). [card] is what the hub

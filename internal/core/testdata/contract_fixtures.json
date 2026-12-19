@@ -929,7 +929,12 @@
       "commentCount": 56
     },
     "nextCard": null,
-    "seekPreviewEndpoint": "/api/v1/seek-preview?ep=0\u0026id=BV1xx411c7mD\u0026source=bili"
+    "seekPreviewEndpoint": "/api/v1/seek-preview?ep=0\u0026id=BV1xx411c7mD\u0026source=bili",
+    "drama": {
+      "seasonNumber": 2,
+      "seasonCount": 3,
+      "score": "9.1"
+    }
   },
   "pluginMarketResponse": {
     "plugins": [

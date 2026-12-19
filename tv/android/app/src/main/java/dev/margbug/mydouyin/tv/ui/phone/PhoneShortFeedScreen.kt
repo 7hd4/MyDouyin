@@ -882,6 +882,7 @@ private fun ShortBottomChrome(
                     }
                 }
                 if (drama) {
+                    if (session.source == Mode.HONGGUO) DramaPills(session, vm::collectFromPlayer)
                     DramaBar(
                         session = session,
                         embedded = host.embedded,
