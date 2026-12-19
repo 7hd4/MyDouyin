@@ -652,10 +652,7 @@ func (l *liveApp) initImages(a *app) {
 
 // streamClient is the client a room on p streams its media through.
 func (l *liveApp) streamClient(p livepkg.Platform) *http.Client {
-	if p == livepkg.PlatformYouTube {
-		return l.overseasClient
-	}
-	if livepkg.Overseas(p) {
+	if p == livepkg.PlatformYouTube || livepkg.Overseas(p) {
 		return l.overseasMedia
 	}
 	return l.mediaClient

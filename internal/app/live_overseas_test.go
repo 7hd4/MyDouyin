@@ -74,8 +74,10 @@ func TestMyLiveYouTubePinnedBroadcastAndNetwork(t *testing.T) {
 	a := env.a
 	a.switchMode(modeLive)
 	l := a.ml
-	overseas := &http.Client{}
-	l.overseasClient = overseas
+	overseas := l.overseasMedia
+	if overseas == nil || overseas.Timeout != 0 || overseas == l.overseasClient {
+		t.Fatal("HLS must use a dedicated overseas media client without an overall timeout")
+	}
 	var gotClient *http.Client
 	a.openLiveStream = func(_ context.Context, _ string, opts media.StreamOptions, _ bool) (players, error) {
 		gotClient = opts.Client
