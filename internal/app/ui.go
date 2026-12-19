@@ -4087,6 +4087,9 @@ func (a *app) leftEdge(modalOpen bool) leftEdgeOwner {
 	if modalOpen || a.brandMenuOpen {
 		return leftEdgeNone
 	}
+	if a.browser.on && a.browserLayout() == browserTabsSide && !a.browserChromeAutoHidden() {
+		return leftEdgeNone
+	}
 	if a.pageDockAtEdge() {
 		return leftEdgePageDock
 	}

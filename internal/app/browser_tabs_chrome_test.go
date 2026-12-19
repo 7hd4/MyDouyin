@@ -187,7 +187,8 @@ func TestBrowserTabsChromeVerticalSidebarCollapseAndPeek(t *testing.T) {
 		t.Fatal("expected vertical sidebar omnibox action button")
 	}
 
-	// Collapse sidebar -> inset becomes zero and video gets full width.
+	// Collapse sidebar -> inset becomes zero, video gets full width, and a visible
+	// expand button stays accessible so the user is never locked out.
 	if err := tt.Click("收起侧边标签栏"); err != nil {
 		t.Fatalf("click collapse sidebar: %v", err)
 	}
@@ -202,8 +203,11 @@ func TestBrowserTabsChromeVerticalSidebarCollapseAndPeek(t *testing.T) {
 	if lastRoomW != 1100 {
 		t.Fatalf("collapsed roomW = %v, want 1100", lastRoomW)
 	}
+	if _, ok := tt.Find("展开侧边标签栏"); !ok {
+		t.Fatal("expected visible 展开侧边标签栏 button while sidebar is collapsed")
+	}
 
-	// Hover left edge (x < browserEdgePeekZone) -> floating sidebar peeks over stage.
+	// Hover left edge (below expand button) -> floating sidebar peeks over stage.
 	tt.Move(4, 240)
 	tt.Frame()
 	if !a.browser.sidePeek {
@@ -222,22 +226,38 @@ func TestBrowserTabsChromeVerticalSidebarCollapseAndPeek(t *testing.T) {
 		t.Fatal("expected sidePeek to close after linger timeout")
 	}
 
-	// Test auto-hide during video playback when uncollapsed.
-	a.browser.sideCollapsed = false
-	a.browser.sideAutoHide = true
+	// Clicking the visible expand button permanently restores the docked sidebar.
+	if err := tt.Click("展开侧边标签栏"); err != nil {
+		t.Fatalf("click expand sidebar button: %v", err)
+	}
+	tt.Frame()
+	if a.browser.sideCollapsed || lastInsetW != browserSideBarWidth {
+		t.Fatalf("after clicking expand: collapsed=%v insetW=%v, want false/%v", a.browser.sideCollapsed, lastInsetW, browserSideBarWidth)
+	}
+
+	// Cmd+\ toggles vertical sidebar collapse and expand cleanly.
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Frame()
+	if !a.browser.sideCollapsed || lastInsetW != 0 {
+		t.Fatalf("Cmd+\\ collapse failed: collapsed=%v insetW=%v", a.browser.sideCollapsed, lastInsetW)
+	}
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Frame()
+	if a.browser.sideCollapsed || lastInsetW != browserSideBarWidth {
+		t.Fatalf("Cmd+\\ expand failed: collapsed=%v insetW=%v", a.browser.sideCollapsed, lastInsetW)
+	}
+
+	// Starting video playback must NOT auto-collapse the sidebar behind the user's back.
 	a.activateBrowserTab(a.browser.tabs[0].id) // switch back to Douyin tab
 	ready(t, a.pages[0].list[0])
 	a.paused = false
 	tt.Frame()
 
-	if lastInsetW != 0 {
-		t.Fatalf("auto-hidden playing sidebar insetW = %v, want 0", lastInsetW)
-	}
-	// Pausing playback restores the docked sidebar.
-	a.paused = true
-	tt.Frame()
 	if lastInsetW != browserSideBarWidth {
-		t.Fatalf("paused sidebar insetW = %v, want %v", lastInsetW, browserSideBarWidth)
+		t.Fatalf("playing video auto-hid sidebar: insetW = %v, want %v", lastInsetW, browserSideBarWidth)
+	}
+	if a.browser.sideCollapsed {
+		t.Fatal("playing video must not flip sideCollapsed")
 	}
 }
 
@@ -360,12 +380,6 @@ func TestBrowserTabsChromeSettingsPanelControls(t *testing.T) {
 	tt.Frame()
 	if !a.browser.sideCollapsed {
 		t.Fatal("expected settings switch to enable sideCollapsed")
-	}
-
-	clickScrolled(t, tt, "播放时自动收起左侧标签栏开关")
-	tt.Frame()
-	if !a.browser.sideAutoHide {
-		t.Fatal("expected settings switch to enable sideAutoHide")
 	}
 }
 

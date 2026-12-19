@@ -17,6 +17,7 @@ var (
 	iconBrowserSidebar  = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="M5.5 8.5h1.5"/><path d="M5.5 12h1.5"/>`)
 	iconBrowserTopbar   = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M8 4v5"/>`)
 	iconBrowserCollapse = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m16 9-3 3 3 3"/>`)
+	iconBrowserExpand   = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m13 9 3 3-3 3"/>`)
 	iconBrowserExit     = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="m10 12.5 4 4"/><path d="m14 12.5-4 4"/>`)
 	iconBrowserGo       = strokeIcon(`<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>`)
 )
@@ -35,24 +36,13 @@ func (a *app) browserChromeAutoHidden() bool {
 	return full || a.theater || a.clear
 }
 
-func (a *app) browserActiveVideoPlaying() bool {
-	t := a.browserActiveTab()
-	if t == nil || t.kind == browserTabNew {
-		return false
+func (a *app) toggleBrowserSideCollapsed() {
+	a.browser.sideCollapsed = !a.browser.sideCollapsed
+	if !a.browser.sideCollapsed {
+		a.browser.sidePeek = false
 	}
-	if sp, ok := a.playback(t.mode); ok {
-		return !sp.paused
-	}
-	if a.isShortVideo() && a.showsPlayer() && !a.paused {
-		if s := a.shownVideo(); s != nil && s.vp != nil {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *app) browserSideAutoHidden() bool {
-	return a.browser.sideAutoHide && !a.browserActiveIsNewTab() && a.browserActiveVideoPlaying()
+	a.saveSettings()
+	a.redraw()
 }
 
 func (a *app) browserTopBarVisible(_ *ui.Context) bool {
@@ -61,7 +51,7 @@ func (a *app) browserTopBarVisible(_ *ui.Context) bool {
 
 func (a *app) browserSideBarDocked(_ *ui.Context) bool {
 	return a.browser.on && a.browserLayout() == browserTabsSide &&
-		!a.browser.sideCollapsed && !a.browserChromeAutoHidden() && !a.browserSideAutoHidden()
+		!a.browser.sideCollapsed && !a.browserChromeAutoHidden()
 }
 
 func (a *app) browserChromeInset(c *ui.Context) (w, h float32) {
@@ -109,10 +99,8 @@ func (a *app) browserTopRightButton(c *ui.Context) {
 				a.openNewBrowserTab()
 			}
 			if a.browserLayout() == browserTabsSide {
-				if m.Item(tl(onOff(a.browser.sideCollapsed, "展开侧边标签栏", "收起侧边标签栏"))).Chosen() {
-					a.browser.sideCollapsed = !a.browser.sideCollapsed
-					a.saveSettings()
-					a.redraw()
+				if m.Item(tl(onOff(a.browser.sideCollapsed, "展开侧边标签栏", "收起侧边标签栏"))).Shortcut(ui.Cmd, ui.KeyBackslash).Chosen() {
+					a.toggleBrowserSideCollapsed()
 				}
 			}
 		}
@@ -173,6 +161,11 @@ func (a *app) browserWindowKeys(c *ui.Context, modalOpen, _ bool) {
 			a.cycleBrowserTab(1)
 		}
 	})
+	c.OnWindowShortcut(ui.Cmd, ui.KeyBackslash, func() {
+		if !c.ShortcutRepeated() && a.browserLayout() == browserTabsSide {
+			a.toggleBrowserSideCollapsed()
+		}
+	})
 }
 
 func (a *app) browserTabKeys(c *ui.Context, _ bool) {
@@ -199,7 +192,11 @@ func (a *app) browserTabKeys(c *ui.Context, _ bool) {
 	})
 }
 
-func (a *app) browserUpdateEdgePeek(c *ui.Context, px, py float32, over, canTopPeek, canSidePeek bool) {
+func browserSideExpandTop() float32 {
+	return onOff(runtime.GOOS == "darwin", float32(44), 62)
+}
+
+func (a *app) browserUpdateEdgePeek(c *ui.Context, px, py float32, over, canTopPeek, canSidePeek, showSideExpand bool) {
 	now := c.Now()
 	linger := func(at *time.Time) bool {
 		if at.IsZero() {
@@ -235,8 +232,10 @@ func (a *app) browserUpdateEdgePeek(c *ui.Context, px, py float32, over, canTopP
 		a.browser.sidePeek = false
 		a.browser.sidePeekAt = time.Time{}
 	} else {
+		expandTop := browserSideExpandTop()
+		overExpandBtn := showSideExpand && px >= 0 && px <= 54 && py >= expandTop-6 && py <= expandTop+38
 		switch {
-		case over && px >= 0 && px < browserEdgePeekZone:
+		case over && px >= 0 && px < browserEdgePeekZone && !overExpandBtn:
 			a.browser.sidePeek = true
 			a.browser.sidePeekAt = time.Time{}
 		case a.browser.sidePeek && over && px >= 0 && px <= browserSideBarWidth+8:
@@ -264,10 +263,11 @@ func (a *app) browserWrapContent(c *ui.Context, inner func()) {
 	layout := a.browserLayout()
 	canTopPeek := layout == browserTabsTop && !topDocked
 	canSidePeek := layout == browserTabsSide && !sideDocked
+	showSideExpand := canSidePeek && a.browser.sideCollapsed && !a.browserChromeAutoHidden()
 
 	shell := ui.Box(c.Key("browser-shell")).Fill()
 	px, py, over := shell.PointerPosition()
-	a.browserUpdateEdgePeek(c, px, py, over, canTopPeek, canSidePeek)
+	a.browserUpdateEdgePeek(c, px, py, over, canTopPeek, canSidePeek, showSideExpand)
 
 	shell.Children(func() {
 		switch {
@@ -283,6 +283,20 @@ func (a *app) browserWrapContent(c *ui.Context, inner func()) {
 			})
 		default:
 			ui.Box(c.Key("browser-stage")).Fill().Clip().Children(inner)
+		}
+
+		if showSideExpand && !a.browser.sidePeek {
+			expandBtn := ui.ButtonBase(c.Key("browser-side-expand")).Absolute().
+				Top(browserSideExpandTop()).Left(16).Size(32, 32).Radius(10).Center().ZIndex(84).
+				FocusRing(false).Label(tl("展开侧边标签栏")).Tooltip(tl("展开侧边标签栏")).
+				Border(1, pal.hairline).Shadow(0, 4, 14, -4, pal.cardShadow)
+			expandBtn.Background(onOff(expandBtn.Hovered(), pal.pillHoverBg, pal.popover))
+			expandBtn.Children(func() {
+				ui.Icon(c, iconBrowserExpand).Size(15, 15).TextColor(onOff(expandBtn.Hovered(), pal.accent, pal.strong))
+			})
+			if expandBtn.Clicked() {
+				a.toggleBrowserSideCollapsed()
+			}
 		}
 
 		if canTopPeek && a.browser.topPeek {
@@ -763,13 +777,9 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 			})
 			ui.Box(c).Grow(1)
 			collapseLabel := onOff(a.browser.sideCollapsed, "展开侧边标签栏", "收起侧边标签栏")
-			if iconButton(c.Key("browser-side-collapse"), iconBrowserCollapse, 13, onOff(a.browser.sideCollapsed, pal.accent, pal.muted), collapseLabel).Tooltip(tl(collapseLabel)).Clicked() {
-				a.browser.sideCollapsed = !a.browser.sideCollapsed
-				if !a.browser.sideCollapsed {
-					a.browser.sidePeek = false
-				}
-				a.saveSettings()
-				a.redraw()
+			collapseIcon := onOff(a.browser.sideCollapsed, iconBrowserExpand, iconBrowserCollapse)
+			if iconButton(c.Key("browser-side-collapse"), collapseIcon, 13, onOff(a.browser.sideCollapsed, pal.accent, pal.muted), collapseLabel).Tooltip(tl(collapseLabel)).Clicked() {
+				a.toggleBrowserSideCollapsed()
 			}
 			if iconButton(c.Key("browser-switch-top"), iconBrowserTopbar, 13, pal.muted, "切换顶部水平标签栏").Tooltip(tl("切换顶部水平标签栏")).Clicked() {
 				a.setBrowserTabLayout(browserTabsTop)

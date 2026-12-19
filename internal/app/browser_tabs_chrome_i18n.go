@@ -41,10 +41,7 @@ func init() {
 		"选择经典顶部水平标签栏，或 Arc 风格左侧竖向标签栏": "Choose a classic top horizontal tab bar or an Arc-style left vertical tab sidebar",
 		"收起左侧竖向标签栏":   "Collapse Left Vertical Tab Bar",
 		"收起左侧竖向标签栏开关": "Collapse Left Vertical Tab Bar toggle",
-		"将左侧标签栏收起以获得更宽画面，鼠标移至左边缘自动滑出":   "Collapse the left tab sidebar for more room; hover the left edge to peek",
-		"播放时自动收起左侧标签栏":                  "Auto-Hide Left Tab Bar During Playback",
-		"播放时自动收起左侧标签栏开关":                "Auto-Hide Left Tab Bar During Playback toggle",
-		"视频播放时自动隐藏左侧竖向标签栏，悬停屏幕左边缘可随时呼出": "Automatically hide the left tab bar while playing video; hover the left edge to reveal",
+		"将左侧标签栏收起以获得更宽画面，可点击左上角展开按钮、按快捷键或移至左边缘呼出": "Collapse the left tab sidebar for more room; click the top-left expand button, press the shortcut, or hover the left edge to reveal",
 	} {
 		if _, exists := enText[zh]; !exists {
 			enText[zh] = en

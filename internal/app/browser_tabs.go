@@ -101,7 +101,6 @@ type browserWorkspace struct {
 	on            bool
 	layout        browserTabLayout
 	sideCollapsed bool
-	sideAutoHide  bool
 
 	topPeek    bool
 	topPeekAt  time.Time
@@ -130,10 +129,6 @@ type browserWorkspace struct {
 
 func (a *app) browserLayout() browserTabLayout {
 	return normalizeBrowserTabLayout(string(a.browser.layout))
-}
-
-func (a *app) browserSideAutoHideValue() bool {
-	return a.browser.sideAutoHide
 }
 
 func (a *app) browserActiveTab() *browserTab {
