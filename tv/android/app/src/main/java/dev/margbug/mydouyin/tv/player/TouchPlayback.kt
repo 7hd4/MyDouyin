@@ -693,13 +693,14 @@ internal interface VerticalPan {
 internal enum class StageTap { PLAY_PAUSE, TOGGLE_CONTROLS, LIKE, SEEK, NONE }
 
 /**
- * The short feed: a video with likes taps as Douyin's, whichever [TapToPause] is set: the tap plays or pauses
- * and the double tap likes (#988). Elsewhere the [TapToPause] tap plays or pauses and the other one shows or hides
- * the controls. Live never pauses in the feed, so its tap shows or hides the controls and its double tap likes.
+ * The short feed: while [likes] (设置 › 双击点赞) is on, a video with likes taps as Douyin's, whichever [TapToPause]
+ * is set: the tap plays or pauses and the double tap likes (#988). Elsewhere, or with [likes] off (#1095), the
+ * [TapToPause] tap plays or pauses and the other one shows or hides the controls. Live never pauses in the feed, so
+ * its tap shows or hides the controls and its double tap likes, or does nothing with [likes] off.
  */
-internal fun shortFeedTap(double: Boolean, mode: TapToPause, live: Boolean, canLike: Boolean): StageTap = when {
-    live -> if (double) StageTap.LIKE else StageTap.TOGGLE_CONTROLS
-    canLike -> if (double) StageTap.LIKE else StageTap.PLAY_PAUSE
+internal fun shortFeedTap(double: Boolean, mode: TapToPause, live: Boolean, canLike: Boolean, likes: Boolean = true): StageTap = when {
+    live -> if (!double) StageTap.TOGGLE_CONTROLS else if (likes) StageTap.LIKE else StageTap.NONE
+    canLike && likes -> if (double) StageTap.LIKE else StageTap.PLAY_PAUSE
     (mode == TapToPause.SINGLE) != double -> StageTap.PLAY_PAUSE
     else -> StageTap.TOGGLE_CONTROLS
 }

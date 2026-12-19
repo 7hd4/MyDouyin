@@ -184,7 +184,7 @@ internal class ShortFeedHost(
 /**
  * The phone short feed, as iOS `ShortFeedViewController`: a full-bleed page with the caption and a
  * hairline scrubber at the bottom, the action rail on the right, a tap to pause and a double tap to like where
- * liking exists (elsewhere the 暂停手势 tap pauses and the other shows or hides the controls), hold for 2×, swipe up/down for the next page, pinch for clean screen, a right-edge swipe to the
+ * liking exists and 双击点赞 is on (elsewhere the 暂停手势 tap pauses and the other shows or hides the controls), hold for 2×, swipe up/down for the next page, pinch for clean screen, a right-edge swipe to the
  * creator, and sheets for comments, episodes and share/more. A warm pool keeps frame 0 of the next
  * page so a swipe lands on a picture. This is the full-screen player; [EmbeddedPhoneShortFeed] is the
  * same feed inside a Discover tab.
@@ -790,6 +790,7 @@ private fun StageGestures(
     val bound by rememberUpdatedState(quadrant)
     val gestures by rememberUpdatedState(vm.phoneOverlay.gestures)
     val tapToPause by rememberUpdatedState(vm.settings.tapToPause)
+    val doubleTapLikes by rememberUpdatedState(vm.settings.doubleTapLike)
     val singleTapToggles by rememberUpdatedState(tapTogglesControls)
     val sessionId = pb.session?.sessionId
     Box(
@@ -798,7 +799,7 @@ private fun StageGestures(
             fun tapped(double: Boolean, at: Offset) {
                 if (double && bound.run(gestures.resolve(QuadrantGesture.DOUBLE_TAP, at, size), at)) return
                 val actions = pb.session?.actions
-                val action = if (!double && singleTapToggles) StageTap.TOGGLE_CONTROLS else shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true)
+                val action = if (!double && singleTapToggles) StageTap.TOGGLE_CONTROLS else shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true, likes = doubleTapLikes)
                 when (action) {
                     StageTap.PLAY_PAUSE -> pause()
                     StageTap.TOGGLE_CONTROLS -> toggleControls()

@@ -1170,6 +1170,7 @@
     ],
     "hideDouyinHot": true,
     "tapToPause": "single",
+    "doubleTapLike": false,
     "backgroundPlayback": true,
     "douyinPickTabs": [
       {

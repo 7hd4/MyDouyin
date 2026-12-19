@@ -56,6 +56,7 @@ func contractFixtures() map[string]any {
 	settings.NewModesDisabled = true
 	settings.KnownModes = append([]Mode(nil), AllModes...)
 	settings.TapToPause = TapToPauseSingle
+	settings.DoubleTapLike = false
 	settings.BackgroundPlayback = true
 	return map[string]any{
 		"startCoreConfig": Config{
