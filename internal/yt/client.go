@@ -505,6 +505,8 @@ func (c *Client) fetchPageAs(ctx context.Context, path, cookie string) (string, 
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	} else {
+		// As /youtubei sends it: without consent an EU exit gets the consent page.
+		req.Header.Set("Cookie", consentCookie)
 		c.applyVisitorHeader(req)
 	}
 	resp, err := c.http.Do(req)
@@ -718,7 +720,10 @@ func audioConfigLoudness(ac map[string]any) media.LoudnessMeta {
 	return media.LoudnessMeta{}
 }
 
-func (c *Client) watchViaPlayer(ctx context.Context, id string, sts int, jsURL string) (*WatchSession, bool) {
+// watchViaPlayer asks /player for id. ok is false when Watch should read
+// the watch page instead; sess is then /player's bot check, if it was one,
+// the answer to give should the watch page not load.
+func (c *Client) watchViaPlayer(ctx context.Context, id string, sts int, jsURL string) (sess *WatchSession, ok bool) {
 	playerResp, err := c.postInnerTube(ctx, "player", map[string]any{
 		"videoId": id,
 		"playbackContext": map[string]any{
@@ -733,7 +738,7 @@ func (c *Client) watchViaPlayer(ctx context.Context, id string, sts int, jsURL s
 	c.mu.RLock()
 	cver, vis := c.clientVersion, c.visitorData
 	c.mu.RUnlock()
-	sess := &WatchSession{
+	sess = &WatchSession{
 		VideoID:        id,
 		ClientVersion:  cver,
 		VisitorData:    vis,
@@ -747,13 +752,11 @@ func (c *Client) watchViaPlayer(ctx context.Context, id string, sts int, jsURL s
 		return sess, true
 	}
 	if sess.NeedSignIn {
-		// Retry on /watch when web sign-in cookies exist; otherwise report bot check immediately.
-		if c.cfg.WebCookies != nil && c.cfg.WebCookies() != "" {
-			return nil, false
-		}
+		// /player's bot check is not the watch page's: on the same exit the
+		// anonymous watch page often still plays, web sign-in or not (#1071).
 		sess.DetailPending = false
 		sess.AccountPending = false
-		return sess, true
+		return sess, false
 	}
 	// Stale signatureTimestamp or rejected /player payload: clear sts and fall back to /watch.
 	c.mu.Lock()
@@ -777,14 +780,20 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 	c.mu.RLock()
 	sts, jsURL := c.sts, c.playerJSURL
 	c.mu.RUnlock()
+	var botCheck *WatchSession
 	if sts > 0 {
-		if sess, ok := c.watchViaPlayer(ctx, id, sts, jsURL); ok {
+		sess, ok := c.watchViaPlayer(ctx, id, sts, jsURL)
+		if ok {
 			return sess, nil
 		}
+		botCheck = sess
 	}
 
 	wp, err := c.loadWatchPage(ctx, "/watch?v="+id+"&hl=zh-CN")
 	if err != nil {
+		if botCheck != nil {
+			return botCheck, nil
+		}
 		return nil, err
 	}
 	htmlStr, ytCfg, playerResp := wp.html, wp.ytCfg, wp.player
