@@ -1,0 +1,360 @@
+package app
+
+import (
+	"testing"
+	"time"
+
+	"douyin/internal/hub"
+	"github.com/egoist/mygo/ui"
+)
+
+func newBrowserChromeTestApp() *app {
+	a := &app{
+		mode:  modeDouyin,
+		pages: []*page{stub("推荐", 2)},
+	}
+	a.feed = a.pages[0]
+	a.picks = stub("精选", 2)
+	a.picks.grid = true
+	a.home = &page{title: "引力场", grid: true}
+	return a
+}
+
+func TestBrowserTabsChromeTopBarToggleAndNewTabLaunch(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.hub, _ = hub.OpenLog("")
+	a.hub.Record(hub.Item{
+		Source: hub.Bili,
+		ID:     "BV1xx411c7mD",
+		Title:  "测试最近观看视频",
+		Author: "测试UP",
+	})
+
+	var lastInsetW, lastInsetH, lastRoomW, lastRoomH float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		testViewMu.Lock()
+		defer testViewMu.Unlock()
+		a.view(c)
+		lastInsetW, lastInsetH = a.browserChromeInset(c)
+		lastRoomW, lastRoomH = a.roomSize(c)
+	}, 1100, 760)
+	tt.Frame()
+
+	if a.browser.on {
+		t.Fatal("browser mode should start disabled")
+	}
+	if lastInsetW != 0 || lastInsetH != 0 {
+		t.Fatalf("classic mode inset = (%v, %v), want (0, 0)", lastInsetW, lastInsetH)
+	}
+
+	// 1. Click top-right toggle button to enable Browser Mode.
+	if err := tt.Click("开启标签页模式"); err != nil {
+		t.Fatalf("click enable browser mode: %v", err)
+	}
+	tt.Frame()
+
+	if !a.browser.on || len(a.browser.tabs) != 1 {
+		t.Fatalf("expected browser mode on with 1 tab, got on=%v tabs=%d", a.browser.on, len(a.browser.tabs))
+	}
+	if lastInsetW != 0 || lastInsetH != browserTopBarHeight {
+		t.Fatalf("top bar inset = (%v, %v), want (0, %v)", lastInsetW, lastInsetH, browserTopBarHeight)
+	}
+	if lastRoomW != 1100 || lastRoomH != 760-browserTopBarHeight {
+		t.Fatalf("top bar roomSize = (%v, %v), want (1100, %v)", lastRoomW, lastRoomH, 760-browserTopBarHeight)
+	}
+	if _, ok := tt.Find("新建标签页"); !ok {
+		t.Fatal("expected '+' new tab button in top tab bar")
+	}
+
+	// 2. Click '+' to open Omnibox New Tab Page.
+	if err := tt.Click("新建标签页"); err != nil {
+		t.Fatalf("click '+' new tab: %v", err)
+	}
+	tt.Frame()
+
+	if !a.browserActiveIsNewTab() || len(a.browser.tabs) != 2 {
+		t.Fatalf("expected active new tab with 2 tabs, got newTab=%v tabs=%d", a.browserActiveIsNewTab(), len(a.browser.tabs))
+	}
+	if !tt.HasText("快速启动") {
+		t.Fatal("expected Quick Launch section on New Tab Page")
+	}
+	if !tt.HasText("最近观看与阅读") || !tt.HasText("测试最近观看视频") {
+		t.Fatal("expected recent history strip with recorded hub item on New Tab Page")
+	}
+
+	// 3. Click Omnibox prefix chip to prefill target prefix.
+	if err := tt.Click("B站 b:"); err != nil {
+		t.Fatalf("click B站 b: chip: %v", err)
+	}
+	tt.Frame()
+	if cur := a.browserActiveTab(); cur == nil || cur.omnibox != "b: " {
+		t.Fatalf("omnibox after chip click = %q, want %q", cur.omnibox, "b: ")
+	}
+
+	// 4. Middle-click a platform card to open it in a background tab.
+	ytRect, ok := tt.Find("MyYouTube")
+	if !ok {
+		t.Fatal("expected MyYouTube quick-launch card on New Tab Page")
+	}
+	tt.PressButton(2, ytRect.X+ytRect.W/2, ytRect.Y+ytRect.H/2)
+	tt.ReleaseButton(2, ytRect.X+ytRect.W/2, ytRect.Y+ytRect.H/2)
+	tt.Frame()
+
+	if len(a.browser.tabs) != 3 {
+		t.Fatalf("expected 3 tabs after middle-click background open, got %d", len(a.browser.tabs))
+	}
+	if !a.browserActiveIsNewTab() {
+		t.Fatal("middle-clicking platform card should keep New Tab active")
+	}
+
+	// 5. Left-click MyBili quick-launch card to launch it in current tab.
+	if err := tt.Click("MyBili"); err != nil {
+		t.Fatalf("click MyBili card: %v", err)
+	}
+	tt.Frame()
+
+	cur := a.browserActiveTab()
+	if cur == nil || cur.kind != browserTabMode || cur.mode != modeBili || a.mode != modeBili {
+		t.Fatalf("expected active tab in modeBili, got tab=%+v app.mode=%v", cur, a.mode)
+	}
+
+	// 6. Cmd+T opens New Tab, Cmd+W closes it, Cmd+Shift+T reopens closed mode tab.
+	tt.Key(ui.Cmd, ui.KeyT)
+	tt.Frame()
+	if !a.browserActiveIsNewTab() || len(a.browser.tabs) != 4 {
+		t.Fatalf("expected Cmd+T to open 4th tab as New Tab, got newTab=%v len=%d", a.browserActiveIsNewTab(), len(a.browser.tabs))
+	}
+
+	tt.Key(ui.Cmd, ui.KeyW)
+	tt.Frame()
+	if len(a.browser.tabs) != 3 || a.browserActiveIsNewTab() {
+		t.Fatalf("expected Cmd+W to close New Tab, got len=%d newTab=%v", len(a.browser.tabs), a.browserActiveIsNewTab())
+	}
+
+	// Close the active mode tab and reopen with Cmd+Shift+T.
+	closedMode := a.browserActiveTab().mode
+	tt.Key(ui.Cmd, ui.KeyW)
+	tt.Frame()
+	if len(a.browser.tabs) != 2 || len(a.browser.closed) != 1 {
+		t.Fatalf("expected 2 tabs and 1 closed after Cmd+W, got tabs=%d closed=%d", len(a.browser.tabs), len(a.browser.closed))
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyT)
+	tt.Frame()
+	if len(a.browser.tabs) != 3 || a.browserActiveTab().mode != closedMode {
+		t.Fatalf("expected Cmd+Shift+T to reopen %v, got tabs=%d mode=%v", closedMode, len(a.browser.tabs), a.browserActiveTab().mode)
+	}
+}
+
+func TestBrowserTabsChromeVerticalSidebarCollapseAndPeek(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.setBrowserMode(true)
+	a.openModeBrowserTab(modeBili, false)
+
+	var lastInsetW, lastInsetH, lastRoomW, lastRoomH float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		testViewMu.Lock()
+		defer testViewMu.Unlock()
+		a.view(c)
+		lastInsetW, lastInsetH = a.browserChromeInset(c)
+		lastRoomW, lastRoomH = a.roomSize(c)
+	}, 1100, 760)
+	tt.Frame()
+
+	// Switch from top horizontal bar to Arc-style left vertical sidebar.
+	if err := tt.Click("切换左侧竖向标签栏"); err != nil {
+		t.Fatalf("click switch to vertical sidebar: %v", err)
+	}
+	tt.Frame()
+
+	if a.browserLayout() != browserTabsSide {
+		t.Fatalf("layout = %q, want %q", a.browserLayout(), browserTabsSide)
+	}
+	if lastInsetW != browserSideBarWidth || lastInsetH != 0 {
+		t.Fatalf("vertical sidebar inset = (%v, %v), want (%v, 0)", lastInsetW, lastInsetH, browserSideBarWidth)
+	}
+	if lastRoomW != 1100-browserSideBarWidth || lastRoomH != 760 {
+		t.Fatalf("vertical sidebar roomSize = (%v, %v), want (%v, 760)", lastRoomW, lastRoomH, 1100-browserSideBarWidth)
+	}
+	if !tt.HasText("新建标签页 / 搜索") {
+		t.Fatal("expected vertical sidebar omnibox action button")
+	}
+
+	// Collapse sidebar -> inset becomes zero and video gets full width.
+	if err := tt.Click("收起侧边标签栏"); err != nil {
+		t.Fatalf("click collapse sidebar: %v", err)
+	}
+	tt.Frame()
+
+	if !a.browser.sideCollapsed {
+		t.Fatal("expected sideCollapsed=true")
+	}
+	if lastInsetW != 0 || lastInsetH != 0 {
+		t.Fatalf("collapsed sidebar inset = (%v, %v), want (0, 0)", lastInsetW, lastInsetH)
+	}
+	if lastRoomW != 1100 {
+		t.Fatalf("collapsed roomW = %v, want 1100", lastRoomW)
+	}
+
+	// Hover left edge (x < browserEdgePeekZone) -> floating sidebar peeks over stage.
+	tt.Move(4, 240)
+	tt.Frame()
+	if !a.browser.sidePeek {
+		t.Fatal("expected left-edge hover to trigger sidePeek")
+	}
+	if !tt.HasText("新建标签页 / 搜索") {
+		t.Fatal("expected floating sidebar content while peeking")
+	}
+
+	// Move pointer away and advance past linger -> floating sidebar hides.
+	tt.Move(600, 240)
+	tt.Frame()
+	tt.Advance(browserEdgePeekLinger + 40*time.Millisecond)
+	tt.Frame()
+	if a.browser.sidePeek {
+		t.Fatal("expected sidePeek to close after linger timeout")
+	}
+
+	// Test auto-hide during video playback when uncollapsed.
+	a.browser.sideCollapsed = false
+	a.browser.sideAutoHide = true
+	a.activateBrowserTab(a.browser.tabs[0].id) // switch back to Douyin tab
+	ready(t, a.pages[0].list[0])
+	a.paused = false
+	tt.Frame()
+
+	if lastInsetW != 0 {
+		t.Fatalf("auto-hidden playing sidebar insetW = %v, want 0", lastInsetW)
+	}
+	// Pausing playback restores the docked sidebar.
+	a.paused = true
+	tt.Frame()
+	if lastInsetW != browserSideBarWidth {
+		t.Fatalf("paused sidebar insetW = %v, want %v", lastInsetW, browserSideBarWidth)
+	}
+}
+
+func TestBrowserTabsChromeShortcutsContextMenuAndMiddleClickClose(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.setBrowserMode(true)
+	t1 := a.browser.tabs[0]
+	t2 := a.openModeBrowserTab(modeBili, true)
+	t3 := a.openModeBrowserTab(modeYouTube, true)
+
+	tt := newTester(a)
+	tt.Frame()
+
+	// Background tabs insert immediately after active tab t1: order is [t1, t3, t2].
+	// Cmd+Shift+] and Cmd+Shift+[ cycle tabs without modifying seeThrough.
+	a.seeThrough = 0
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketRight)
+	tt.Frame()
+	if a.browser.activeID != t3.id {
+		t.Fatalf("Cmd+Shift+] activeID = %d, want %d", a.browser.activeID, t3.id)
+	}
+	if a.seeThrough != 0 {
+		t.Fatalf("Cmd+Shift+] modified seeThrough to %v while browser mode is on", a.seeThrough)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketLeft)
+	tt.Frame()
+	if a.browser.activeID != t1.id {
+		t.Fatalf("Cmd+Shift+[ activeID = %d, want %d", a.browser.activeID, t1.id)
+	}
+
+	// Cmd+9 jumps to rightmost tab (t2), Cmd+1 jumps to first tab (t1).
+	tt.Key(ui.Cmd, ui.Key9)
+	tt.Frame()
+	if a.browser.activeID != t2.id {
+		t.Fatalf("Cmd+9 activeID = %d, want %d", a.browser.activeID, t2.id)
+	}
+	tt.Key(ui.Cmd, ui.Key1)
+	tt.Frame()
+	if a.browser.activeID != t1.id {
+		t.Fatalf("Cmd+1 activeID = %d, want %d", a.browser.activeID, t1.id)
+	}
+
+	// Cmd+L opens New Tab with focused Omnibox.
+	tt.Key(ui.Cmd, ui.KeyL)
+	tt.Frame()
+	if !a.browserActiveIsNewTab() {
+		t.Fatal("Cmd+L from mode tab should open New Tab")
+	}
+	if !tt.Focused("地址与搜索栏") {
+		t.Fatal("Cmd+L should focus the Omnibox")
+	}
+	// Close the New Tab so we have [t1, t2, t3] again.
+	tt.Key(ui.Cmd, ui.KeyW)
+	tt.Frame()
+
+	// Right-click tab t1 and pin it via ContextMenu.
+	if err := tt.RightClick("MyDouyin"); err != nil {
+		t.Fatalf("right-click MyDouyin tab: %v", err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("固定标签页"); err != nil {
+		t.Fatalf("choose 固定标签页: %v", err)
+	}
+	tt.Frame()
+	if !t1.pinned {
+		t.Fatal("expected t1 to be pinned via context menu")
+	}
+
+	// Middle-click unpinned tab t2 (MyBili) closes it without starting autoScroll.
+	biliRect, ok := tt.Find("MyBili")
+	if !ok {
+		t.Fatal("expected MyBili tab in top bar")
+	}
+	tt.PressButton(2, biliRect.X+biliRect.W/2, biliRect.Y+biliRect.H/2)
+	tt.ReleaseButton(2, biliRect.X+biliRect.W/2, biliRect.Y+biliRect.H/2)
+	tt.Frame()
+
+	if len(a.browser.tabs) != 2 {
+		t.Fatalf("expected 2 tabs after middle-click close, got %d", len(a.browser.tabs))
+	}
+	if a.autoScroll.on() {
+		t.Fatal("middle-clicking tab should not activate autoScroll")
+	}
+
+	// Cmd+Shift+B toggles Browser Mode off and back on.
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyB)
+	tt.Frame()
+	if a.browser.on {
+		t.Fatal("expected Cmd+Shift+B to disable Browser Mode")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyB)
+	tt.Frame()
+	if !a.browser.on {
+		t.Fatal("expected second Cmd+Shift+B to re-enable Browser Mode")
+	}
+}
+
+func TestBrowserTabsChromeSettingsPanelControls(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.openSettings(settingsLook)
+
+	tt := newTester(a)
+	tt.Frame()
+
+	clickScrolled(t, tt, "启用浏览器标签页模式开关")
+	tt.Frame()
+	if !a.browser.on {
+		t.Fatal("expected settings switch to enable browser mode")
+	}
+
+	clickScrolled(t, tt, "左侧竖向标签栏")
+	tt.Frame()
+	if a.browserLayout() != browserTabsSide {
+		t.Fatalf("layout = %q, want %q", a.browserLayout(), browserTabsSide)
+	}
+
+	clickScrolled(t, tt, "收起左侧竖向标签栏开关")
+	tt.Frame()
+	if !a.browser.sideCollapsed {
+		t.Fatal("expected settings switch to enable sideCollapsed")
+	}
+
+	clickScrolled(t, tt, "播放时自动收起左侧标签栏开关")
+	tt.Frame()
+	if !a.browser.sideAutoHide {
+		t.Fatal("expected settings switch to enable sideAutoHide")
+	}
+}
