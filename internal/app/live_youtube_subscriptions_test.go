@@ -46,6 +46,18 @@ func TestMyLiveYouTubeAccountSubscriptionUsesSharedService(t *testing.T) {
 	}
 }
 
+func TestMyLiveYouTubePartialSubscriptions(t *testing.T) {
+	env := newLiveAccountEnv(t, &stubYTService{hasSession: true})
+	env.backend.follows = []livepkg.AccountFollows{{Platform: livepkg.PlatformYouTube, Sync: livepkg.FollowSynced, Partial: true, Rooms: []livepkg.RoomStatus{{
+		Platform: livepkg.PlatformYouTube, RoomID: "UC1234567890123456789012", RealRoomID: "live0000001", Anchor: "Partial channel", State: livepkg.StateLive,
+	}}}}
+	env.a.liveResyncAccounts()
+	env.settle()
+	if !env.tt.HasText("Partial channel") || !env.tt.HasText(tl("YouTube 订阅已达到本次读取上限，仅显示部分直播")) {
+		t.Fatal("missing partial subscription row or notice")
+	}
+}
+
 func TestMyLiveYouTubeAccountSubscriptionRows(t *testing.T) {
 	env := newLiveAccountEnv(t, &stubYTService{hasSession: true})
 	l := env.a.ml

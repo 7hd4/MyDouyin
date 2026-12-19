@@ -10,12 +10,10 @@ import (
 	"douyin/internal/yt"
 )
 
-const subscriptionPages = 10
-
 var (
 	errFollowsData    = errors.New("无法读取 YouTube 订阅直播列表，请刷新后重试")
 	errFollowsRequest = errors.New("YouTube 订阅网络请求失败，请检查海外代理后刷新")
-	errFollowsLimit   = errors.New("YouTube 订阅列表分页未完成，请稍后刷新")
+	errFollowsLimit   = yt.ErrLiveSubscriptionsLimit
 	errFollowsLogin   = followsLoginError{}
 )
 
@@ -39,31 +37,34 @@ func (p *Provider) AccountFollows(ctx context.Context) live.AccountFollows {
 	if p.svc == nil || !p.svc.HasSession() {
 		return result
 	}
-	fetch := p.svc.Subscriptions
-	if svc, ok := p.svc.(interface {
-		LiveSubscriptions(context.Context, string) (yt.FeedPage, error)
-	}); ok {
-		fetch = svc.LiveSubscriptions
+	batch := yt.NewLiveSubscriptionBatch(p.svc)
+	limited := func() live.AccountFollows {
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		if !batch.Current() {
+			return fail(errFollowsLogin)
+		}
+		if len(result.Rooms) == 0 {
+			return fail(errFollowsLimit)
+		}
+		result.Partial, result.Sync = true, live.FollowSynced
+		return result
 	}
 	now := time.Now()
 	channels := make(map[string]yt.SubChannel)
 	seenVideos, seenChannels, cursors := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	cursor := ""
-	for range subscriptionPages {
+	for {
+		page, err := batch.Next(ctx, cursor)
+		truncated := errors.Is(err, errFollowsLimit)
 		if ctx.Err() != nil {
 			return fail(ctx.Err())
 		}
-		if !p.svc.HasSession() {
-			return fail(errFollowsLogin)
-		}
-		page, err := fetch(ctx, cursor)
-		if ctx.Err() != nil {
-			return fail(ctx.Err())
-		}
-		if err != nil {
+		if err != nil && !truncated {
 			return fail(followsRequestError(err))
 		}
-		if !p.svc.HasSession() {
+		if !batch.Current() {
 			return fail(errFollowsLogin)
 		}
 		for _, ch := range page.Channels {
@@ -85,7 +86,17 @@ func (p *Provider) AccountFollows(ctx context.Context) live.AccountFollows {
 			if card.ChannelID == "" {
 				// TV tiles sometimes omit the channel endpoint. Only those live
 				// videos need a watch metadata lookup; never guess by author name.
+				if err := batch.Reserve(ctx); err != nil {
+					if errors.Is(err, errFollowsLimit) {
+						truncated = true
+						continue
+					}
+					return fail(followsRequestError(err))
+				}
 				v, lookupErr := p.subscriptionVideo(ctx, card.ID)
+				if !batch.Current() {
+					return fail(errFollowsLogin)
+				}
 				if lookupErr != nil {
 					return fail(lookupErr)
 				}
@@ -111,8 +122,11 @@ func (p *Provider) AccountFollows(ctx context.Context) live.AccountFollows {
 				State: live.StateLive, CheckedAt: now,
 			})
 		}
-		if !p.svc.HasSession() {
+		if !batch.Current() {
 			return fail(errFollowsLogin)
+		}
+		if truncated {
+			return limited()
 		}
 		if page.Continuation == "" {
 			if page.HasMore {
@@ -127,14 +141,6 @@ func (p *Provider) AccountFollows(ctx context.Context) live.AccountFollows {
 		cursors[page.Continuation] = true
 		cursor = page.Continuation
 	}
-	// Subscriptions can continue indefinitely through old uploads. Preserve
-	// live rooms already found in this bounded feed window, but do not present
-	// a truncated empty window as confirmation that nobody is on air.
-	if len(result.Rooms) > 0 {
-		result.Sync = live.FollowSynced
-		return result
-	}
-	return fail(errFollowsLimit)
 }
 
 func followsRequestError(err error) error {

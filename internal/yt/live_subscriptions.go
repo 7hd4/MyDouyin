@@ -9,22 +9,71 @@ import (
 // request, without retaining server response text or credentials.
 var ErrLiveSubscriptionsData = errors.New("无法读取 YouTube 订阅直播列表")
 
-const liveSubscriptionShelfPages = 10
+const LiveSubscriptionPages = 10
+
+var ErrLiveSubscriptionsLimit = errors.New("YouTube 订阅列表分页未完成，请稍后刷新")
+
+// LiveSubscriptionBatch is used serially by one account refresh. Feed and
+// shelf cursors share a budget, including retries and missing-channel lookups.
+type LiveSubscriptionBatch struct {
+	svc       Service
+	client    *Client
+	gen       uint64
+	remaining int
+	seen      map[string]bool
+}
+
+func NewLiveSubscriptionBatch(svc Service) *LiveSubscriptionBatch {
+	b := &LiveSubscriptionBatch{svc: svc, remaining: LiveSubscriptionPages, seen: make(map[string]bool)}
+	if c, ok := svc.(*Client); ok {
+		b.client = c
+		_, b.gen = c.oauthSession()
+	}
+	return b
+}
+
+func (b *LiveSubscriptionBatch) Current() bool {
+	if b.client == nil {
+		return b.svc.HasSession()
+	}
+	tok, gen := b.client.oauthSession()
+	return b.gen == gen && hasOAuthSession(tok)
+}
+
+func (b *LiveSubscriptionBatch) Reserve(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !b.Current() {
+		return ErrNeedLogin
+	}
+	if b.remaining == 0 {
+		return ErrLiveSubscriptionsLimit
+	}
+	b.remaining--
+	return nil
+}
 
 // LiveSubscriptions reads the authenticated subscriptions feed before the
 // newest-first upload filter removes headed shelves, including "Live now".
 // It intentionally remains optional on Service, as do the other live methods.
 func (c *Client) LiveSubscriptions(ctx context.Context, continuation string) (FeedPage, error) {
-	if err := ctx.Err(); err != nil {
-		return FeedPage{}, err
+	return NewLiveSubscriptionBatch(c).Next(ctx, continuation)
+}
+
+func (b *LiveSubscriptionBatch) Next(ctx context.Context, continuation string) (FeedPage, error) {
+	if b.client == nil {
+		if err := b.Reserve(ctx); err != nil {
+			return FeedPage{}, err
+		}
+		if svc, ok := b.svc.(interface {
+			LiveSubscriptions(context.Context, string) (FeedPage, error)
+		}); ok {
+			return svc.LiveSubscriptions(ctx, continuation)
+		}
+		return b.svc.Subscriptions(ctx, continuation)
 	}
-	c.mu.RLock()
-	gen, signedIn := c.sessionGen, hasOAuthSession(c.session.OAuth)
-	c.mu.RUnlock()
-	if !signedIn {
-		return FeedPage{}, ErrNeedLogin
-	}
-	doc, err := c.liveSubscriptionsBrowse(ctx, continuation, gen)
+	doc, err := b.browse(ctx, continuation)
 	if err != nil {
 		return FeedPage{}, err
 	}
@@ -38,25 +87,20 @@ func (c *Client) LiveSubscriptions(ctx context.Context, continuation string) (Fe
 	// A live carousel's pagination is separate from the chronological feed.
 	// Finish only shelves whose first page contains actual on-air cards.
 	queue := liveSubscriptionShelfContinuations(root)
-	seenTokens := make(map[string]bool)
 	seenVideos := make(map[string]bool)
 	for _, v := range items {
 		seenVideos[v.ID] = true
 	}
-	for request := 0; len(queue) > 0; request++ {
-		if ctx.Err() != nil {
-			return FeedPage{}, ctx.Err()
-		}
-		if request >= liveSubscriptionShelfPages {
-			return FeedPage{}, ErrLiveSubscriptionsData
-		}
+	for len(queue) > 0 {
 		token := queue[0]
 		queue = queue[1:]
-		if seenTokens[token] || token == continuation || token == cont {
+		if token == cont {
 			return FeedPage{}, ErrLiveSubscriptionsData
 		}
-		seenTokens[token] = true
-		shelfDoc, err := c.liveSubscriptionsBrowse(ctx, token, gen)
+		shelfDoc, err := b.browse(ctx, token)
+		if errors.Is(err, ErrLiveSubscriptionsLimit) {
+			return page, err
+		}
 		if err != nil {
 			return FeedPage{}, err
 		}
@@ -81,27 +125,30 @@ func (c *Client) LiveSubscriptions(ctx context.Context, continuation string) (Fe
 
 // Every shelf request belongs to the account that began this operation. Check
 // both sides of the request so logout/account switching invalidates the batch.
-func (c *Client) liveSubscriptionsBrowse(ctx context.Context, continuation string, gen uint64) (map[string]any, error) {
-	current := func() bool {
-		c.mu.RLock()
-		defer c.mu.RUnlock()
-		return c.sessionGen == gen && hasOAuthSession(c.session.OAuth)
+func (b *LiveSubscriptionBatch) browse(ctx context.Context, continuation string) (map[string]any, error) {
+	if b.seen[continuation] {
+		return nil, ErrLiveSubscriptionsData
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if !current() {
-		return nil, ErrNeedLogin
+	b.seen[continuation] = true
+	access := func(ctx context.Context, force bool) (string, error) {
+		if err := b.Reserve(ctx); err != nil {
+			return "", err
+		}
+		tok, gen := b.client.oauthSession()
+		if gen != b.gen {
+			return "", ErrNeedLogin
+		}
+		return b.client.accessTokenForSession(ctx, force, tok, gen)
 	}
 	body := map[string]any{"browseId": BrowseSubs}
 	if continuation != "" {
 		body = map[string]any{"continuation": continuation}
 	}
-	doc, err := c.postAuthInnerTube(ctx, "browse", body)
+	doc, err := b.client.postTVWithToken(ctx, "browse", body, access)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if !current() {
+	if !b.Current() {
 		return nil, ErrNeedLogin
 	}
 	return doc, err

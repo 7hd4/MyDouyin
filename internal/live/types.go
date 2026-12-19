@@ -157,6 +157,7 @@ type AccountFollows struct {
 	Platform Platform
 	Sync     FollowSync
 	Rooms    []RoomStatus
+	Partial  bool `json:",omitempty"`
 	Err      error
 }
 

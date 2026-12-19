@@ -105,6 +105,10 @@ func (l *liveApp) accountNotes() []liveAccountNote {
 	var notes []liveAccountNote
 	for _, f := range l.account.results {
 		switch f.Sync {
+		case livepkg.FollowSynced:
+			if f.Platform == livepkg.PlatformYouTube && f.Partial {
+				notes = append(notes, liveAccountNote{f.Platform, false, "YouTube 订阅已达到本次读取上限，仅显示部分直播"})
+			}
 		case livepkg.FollowFailed:
 			notes = append(notes, liveAccountNote{f.Platform, true,
 				fmt.Sprintf("%s关注读取失败：%s", livePlatformLabel(f.Platform), liveFollowErrText(f.Err))})

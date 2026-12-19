@@ -230,16 +230,45 @@ func TestLiveSubscriptionsShelfPaginationFailures(t *testing.T) {
 			c := New(Config{ProfileDir: t.TempDir(), BaseURL: srv.URL, HTTPClient: srv.Client()})
 			c.session.OAuth = &oauthToken{AccessToken: "test", ExpiresAt: time.Now().Add(time.Hour)}
 			page, err := c.LiveSubscriptions(t.Context(), "")
-			if err == nil || len(page.Items) != 0 || page.HasMore || calls > liveSubscriptionShelfPages {
+			if tc.name == "page limit" {
+				if !errors.Is(err, ErrLiveSubscriptionsLimit) || len(page.Items) != 1 || calls+1 != LiveSubscriptionPages {
+					t.Fatalf("truncated shelf page=%+v calls=%d err=%v", page, calls, err)
+				}
+				return
+			}
+			if err == nil || len(page.Items) != 0 || page.HasMore || calls >= LiveSubscriptionPages {
 				t.Fatalf("partial shelf must fail page=%+v calls=%d err=%v", page, calls, err)
 			}
 			if tc.status == http.StatusOK && !errors.Is(err, ErrLiveSubscriptionsData) {
 				t.Fatalf("shelf structural error=%v", err)
 			}
-			if tc.name == "repeated token" && calls != 1 || tc.name == "page limit" && calls != liveSubscriptionShelfPages {
+			if tc.name == "repeated token" && calls != 1 {
 				t.Fatalf("wrong request bound=%d", calls)
 			}
 		})
+	}
+}
+
+func TestLiveSubscriptionBatchAccountAndBudget(t *testing.T) {
+	c, tr := newSessionTestClient(t)
+	tr.login(t, c, "A")
+	b := NewLiveSubscriptionBatch(c)
+	b.remaining = 3
+	done := make(chan error, 1)
+	go func() { _, err := b.Next(t.Context(), ""); done <- err }()
+	tr.next(t, "/youtubei/v1/browse").respond(http.StatusOK, `{"contents":{"sectionListRenderer":{"contents":[`+subscriptionTestShelf(subscriptionTestCard("live0000001", true), "shelf")+`,{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}]}}}`)
+	tr.next(t, "/youtubei/v1/browse").respond(http.StatusOK, `{"continuationContents":{"horizontalListContinuation":{"items":[]}}}`)
+	if err := <-done; err != nil || b.remaining != 1 {
+		t.Fatalf("feed and shelf must share the budget: %v remaining=%d", err, b.remaining)
+	}
+	go func() { _, err := b.Next(t.Context(), "next"); done <- err }()
+	tr.next(t, "/youtubei/v1/browse").respond(http.StatusOK, `{"contents":{"sectionListRenderer":{"contents":[`+subscriptionTestShelf(subscriptionTestCard("live0000002", true), "shelf2")+`]}}}`)
+	if err := <-done; !errors.Is(err, ErrLiveSubscriptionsLimit) {
+		t.Fatalf("nested page exceeded shared budget: %v", err)
+	}
+	tr.login(t, c, "B")
+	if _, err := b.Next(t.Context(), "later"); !errors.Is(err, ErrNeedLogin) || b.Current() {
+		t.Fatalf("stale batch survived saved-account switch: %v", err)
 	}
 }
 

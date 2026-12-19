@@ -2,6 +2,7 @@ package app
 
 // Register desktop MyLive overseas text after the domain maps are merged.
 func init() {
+	enText["YouTube 订阅已达到本次读取上限，仅显示部分直播"] = "YouTube subscription limit reached for this refresh. Showing partial results."
 	enText["搜索直播或打开链接"] = "Search live streams or open a link"
 	enText["按回车搜索直播，或粘贴频道链接"] = "Press Enter to search live streams, or paste a channel link"
 	enText["正在搜索直播…"] = "Searching live streams…"

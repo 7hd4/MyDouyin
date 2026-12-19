@@ -135,7 +135,7 @@ func TestAccountFollowsFailuresAreNotEmptySuccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &subscriptionsService{testService: &testService{session: true}, fetch: tc.fetch}
 			got := New(s).AccountFollows(t.Context())
-			if got.Sync != live.FollowFailed || !errors.Is(got.Err, tc.want) || len(got.Rooms) != 0 || len(s.cursors) > subscriptionPages {
+			if got.Sync != live.FollowFailed || !errors.Is(got.Err, tc.want) || len(got.Rooms) != 0 || len(s.cursors) > yt.LiveSubscriptionPages {
 				t.Fatalf("failure=%+v calls=%v", got, s.cursors)
 			}
 			for _, secret := range []string{"https://", "oauth", "token", "secret"} {
@@ -189,8 +189,22 @@ func TestAccountFollowsRetainsLiveRoomsAtHistoryPageLimit(t *testing.T) {
 		}, nil
 	}
 	got := New(s).AccountFollows(t.Context())
-	if got.Sync != live.FollowSynced || got.Err != nil || len(got.Rooms) != 1 || len(s.cursors) != subscriptionPages {
+	if got.Sync != live.FollowSynced || !got.Partial || got.Err != nil || len(got.Rooms) != 1 || len(s.cursors) != yt.LiveSubscriptionPages {
 		t.Fatalf("bounded feed = %+v calls=%v", got, s.cursors)
+	}
+}
+
+func TestAccountFollowsMetadataUsesSharedBudget(t *testing.T) {
+	s := &subscriptionsService{testService: &testService{session: true}}
+	var cards []yt.Video
+	for i := range yt.LiveSubscriptionPages + 1 {
+		cards = append(cards, yt.Video{ID: fmt.Sprintf("live%07d", i), IsLive: true})
+	}
+	cards = append(cards, yt.Video{ID: "live1234567", ChannelID: other, IsLive: true})
+	s.pages = map[string]yt.FeedPage{"": {Items: cards}}
+	got := New(s).AccountFollows(t.Context())
+	if !got.Partial || len(got.Rooms) != 2 || len(s.calls)+len(s.cursors) != yt.LiveSubscriptionPages {
+		t.Fatalf("partial metadata: %+v, lookups=%d", got, len(s.calls))
 	}
 }
 
