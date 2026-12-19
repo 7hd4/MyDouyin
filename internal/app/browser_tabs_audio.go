@@ -49,7 +49,7 @@ func (a *app) browserApplyTabVolume(t *browserTab) {
 	if active && (t.mode == modeDouyin || t.mode == modeTikTok) && a.shownVideoMuted() {
 		muted = true
 	}
-	gain := a.volume
+	gain := a.volume * browserTabVolumeScale(t)
 	if muted {
 		gain = 0
 	}
@@ -280,29 +280,38 @@ func (a *app) browserTickBackgroundTabs(now time.Time) {
 				}
 			}
 		case modeBili:
-			if t.bili != nil {
-				if t.bili.player != nil {
-					tickVP(t.bili.player.pl.vp)
-				}
-				if t.bili.live != nil {
-					tickVP(t.bili.live.pl.vp)
-				}
-			}
+			a.browserTickBackgroundBili(t)
 		case modeYouTube:
 			if t.yt != nil && t.yt.player != nil {
-				tickVP(t.yt.player.pl.vp)
+				yp := t.yt.player
+				tickVP(yp.pl.vp)
+				if !yp.paused && !yp.finished && !yp.seeking && yp.pl.vp != nil {
+					at := yp.at()
+					yp.lastAt = at
+					yp.resume = at
+				}
 			}
 		case modeHongguo:
-			if t.hg != nil && t.hg.player != nil {
-				tickVP(t.hg.player.pl.vp)
-			}
+			a.browserTickBackgroundHongguo(t, now)
 		case modeRenren:
 			if t.rr != nil && t.rr.player != nil {
-				tickVP(t.rr.player.pl.vp)
+				rp := t.rr.player
+				tickVP(rp.pl.vp)
+				if !rp.paused && !rp.finished && !rp.seeking && rp.pl.vp != nil {
+					at := rp.at()
+					rp.lastAt = at
+					rp.resume = at
+				}
 			}
 		case modeTVBox:
 			if t.tv != nil && t.tv.player != nil {
-				tickVP(t.tv.player.pl.vp)
+				tp := t.tv.player
+				tickVP(tp.pl.vp)
+				if !tp.paused && !tp.finished && !tp.seeking && tp.pl.vp != nil {
+					at := tp.at()
+					tp.lastAt = at
+					tp.resume = at
+				}
 			}
 		case modeLive:
 			if t.ml != nil && !t.ml.modeSuspended {
@@ -313,30 +322,309 @@ func (a *app) browserTickBackgroundTabs(now time.Time) {
 				}
 			}
 		case modeXimalaya:
-			if t.xm != nil && t.xm.player.active && t.xm.player.audio != nil {
-				pl := &t.xm.player
-				aud := pl.audio
-				if err := aud.Err(); err != nil && pl.errMsg == "" {
-					pl.errMsg = err.Error()
-				}
-				_ = pl.position()
-				_ = pl.duration()
-				if aud.Ended() && !pl.ended {
-					pl.ended = true
-					if dur := pl.duration(); dur > 0 {
-						pl.lastPos = dur
-					}
-				}
-			}
+			a.browserTickBackgroundXimalaya(t, now)
 		default:
 			if t.mode.isPlugin() && t.plugin != nil && t.plugin.player != nil {
-				tickVP(t.plugin.player.pl.vp)
+				pl := t.plugin.player
+				tickVP(pl.pl.vp)
+				if !pl.paused && !pl.finished && !pl.seeking && pl.pl.vp != nil {
+					at := pl.at()
+					pl.lastAt = at
+					pl.resume = at
+				}
 			}
 		}
 
 		if sleepAfter > 0 && !t.pinned && !a.browserTabPlaying(t) && !t.lastActiveAt.IsZero() && now.Sub(t.lastActiveAt) >= sleepAfter {
 			a.sleepBrowserTab(t.id)
 		}
+	}
+}
+
+func (a *app) browserTickBackgroundBili(t *browserTab) {
+	if t == nil || t.bili == nil {
+		return
+	}
+	if t.bili.player != nil {
+		if sp, ok := t.bili.player.pl.vp.(*streamPlayer); ok {
+			sp.update()
+		}
+		bp := t.bili.player
+		if !bp.paused && !bp.finished && !bp.seeking && bp.pl.vp != nil {
+			at := bp.at()
+			dur := bp.duration()
+			if bp.ended(at, dur) {
+				bp.finished = true
+				donePos := dur
+				if donePos <= 0 {
+					donePos = at
+				}
+				bp.lastAt = donePos
+				bp.resume = donePos
+				orig := a.bili
+				a.bili = t.bili
+				func() {
+					defer func() { a.bili = orig }()
+					a.biliReportProgress(bp, donePos, true)
+					if !a.biliAutoNext {
+						bp.paused = true
+						bp.pauseMedia()
+					} else if bp.pgc != nil && bp.pgcEpIdx+1 < len(bp.pgc.Episodes) {
+						a.biliPlayPGCEpisodeFor(bp, bp.pgcEpIdx+1, 0)
+					} else if bp.partIdx+1 < len(bp.detail.Pages) {
+						a.biliPlayPartFor(bp, bp.partIdx+1)
+					} else if bp.hasPlaylist() && bp.playlist.hasNext() {
+						a.biliPlayPlaylistAtFor(bp, bp.playlist, bp.playlist.pos+1)
+					} else if idx := bp.seasonEpIndex(); idx >= 0 && idx+1 < len(bp.detail.Season.Episodes) {
+						a.biliPlaySeasonEpisodeFor(bp, bp.detail.Season.Episodes[idx+1])
+					} else {
+						bp.paused = true
+						bp.pauseMedia()
+					}
+				}()
+				a.browserApplyTabVolume(t)
+			} else {
+				bp.lastAt = at
+				bp.resume = at
+				orig := a.bili
+				a.bili = t.bili
+				func() {
+					defer func() { a.bili = orig }()
+					a.biliReportProgress(bp, at, false)
+				}()
+			}
+		}
+	}
+	if t.bili.live != nil {
+		if sp, ok := t.bili.live.pl.vp.(*streamPlayer); ok {
+			sp.update()
+		}
+	}
+}
+
+func (a *app) browserTickBackgroundHongguo(t *browserTab, now time.Time) {
+	if t == nil || t.hg == nil || t.hg.player == nil {
+		return
+	}
+	hp := t.hg.player
+	if sp, ok := hp.pl.vp.(*streamPlayer); ok {
+		sp.update()
+	}
+	if hp.paused || hp.finished || hp.seeking || hp.pl.vp == nil {
+		return
+	}
+	at := hp.at()
+	dur := hp.duration()
+	if hp.endedAt(at, dur, now) {
+		orig := a.hg
+		origSlide := a.slide
+		a.hg = t.hg
+		func() {
+			defer func() {
+				a.hg = orig
+				a.slide = origSlide
+			}()
+			donePos := dur
+			if donePos <= 0 {
+				donePos = at
+			}
+			hp.lastAt = donePos
+			hp.resume = donePos
+			a.hgCheckpoint(true)
+			hp.finished = true
+			hp.endStallSince = time.Time{}
+			if ep, ok := hp.currentEpisode(); ok && t.hg.hist != nil && hp.series.ID != "" {
+				if hp.epIdx+1 < len(hp.episodes) {
+					t.hg.hist.FinishEpisodeAsync(hp.series.ID, ep)
+				} else {
+					t.hg.hist.FinishSeriesAsync(hp.series.ID, ep)
+				}
+				t.hg.trackRev++
+			}
+			if hp.epIdx+1 < len(hp.episodes) {
+				nextIdx := hp.epIdx + 1
+				hp.releasePlayer()
+				a.hgPlayEpisode(nextIdx)
+				return
+			}
+			if ep, ok := hp.currentEpisode(); ok && hp.series.ID != "" && donePos > 0 {
+				a.hgRecordWatch(hp.series, ep, donePos, dur)
+				a.hgSyncProgress(hp.series, ep, donePos, dur, true)
+			}
+			if next, _, ok := hgNextSeason(hp.seasons, hp.series.ID); ok && !hp.feed && !next.IsUpcoming() && !a.hgNextSeasonOff {
+				a.hgPlayerSwitchSeason(next, true, nil, 0)
+				return
+			}
+			hp.paused = true
+			hp.pauseMedia()
+		}()
+		a.browserApplyTabVolume(t)
+		return
+	}
+	hp.lastAt = at
+	hp.resume = at
+}
+
+func (a *app) browserTickBackgroundXimalaya(t *browserTab, now time.Time) {
+	if t == nil || t.xm == nil || !t.xm.player.active || t.xm.player.audio == nil {
+		return
+	}
+	pl := &t.xm.player
+	aud := pl.audio
+	if err := aud.Err(); err != nil && pl.errMsg == "" {
+		pl.errMsg = err.Error()
+	}
+	_ = pl.position()
+	dur := pl.duration()
+	if aud.Ended() && !pl.ended {
+		pl.ended = true
+		if dur > 0 {
+			pl.lastPos = dur
+		}
+		orig := a.xm
+		a.xm = t.xm
+		func() {
+			defer func() { a.xm = orig }()
+			a.xmCheckpoint(true)
+			a.xmStepTrack(1)
+		}()
+		a.browserApplyTabVolume(t)
+		return
+	}
+	if !pl.paused && aud.Playing() {
+		if pl.lastReportAt.IsZero() || now.Sub(pl.lastReportAt) >= xmCheckpointEvery {
+			pl.lastReportAt = now
+			orig := a.xm
+			a.xm = t.xm
+			func() {
+				defer func() { a.xm = orig }()
+				a.xmCheckpoint(false)
+			}()
+		}
+	}
+}
+
+// --- Clean Shutdown of Background Tabs ---
+
+// browserPrepareShutdown captures the current foreground tab into its
+// browserTab entry before the first settings flush so Session Restore persists
+// the freshest state.
+func (a *app) browserPrepareShutdown() {
+	if !a.browser.on {
+		return
+	}
+	if cur := a.browserActiveTab(); cur != nil && cur.kind == browserTabMode {
+		a.browserCaptureCurrentIntoTab(cur)
+	}
+}
+
+func (a *app) browserCheckpointBackgroundTab(t *browserTab) {
+	if t == nil || t.kind != browserTabMode {
+		return
+	}
+	switch t.mode {
+	case modeBili:
+		if t.bili != nil && t.bili.player != nil {
+			bp := t.bili.player
+			if (bp.pl.vp != nil || bp.pl.live != nil || bp.pl.ap != nil) && !bp.finished {
+				pos := bp.currentPos()
+				bp.resume = pos
+				orig := a.bili
+				a.bili = t.bili
+				defer func() { a.bili = orig }()
+				a.biliReportProgress(bp, pos, true)
+			}
+		}
+	case modeYouTube:
+		if t.yt != nil && t.yt.player != nil {
+			orig := a.yt
+			a.yt = t.yt
+			defer func() { a.yt = orig }()
+			a.ytCheckpoint()
+		}
+	case modeHongguo:
+		if t.hg != nil && t.hg.player != nil {
+			orig := a.hg
+			a.hg = t.hg
+			defer func() { a.hg = orig }()
+			a.hgCheckpoint(true)
+			if t.hg.hist != nil {
+				_ = t.hg.hist.Flush()
+			}
+		}
+	case modeFanqie:
+		if t.fq != nil {
+			orig := a.fq
+			a.fq = t.fq
+			defer func() { a.fq = orig }()
+			a.fqReaderCheckpoint()
+		}
+	case modeRenren:
+		if t.rr != nil && t.rr.player != nil {
+			orig := a.rr
+			a.rr = t.rr
+			defer func() { a.rr = orig }()
+			a.rrCheckpoint(true)
+		}
+	case modeTVBox:
+		if t.tv != nil && t.tv.player != nil {
+			orig := a.tv
+			a.tv = t.tv
+			defer func() { a.tv = orig }()
+			a.tvCheckpoint(true)
+			if t.tv.store != nil {
+				_ = t.tv.store.Flush()
+			}
+		}
+	case modeXimalaya:
+		if t.xm != nil && t.xm.player.active {
+			orig := a.xm
+			a.xm = t.xm
+			defer func() { a.xm = orig }()
+			a.xmCheckpoint(true)
+		}
+	default:
+		if t.mode.isPlugin() && t.plugin != nil {
+			a.pluginCheckpointFor(t.plugin, true)
+		}
+	}
+}
+
+// browserShutdownBackgroundTabs checkpoints and releases all background and
+// recently-closed tab media resources while leaving a.browser.tabs and
+// a.browser.groups intact for the final Session Restore flush.
+func (a *app) browserShutdownBackgroundTabs() {
+	if !a.browser.on {
+		return
+	}
+	seen := make(map[*browserTab]bool, len(a.browser.tabs)+len(a.browser.closed))
+	shutdownOne := func(t *browserTab) {
+		if t == nil || seen[t] || t.kind != browserTabMode {
+			return
+		}
+		seen[t] = true
+		a.browserCheckpointBackgroundTab(t)
+		if (t.mode == modeDouyin || t.mode == modeTikTok) && t.short != nil && t.short.liveChat != nil && t.short.liveChat != a.liveChat {
+			chat := t.short.liveChat
+			t.short.liveChat = nil
+			if chat.cancel != nil {
+				chat.cancel()
+			}
+			chat.closeWeb()
+		}
+		a.browserSuspendTabMedia(t, true)
+	}
+	for _, t := range a.browser.tabs {
+		if t == nil || t.id == a.browser.activeID || t.kind != browserTabMode || t.sleeping {
+			continue
+		}
+		shutdownOne(t)
+	}
+	for _, t := range a.browser.closed {
+		if t == nil || t.id == a.browser.activeID || t.kind != browserTabMode {
+			continue
+		}
+		shutdownOne(t)
 	}
 }
 

@@ -6569,6 +6569,7 @@ func (a *app) shutdownBeforeDestroy() {
 	a.quitting = true
 	a.stopDMWatch()
 	a.web.closed, a.ttWeb.closed, a.ytWeb.closed, a.guestSigner.closed = true, true, true, true
+	a.browserPrepareShutdown()
 	// Persist pending changes before any slow player or WebView teardown (#504).
 	if err := a.flushSettings(); err != nil {
 		log.Printf("settings: flush on close: %v", err)
@@ -6606,6 +6607,7 @@ func (a *app) shutdownBeforeDestroy() {
 	a.mainVideo.hide()
 	a.setPip(false)
 	a.closeSplitWindow()
+	a.browserShutdownBackgroundTabs()
 	a.hgClose()
 	a.biliClose()
 	a.ytClose()

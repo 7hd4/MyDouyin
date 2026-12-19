@@ -237,7 +237,7 @@ func (a *app) browserExportSavedTab(t *browserTab) browserSavedTab {
 			}
 		}
 	}
-	return browserSavedTab{
+	saved := browserSavedTab{
 		Kind:        kind,
 		Mode:        t.mode.String(),
 		PluginID:    pluginID,
@@ -249,6 +249,10 @@ func (a *app) browserExportSavedTab(t *browserTab) browserSavedTab {
 		Query:       query,
 		TargetID:    targetID,
 	}
+	if s := browserTabVolumeScale(t); s < 0.999 {
+		saved.VolumeScale = s
+	}
+	return saved
 }
 
 func (a *app) browserExtractTabContext(t *browserTab) (query, targetID string) {
@@ -553,6 +557,10 @@ func (a *app) browserRestoreSavedSession(tabs []browserSavedTab, groups []browse
 		if gid != 0 && !validGroups[gid] {
 			gid = 0
 		}
+		var volScale float64
+		if st.VolumeScale > 0 && st.VolumeScale < 0.999 {
+			volScale = max(0.1, min(1.0, st.VolumeScale))
+		}
 		t := &browserTab{
 			id:          a.nextBrowserTabID(),
 			kind:        kind,
@@ -560,6 +568,7 @@ func (a *app) browserRestoreSavedSession(tabs []browserSavedTab, groups []browse
 			pluginID:    pluginID,
 			pinned:      st.Pinned,
 			muted:       st.Muted,
+			volumeScale: volScale,
 			sleeping:    kind == browserTabMode,
 			groupID:     gid,
 			customTitle: st.CustomTitle,

@@ -480,3 +480,71 @@ func TestBrowserTabsPersistSettingsUIControls(t *testing.T) {
 		t.Fatalf("expected reloaded sleepMinutes=30, got %d", next.browser.sleepMinutes)
 	}
 }
+
+func TestBrowserTabsPersistVolumeScaleRoundTrip(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "settings.json")
+
+	first, _, _ := newTestBrowserApp()
+	first.loadSettings(file)
+	first.setBrowserMode(true)
+
+	t0 := first.browser.tabs[0] // default 1.0 -> omitted
+	t1 := first.openModeBrowserTab(modeBili, false)
+	first.setBrowserTabVolumeScale(t1.id, 0.5)
+	t2 := first.openModeBrowserTab(modeYouTube, false)
+	first.setBrowserTabVolumeScale(t2.id, 0.25)
+	t3 := first.openModeBrowserTab(modeXimalaya, false)
+	first.setBrowserTabVolumeScale(t3.id, 1.0) // explicit 1.0 -> omitted
+
+	exported, groups, activeIdx := first.browserExportSavedSession()
+	if len(exported) != 4 {
+		t.Fatalf("exported len = %d, want 4", len(exported))
+	}
+	if exported[0].VolumeScale != 0 {
+		t.Fatalf("default volumeScale should be omitted (0), got %v", exported[0].VolumeScale)
+	}
+	if exported[1].VolumeScale != 0.5 {
+		t.Fatalf("tab 1 volumeScale = %v, want 0.5", exported[1].VolumeScale)
+	}
+	if exported[2].VolumeScale != 0.25 {
+		t.Fatalf("tab 2 volumeScale = %v, want 0.25", exported[2].VolumeScale)
+	}
+	if exported[3].VolumeScale != 0 {
+		t.Fatalf("1.0 volumeScale should be omitted (0), got %v", exported[3].VolumeScale)
+	}
+
+	// Persist to disk and restore into a fresh app.
+	flushTestSettings(t, first)
+
+	second, _, _ := newTestBrowserApp()
+	second.loadSettings(file)
+	second.browserMaybeRestoreOnReady()
+	if len(second.browser.tabs) != 4 {
+		t.Fatalf("restored tabs = %d, want 4", len(second.browser.tabs))
+	}
+	if browserTabVolumeScale(second.browser.tabs[0]) != 1.0 || second.browser.tabs[0].volumeScale != 0 {
+		t.Fatalf("restored tab 0 scale = %v (raw %v), want 1.0 (0)", browserTabVolumeScale(second.browser.tabs[0]), second.browser.tabs[0].volumeScale)
+	}
+	if browserTabVolumeScale(second.browser.tabs[1]) != 0.5 {
+		t.Fatalf("restored tab 1 scale = %v, want 0.5", browserTabVolumeScale(second.browser.tabs[1]))
+	}
+	if browserTabVolumeScale(second.browser.tabs[2]) != 0.25 {
+		t.Fatalf("restored tab 2 scale = %v, want 0.25", browserTabVolumeScale(second.browser.tabs[2]))
+	}
+	if browserTabVolumeScale(second.browser.tabs[3]) != 1.0 || second.browser.tabs[3].volumeScale != 0 {
+		t.Fatalf("restored tab 3 scale = %v (raw %v), want 1.0 (0)", browserTabVolumeScale(second.browser.tabs[3]), second.browser.tabs[3].volumeScale)
+	}
+
+	// Direct browserRestoreSavedSession clamps extreme values safely.
+	exported[0].VolumeScale = 0.01 // below min -> clamped to 0.1
+	exported[3].VolumeScale = 1.5  // >= 0.999 -> normalized to 0 (1.0)
+	second.browserRestoreSavedSession(exported, groups, activeIdx)
+	if second.browser.tabs[0].volumeScale != 0.1 || browserTabVolumeScale(second.browser.tabs[0]) != 0.1 {
+		t.Fatalf("expected low saved volumeScale clamped to 0.1, got raw=%v eff=%v", second.browser.tabs[0].volumeScale, browserTabVolumeScale(second.browser.tabs[0]))
+	}
+	if second.browser.tabs[3].volumeScale != 0 || browserTabVolumeScale(second.browser.tabs[3]) != 1.0 {
+		t.Fatalf("expected >=1.0 saved volumeScale normalized to 0/1.0, got raw=%v eff=%v", second.browser.tabs[3].volumeScale, browserTabVolumeScale(second.browser.tabs[3]))
+	}
+	_ = t0
+}
