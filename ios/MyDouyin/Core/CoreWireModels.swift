@@ -410,6 +410,14 @@ struct CoreLiveFollowRequest: Codable, Sendable, Hashable {
     var input: String
 }
 
+/// What importing a backup file did: entries new here, entries it moved forward, entries it had
+/// nothing to add to (#1110).
+struct CoreBackupImportResult: Codable, Sendable, Hashable {
+    @Lenient var added: Int = 0
+    @Lenient var updated: Int = 0
+    @Lenient var skipped: Int = 0
+}
+
 /// The room followed; `added` is false when it already was.
 struct CoreLiveFollowResult: Codable, Sendable, Hashable {
     var card: CoreMediaCard

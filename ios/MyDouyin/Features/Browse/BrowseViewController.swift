@@ -392,6 +392,12 @@ final class BrowseViewController: UIViewController {
             name: .myDouyinHongguoDidSync,
             object: store
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleLiveFollowsDidChange),
+            name: .myDouyinLiveFollowsDidChange,
+            object: store
+        )
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -2041,6 +2047,14 @@ final class BrowseViewController: UIViewController {
         sheet.addAction(UIAlertAction(title: "多宫格同播（2×2）", style: .default) { [weak self] _ in
             self?.didTapMultiLive()
         })
+        sheet.addAction(UIAlertAction(title: "导入订阅", style: .default) { [weak self] _ in
+            guard let self else { return }
+            BackupTransfer.importFile(.liveFollows, store: self.store, from: self)
+        })
+        sheet.addAction(UIAlertAction(title: "导出订阅", style: .default) { [weak self] _ in
+            guard let self else { return }
+            BackupTransfer.exportFile(.liveFollows, store: self.store, from: self, sourceView: self.browseQuickActionButton)
+        })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         sheet.popoverPresentationController?.sourceView = browseQuickActionButton
         sheet.popoverPresentationController?.sourceRect = browseQuickActionButton.bounds
@@ -2169,6 +2183,20 @@ final class BrowseViewController: UIViewController {
         if let key = currentFeedKey, Self.isHongguoTrack(key) {
             reloadFeedContent(scrollToTop: false)
         }
+    }
+
+    /// Imported follows: MyLive's followed tabs and its groups are stale.
+    @objc private func handleLiveFollowsDidChange() {
+        for key in feedStates.keys where key.mode == .live {
+            feedTasks.removeValue(forKey: key)?.cancel()
+            feedStates[key] = nil
+        }
+        guard store.activeMode == .live else { return }
+        loadChannels(for: .live)
+        if let key = currentFeedKey {
+            loadFeed(key, reset: true)
+        }
+        reloadFeedContent(scrollToTop: false)
     }
 
     private static func isHongguoTrack(_ key: FeedKey) -> Bool {

@@ -337,6 +337,7 @@ func contractFixtures() map[string]any {
 		"liveCommentResult":  LiveCommentResult{Item: DanmakuItem{Text: "主播好", User: "我", Mode: 1}},
 		"liveFollowRequest":  LiveFollowRequest{Input: "https://www.huya.com/660000"},
 		"liveFollowResult":   LiveFollowResult{Card: card, Added: true},
+		"backupImportResult": BackupImportResult{Added: 1, Updated: 2, Skipped: 3},
 		"emotePanel": map[string]any{
 			"packages": []EmotePackage{
 				{ID: "1", Title: "小黄脸", Icon: "https://example.com/icon.png", Emotes: []Emote{{Text: "[doge]", URL: "https://example.com/doge.png"}}},

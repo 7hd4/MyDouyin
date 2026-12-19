@@ -11,6 +11,8 @@ extension Notification.Name {
     static let myDouyinWillEnterForeground = Notification.Name("MyDouyin.WillEnterForeground")
     /// The core pulled 红果's cloud history, 追剧 and reservations: its 追剧 lists are stale.
     static let myDouyinHongguoDidSync = Notification.Name("MyDouyin.HongguoDidSync")
+    /// MyLive's followed rooms changed outside its page (a backup import): its feeds are stale.
+    static let myDouyinLiveFollowsDidChange = Notification.Name("MyDouyin.LiveFollowsDidChange")
     /// A mode's login changed (`auth.updated`, a login or a logout): its channels and feeds may differ.
     static let myDouyinAuthDidChange = Notification.Name("MyDouyin.AuthDidChange")
     /// The core refused a settings change; `userInfo["message"]` says why and the settings were rolled back.
@@ -826,6 +828,26 @@ final class AppStore {
         }
         let result = try await coreClient.followLive(input: input)
         return (coreRepository.card(result.card), result.added)
+    }
+
+    /// A backup file of `file`'s kind as the desktop writes it (#1110).
+    func exportBackup(_ file: BackupFile) async throws -> Data {
+        guard let coreClient else { throw AppStoreError.coreUnavailable("内核还没启动，稍后再试") }
+        return try await coreClient.exportBackup(file)
+    }
+
+    /// Merges a backup file from the desktop or a phone, then refreshes what shows it.
+    func importBackup(_ file: BackupFile, data: Data) async throws -> CoreBackupImportResult {
+        guard let coreClient else { throw AppStoreError.coreUnavailable("内核还没启动，稍后再试") }
+        let result = try await coreClient.importBackup(file, data: data)
+        switch file {
+        case .liveFollows:
+            NotificationCenter.default.post(name: .myDouyinLiveFollowsDidChange, object: self)
+        case .hongguoTrack:
+            await refreshHistory()
+            NotificationCenter.default.post(name: .myDouyinHongguoDidSync, object: self)
+        }
+        return result
     }
 
     func toggleHongguoLayout() {

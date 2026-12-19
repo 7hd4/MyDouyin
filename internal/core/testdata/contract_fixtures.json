@@ -88,6 +88,11 @@
       }
     }
   },
+  "backupImportResult": {
+    "added": 1,
+    "updated": 2,
+    "skipped": 3
+  },
   "bridgeReply": {
     "id": "req-1",
     "result": {

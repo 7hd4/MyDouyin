@@ -339,6 +339,32 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertEqual(AppStore(repository: MockMediaRepository.shared, defaults: defaults).liveGridLayout, .quad, "a layout picked in the player is kept")
     }
 
+    // MARK: - Backup files (#1110)
+
+    @MainActor
+    func testBackupFilesPassThroughToTheCoreAsTheDesktopWroteThem() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(200, Data("{}".utf8))
+        let liveFile = Data(#"{"schema":"mylive-follows","channels":[{"platform":"huya","roomId":"660000"}]}"#.utf8)
+        MockURLProtocol.route("/api/v1/live/follows/backup", 200, liveFile)
+        MockURLProtocol.route("/api/v1/hongguo/backup", 200, Data(#"{"added":1,"updated":2,"skipped":0}"#.utf8))
+        let store = AppStore(repository: MockMediaRepository.shared)
+        store.attachCore(state: .stopped, client: client, repository: CoreMediaRepository(client: client))
+
+        let exported = try await store.exportBackup(.liveFollows)
+        XCTAssertEqual(exported, liveFile, "the core's file is handed on byte for byte")
+
+        let hongguoFile = Data(#"{"kind":"mydouyin-hongguo-history","version":1,"entries":[]}"#.utf8)
+        let refreshed = XCTNSNotificationExpectation(name: .myDouyinHongguoDidSync, object: store)
+        let result = try await store.importBackup(.hongguoTrack, data: hongguoFile)
+        XCTAssertEqual(result, CoreBackupImportResult(added: 1, updated: 2, skipped: 0))
+        let sent = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/hongguo/backup").last)
+        XCTAssertEqual(sent.request.httpMethod, "POST")
+        XCTAssertEqual(sent.body, hongguoFile, "the picked file goes to the core as it is")
+        await fulfillment(of: [refreshed], timeout: 5)
+        XCTAssertEqual(BackupTransfer.summary(result, file: .hongguoTrack), "已导入红果追剧：新增 1 部，更新进度 2 部")
+    }
+
     // MARK: - Helpers
 
     override func tearDown() {

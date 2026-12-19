@@ -530,7 +530,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         guard let sec = Section(rawValue: section) else { return 0 }
         switch sec {
-        case .companion: return 1
+        case .companion: return 1 + BackupFile.allCases.count
         case .appearance: return AppearanceRow.allCases.count
         case .playback: return PlaybackRow.allCases.count
         case .platforms: return PlatformRow.allCases.count
@@ -542,6 +542,21 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         guard let section = Section(rawValue: indexPath.section) else { return UITableViewCell() }
 
         switch section {
+        case .companion where indexPath.row > 0:
+            let file = BackupFile.allCases[indexPath.row - 1]
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: SettingsValueCell.reuseId,
+                for: indexPath
+            ) as! SettingsValueCell
+            cell.configure(
+                symbol: file == .liveFollows ? "dot.radiowaves.left.and.right" : "play.square.stack",
+                badgeColor: Theme.accent(for: file == .liveFollows ? .live : .hongguo),
+                title: "\(file.title)导入导出",
+                value: "与桌面端互通",
+                showsDisclosure: true
+            )
+            return cell
+
         case .companion:
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: SettingsCompanionSummaryCell.reuseId,
@@ -832,6 +847,10 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         guard let section = Section(rawValue: indexPath.section) else { return }
 
         switch section {
+        case .companion where indexPath.row > 0:
+            let anchor = tableView.cellForRow(at: indexPath) ?? view!
+            BackupTransfer.present(BackupFile.allCases[indexPath.row - 1], store: store, from: self, sourceView: anchor)
+
         case .companion:
             router.openCompanion(from: self)
 

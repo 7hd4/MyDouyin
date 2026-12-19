@@ -844,10 +844,11 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			h.resWaterfallList = ui.ListState{}
 		}
 		hgSignedIn := au.api != nil && au.signedIn
+		ui.Spacer(c)
+		a.hgBackupButtons(c, h)
 		if !hgSignedIn && !fqSignedIn {
 			return
 		}
-		ui.Spacer(c)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			busy := (hgSignedIn && (au.histLoading || au.favLoading || au.resvLoading)) || fqSyncing
 			fqErr := ""
