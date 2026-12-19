@@ -2,11 +2,13 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -14,6 +16,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 	"douyin/internal/yt"
 )
 
@@ -28,8 +31,9 @@ var (
 	browserTikTokVideoRe  = regexp.MustCompile(`(?i)/video/(\d{6,})`)
 	browserTikTokUserRe   = regexp.MustCompile(`(?i)/@([A-Za-z0-9_.\-]+)`)
 	browserFanqieBookRe   = regexp.MustCompile(`(?i)(?:/page/|[?&]book_id=)(\d{4,})`)
-	browserHongguoIDRe    = regexp.MustCompile(`(?i)(?:[?&](?:series_id|book_id)=|/detail/)(\d{4,})`)
-	browserBareURLHostRe  = regexp.MustCompile(`(?i)^(?:www\.|m\.|v\.|vm\.|vt\.|live\.|space\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com|tiktok\.com|fanqienovel\.com|hongguoduanju\.com|xiaohongshu\.com|xhslink\.com)/`)
+	browserHongguoIDRe          = regexp.MustCompile(`(?i)(?:[?&](?:series_id|book_id)=|/detail/)(\d{4,})`)
+	browserBareURLHostRe        = regexp.MustCompile(`(?i)^(?:www\.|m\.|v\.|vm\.|vt\.|live\.|space\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com|tiktok\.com|fanqienovel\.com|hongguoduanju\.com|xiaohongshu\.com|xhslink\.com)/`)
+	browserOmniboxEmptyPrefixRe = regexp.MustCompile(`(?i)^(?:b|bili|bilibili|yt|youtube|dy|douyin|tt|tiktok|hg|hongguo|fq|fanqie|rr|renren|tv|tvbox|xm|ximalaya|live)\s*[:：]\s*$`)
 )
 
 // browserCardInput attaches the middle-click new-tab gesture to el when Browser
@@ -209,13 +213,30 @@ func (a *app) biliUPLineWithTab(c *ui.Context, owner bili.Author, after string) 
 
 // --- Target tab openers ---
 
+func (a *app) browserRunBackgroundSafe(t *browserTab, background bool, fn func()) {
+	if t == nil {
+		return
+	}
+	t.lastActiveAt = a.clockNow()
+	if !background {
+		a.browserRunInTab(t, fn)
+		return
+	}
+	savedTheater := a.theater
+	savedTheaterPrev := a.theaterPrev
+	a.browserRunInTab(t, fn)
+	a.theater = savedTheater
+	a.theaterPrev = savedTheaterPrev
+}
+
 func (a *app) browserOpenBiliVideoTab(v bili.Video, background bool) *browserTab {
 	if strings.TrimSpace(v.BVID) == "" && v.EPID <= 0 {
 		return nil
 	}
 	t := a.openModeBrowserTab(modeBili, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = browserSingleLineTitle(biliFirstNonEmpty(v.Title, v.BVID))
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		if v.EPID > 0 {
 			a.biliOpenPGCInMain(0, v.EPID, v.Title, v.Cover, 0)
 			return
@@ -230,8 +251,9 @@ func (a *app) browserOpenBiliLiveTab(room bili.LiveRoom, background bool) *brows
 		return nil
 	}
 	t := a.openModeBrowserTab(modeBili, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = browserSingleLineTitle(biliFirstNonEmpty(room.Title, room.UName, fmt.Sprintf("直播间 %d", room.RoomID)))
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		a.biliOpenLive(room)
 	})
 	return t
@@ -246,8 +268,9 @@ func (a *app) browserOpenBiliSpaceTabWithAvatar(mid int64, name, avatar string, 
 		return nil
 	}
 	t := a.openModeBrowserTab(modeBili, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = browserSingleLineTitle(biliFirstNonEmpty(name, fmt.Sprintf("UP 主 %d", mid)))
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		a.biliOpenSpace(mid, name, avatar)
 	})
 	return t
@@ -258,8 +281,9 @@ func (a *app) browserOpenYTVideoTab(v yt.Video, background bool) *browserTab {
 		return nil
 	}
 	t := a.openModeBrowserTab(modeYouTube, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = browserSingleLineTitle(ytFirstNonEmpty(v.Title, v.ID))
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		a.ytOpenVideo(v)
 	})
 	return t
@@ -270,8 +294,9 @@ func (a *app) browserOpenYTChannelTab(channelID, name, avatar string, background
 		return nil
 	}
 	t := a.openModeBrowserTab(modeYouTube, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = browserSingleLineTitle(ytFirstNonEmpty(name, channelID))
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		a.ytOpenChannel(channelID, name, avatar)
 	})
 	return t
@@ -288,8 +313,9 @@ func (a *app) browserOpenDouyinVideoTab(mode appMode, v dy.Video, background boo
 		prevPages = a.pages
 	}
 	t := a.openModeBrowserTab(mode, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = title
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		s := &slot{v: v}
 		p := &page{title: title, done: true, list: []*slot{s}}
 		if !background && len(a.pages) > 0 {
@@ -326,8 +352,9 @@ func (a *app) browserOpenDouyinAuthorTab(mode appMode, name, id, handle string, 
 		prevPages = a.pages
 	}
 	t := a.openModeBrowserTab(mode, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = title
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		if len(a.pages) == 0 {
 			a.pages = []*page{{title: title, authorID: id, grid: true, covers: portraitCovers}}
 			if a.openAuthorFn != nil {
@@ -368,8 +395,9 @@ func (a *app) browserOpenHGSeriesTab(s hg.Series, background bool) *browserTab {
 		return nil
 	}
 	t := a.openModeBrowserTab(modeHongguo, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = browserSingleLineTitle(hgFirstNonEmpty(s.Title, s.ID))
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		a.hgOpenDetail(s)
 	})
 	return t
@@ -380,8 +408,9 @@ func (a *app) browserOpenFQBookTab(b fq.BookSummary, background bool) *browserTa
 		return nil
 	}
 	t := a.openModeBrowserTab(modeFanqie, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = browserSingleLineTitle(fqFirstNonEmpty(b.Title, b.BookID))
-	a.browserRunInTab(t, func() {
+	a.browserRunBackgroundSafe(t, background, func() {
 		a.fqOpenBook(b)
 	})
 	return t
@@ -393,9 +422,220 @@ func (a *app) browserOpenSearchTab(mode appMode, query string, background bool) 
 		return nil
 	}
 	t := a.openModeBrowserTab(mode, background)
+	t.lastActiveAt = a.clockNow()
 	t.customTitle = browserSingleLineTitle(q)
 	a.browserRunSearchInTab(t, mode, q, background)
 	return t
+}
+
+func (a *app) browserHubItemMode(it hub.Item) appMode {
+	switch it.Source {
+	case hub.TikTok:
+		return modeTikTok
+	case hub.Hongguo:
+		return modeHongguo
+	case hub.Bili:
+		return modeBili
+	case hub.YouTube:
+		return modeYouTube
+	case hub.Renren:
+		return modeRenren
+	case hub.TVBox:
+		return modeTVBox
+	case hub.Fanqie:
+		return modeFanqie
+	case hub.Live:
+		return modeLive
+	case hub.Ximalaya:
+		return modeXimalaya
+	default:
+		if m, ok := a.lookupPluginManifest(string(it.Source)); ok {
+			return pluginMode(m.ID)
+		}
+		return modeDouyin
+	}
+}
+
+func (a *app) browserOpenHubItemTab(it hub.Item, background bool) *browserTab {
+	if it.ID == "" && !(it.Source == hub.Douyin && it.Live) {
+		return nil
+	}
+	mode := a.browserHubItemMode(it)
+	title := browserSingleLineTitle(cmp.Or(it.Title, it.ID))
+	prevTab := a.browserActiveTab()
+	var prevPages []*page
+	if background && prevTab != nil && prevTab.kind == browserTabMode && prevTab.mode == mode && (mode == modeDouyin || mode == modeTikTok) {
+		prevPages = a.pages
+	}
+	t := a.openModeBrowserTab(mode, background)
+	t.lastActiveAt = a.clockNow()
+	if title != "" {
+		t.customTitle = title
+	}
+	a.browserRunBackgroundSafe(t, background, func() {
+		switch mode {
+		case modeDouyin, modeTikTok:
+			if mode == modeDouyin && it.Live {
+				if !background {
+					a.hubOpenDouyinLive(it)
+				}
+				return
+			}
+			var fetch func(string) (dy.Video, error)
+			if mode == modeTikTok {
+				if tt := a.ensureTikTokClient(); tt != nil {
+					fetch = tt.Video
+				}
+			} else if a.c != nil {
+				fetch = a.c.Video
+			}
+			v := dy.Video{ID: it.ID, Desc: it.Title, Author: it.Author, Cover: it.Cover, Duration: it.Duration}
+			s := &slot{v: v, resolve: fetch, resume: it.ResumeAt()}
+			p := &page{title: cmp.Or(title, "视频"), done: true, list: []*slot{s}}
+			if !background {
+				if fetch != nil {
+					a.openVideoByID(it.ID, fetch)
+				} else {
+					a.pages = []*page{p}
+				}
+				return
+			}
+			a.pages = []*page{p}
+			a.paused = true
+			a.sheet = nil
+		default:
+			a.hubResume(it)
+		}
+	})
+	if background && prevPages != nil && len(a.pages) == 1 && (len(prevPages) == 0 || a.pages[0] != prevPages[0]) {
+		a.pages = prevPages
+	}
+	return t
+}
+
+// --- Omnibox Suggestions & Clipboard Media Detection ---
+
+func browserOmniboxSuggestionQuery(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || browserOmniboxEmptyPrefixRe.MatchString(trimmed) {
+		return "", false
+	}
+	if _, rest, ok := parseBrowserOmniboxPrefix(trimmed); ok {
+		return rest, true
+	}
+	if prefix, rest := browserStripOmniboxPrefix(trimmed); prefix != "" {
+		rest = strings.TrimSpace(rest)
+		if rest == "" {
+			return "", false
+		}
+		return rest, true
+	}
+	return trimmed, true
+}
+
+func (a *app) browserOmniboxMatchOpenTabs(query string, limit int) []*browserTab {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return nil
+	}
+	cur := a.browserActiveTab()
+	var out []*browserTab
+	for _, t := range a.browser.tabs {
+		if t == nil || t.kind != browserTabMode {
+			continue
+		}
+		if cur != nil && cur.kind == browserTabNew && t.id == cur.id {
+			continue
+		}
+		modeTitle := a.modeTitle(t.mode)
+		fields := []string{
+			a.browserTabTitle(t),
+			modeTitle,
+			tl(modeTitle),
+			a.modeAboutOf(t.mode).short,
+			t.customTitle,
+			t.mode.String(),
+		}
+		matched := false
+		for _, f := range fields {
+			if f != "" && strings.Contains(strings.ToLower(f), needle) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			out = append(out, t)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (a *app) browserOmniboxSuggestions(query string) (tabs []*browserTab, history []hub.Item, searches []hub.Query) {
+	q, ok := browserOmniboxSuggestionQuery(query)
+	if !ok {
+		return nil, nil, nil
+	}
+	const maxPerSection = 4
+	tabs = a.browserOmniboxMatchOpenTabs(q, maxPerSection)
+	needle := strings.ToLower(q)
+	if a.hub != nil {
+		for _, it := range a.hub.Recent(40) {
+			if strings.Contains(strings.ToLower(it.Title), needle) || strings.Contains(strings.ToLower(it.Author), needle) {
+				history = append(history, it)
+				if len(history) >= maxPerSection {
+					break
+				}
+			}
+		}
+		for _, sq := range a.hub.Searches(30) {
+			if strings.Contains(strings.ToLower(sq.Text), needle) {
+				searches = append(searches, sq)
+				if len(searches) >= maxPerSection {
+					break
+				}
+			}
+		}
+	}
+	return tabs, history, searches
+}
+
+func browserMatchClipboardURL(raw string) (candidate string, platformLabel string, ok bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 2048 {
+		return "", "", false
+	}
+	if cand := extractBrowserCandidateURL(s); cand != "" {
+		u, err := url.Parse(cand)
+		if err != nil || u.Hostname() == "" {
+			return "", "", false
+		}
+		host := strings.ToLower(u.Hostname())
+		switch {
+		case host == "b23.tv" || strings.HasSuffix(host, ".b23.tv") || hostMatchesDomain(host, "bilibili.com") || bili.IsShortLink(cand):
+			return cand, "哔哩哔哩", true
+		case hostMatchesDomain(host, "youtube.com") || host == "youtu.be" || hostMatchesDomain(host, "youtube-nocookie.com"):
+			return cand, "YouTube", true
+		case hostMatchesDomain(host, "douyin.com") || hostMatchesDomain(host, "iesdouyin.com"):
+			return cand, "抖音", true
+		case hostMatchesDomain(host, "tiktok.com"):
+			return cand, "TikTok", true
+		case hostMatchesDomain(host, "fanqienovel.com"):
+			return cand, "番茄小说", true
+		case strings.Contains(host, "hongguo"):
+			return cand, "红果短剧", true
+		case hostMatchesDomain(host, "xiaohongshu.com") || hostMatchesDomain(host, "xhslink.com"):
+			return cand, "小红书", true
+		default:
+			return "", "", false
+		}
+	}
+	if bvid := bili.ExtractBVID(s); bvid != "" {
+		return bvid, "哔哩哔哩", true
+	}
+	return "", "", false
 }
 
 // --- Smart Omnibox URL & Prefix Router ---
@@ -407,6 +647,7 @@ func (a *app) browserTargetTab(mode appMode, customTitle string, background bool
 	title := browserSingleLineTitle(customTitle)
 	if background {
 		t := a.openModeBrowserTab(mode, true)
+		t.lastActiveAt = a.clockNow()
 		if title != "" {
 			t.customTitle = title
 		}
@@ -414,18 +655,21 @@ func (a *app) browserTargetTab(mode appMode, customTitle string, background bool
 	}
 	if cur := a.browserActiveTab(); cur != nil && cur.kind == browserTabNew {
 		a.switchMainMode(mode)
+		cur.lastActiveAt = a.clockNow()
 		if title != "" && cur.kind == browserTabMode {
 			cur.customTitle = title
 		}
 		return cur
 	}
 	if cur := a.browserActiveTab(); cur != nil && cur.mode == mode && (!mode.isPlugin() || cur.pluginID == a.resolvePluginID(mode)) {
+		cur.lastActiveAt = a.clockNow()
 		if title != "" {
 			cur.customTitle = title
 		}
 		return cur
 	}
 	t := a.openModeBrowserTab(mode, false)
+	t.lastActiveAt = a.clockNow()
 	if title != "" {
 		t.customTitle = title
 	}
@@ -439,8 +683,8 @@ func (a *app) browserRunSearchInTab(t *browserTab, mode appMode, q string, backg
 	if background && prevTab != nil && prevTab.kind == browserTabMode && prevTab.mode == mode && (mode == modeDouyin || mode == modeTikTok) {
 		prevPages = a.pages
 	}
-	a.browserRunInTab(t, func() {
-		a.browserRunModeSearch(mode, q)
+	a.browserRunBackgroundSafe(t, background, func() {
+		a.browserRunModeSearch(mode, q, background)
 	})
 	if background && prevTab != nil && prevTab.kind == browserTabMode && prevTab.mode == mode && (mode == modeDouyin || mode == modeTikTok) {
 		a.query = prevQuery
@@ -450,7 +694,7 @@ func (a *app) browserRunSearchInTab(t *browserTab, mode appMode, q string, backg
 	}
 }
 
-func (a *app) browserRunModeSearch(mode appMode, q string) {
+func (a *app) browserRunModeSearch(mode appMode, q string, background bool) {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return
@@ -458,7 +702,16 @@ func (a *app) browserRunModeSearch(mode appMode, q string) {
 	switch mode {
 	case modeDouyin:
 		a.query = q
+		if a.hub != nil && background {
+			a.hub.RecordSearch(q, hub.Douyin)
+		}
 		if a.c == nil {
+			return
+		}
+		if background {
+			p := a.searchPage(q)
+			a.pages = []*page{p}
+			a.paused = true
 			return
 		}
 		if len(a.pages) > 0 {
@@ -469,13 +722,21 @@ func (a *app) browserRunModeSearch(mode appMode, q string) {
 		}
 	case modeTikTok:
 		a.query = q
+		if a.hub != nil && background {
+			a.hub.RecordSearch(q, hub.TikTok)
+		}
 		if a.tt == nil {
+			return
+		}
+		if background {
+			a.pages = []*page{{title: "搜索：" + q, query: q, next: a.tt.Search(q), grid: true}}
+			a.paused = true
 			return
 		}
 		if len(a.pages) > 0 {
 			a.search(q)
 		} else {
-			a.pages = []*page{{title: "搜索：" + q, next: a.tt.Search(q), grid: true}}
+			a.pages = []*page{{title: "搜索：" + q, query: q, next: a.tt.Search(q), grid: true}}
 		}
 	case modeBili:
 		a.biliSearch(q)
@@ -596,6 +857,53 @@ func (a *app) findXHSPluginID(candidate string) string {
 	return ""
 }
 
+func (a *app) browserOpenDouyinURLInTab(t *browserTab, candidate string, background bool) {
+	u, err := url.Parse(strings.TrimSpace(candidate))
+	if err != nil {
+		return
+	}
+	if m := dyVideoLink.FindStringSubmatch(u.Path + "?" + u.RawQuery); len(m) == 2 {
+		vid := m[1]
+		t.customTitle = vid
+		a.browserRunBackgroundSafe(t, background, func() {
+			if !background {
+				a.openDouyinLink(candidate)
+				return
+			}
+			var fetch func(string) (dy.Video, error)
+			if a.c != nil {
+				fetch = a.c.Video
+			}
+			s := &slot{v: dy.Video{ID: vid}, resolve: fetch}
+			a.pages = []*page{{title: vid, done: true, list: []*slot{s}}}
+			a.paused = true
+			a.sheet = nil
+		})
+		return
+	}
+	if m := dyUserLink.FindStringSubmatch(u.Path); len(m) == 2 && m[1] != "self" {
+		uid := m[1]
+		t.customTitle = uid
+		a.browserRunBackgroundSafe(t, background, func() {
+			if !background && len(a.pages) > 0 {
+				a.openDouyinLink(candidate)
+				return
+			}
+			q := &page{title: "@" + uid, authorID: uid, grid: true, covers: portraitCovers}
+			if a.c != nil {
+				q.next = a.c.Posts(uid)
+			}
+			a.pages = []*page{q}
+			if background {
+				a.paused = true
+				a.sheet = nil
+			}
+		})
+		return
+	}
+	a.browserRunSearchInTab(t, modeDouyin, candidate, background)
+}
+
 func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 	q := strings.TrimSpace(raw)
 	if q == "" {
@@ -612,7 +920,7 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 	// 2. Bare Bilibili BV1... or av12345 ID (or inside pasted text/URL).
 	if bvid := bili.ExtractBVID(q); bvid != "" {
 		t := a.browserTargetTab(modeBili, bvid, background)
-		a.browserRunInTab(t, func() {
+		a.browserRunBackgroundSafe(t, background, func() {
 			a.biliOpenVideoInMain(bili.Video{BVID: bvid, Title: bvid}, 0, nil, false)
 		})
 		return true
@@ -622,7 +930,7 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 			bvid := bili.AVToBV(aid)
 			if bvid != "" {
 				t := a.browserTargetTab(modeBili, bvid, background)
-				a.browserRunInTab(t, func() {
+				a.browserRunBackgroundSafe(t, background, func() {
 					a.biliOpenVideoInMain(bili.Video{AID: aid, BVID: bvid, Title: bvid}, 0, nil, false)
 				})
 				return true
@@ -638,10 +946,34 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 			// Bilibili: live, space, b23.tv short link, or any bilibili.com URL.
 			case host == "b23.tv" || strings.HasSuffix(host, ".b23.tv") || bili.IsShortLink(candidate):
 				t := a.browserTargetTab(modeBili, "哔哩哔哩", background)
-				a.browserRunInTab(t, func() {
-					if b := a.ensureBili(); b != nil && b.svc != nil {
-						a.biliFollowLink(candidate)
+				a.browserRunBackgroundSafe(t, background, func() {
+					b := a.ensureBili()
+					if b == nil || b.svc == nil {
+						return
 					}
+					if !background {
+						a.biliFollowLink(candidate)
+						return
+					}
+					svc := b.svc
+					tabID := t.id
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+						defer cancel()
+						to, err := svc.ResolveShortLink(ctx, candidate)
+						a.post(func() {
+							if err != nil || to == "" {
+								to = candidate
+							}
+							target := a.browserTabByID(tabID)
+							if target == nil {
+								return
+							}
+							a.browserRunBackgroundSafe(target, target.id != a.browser.activeID, func() {
+								a.biliOpenLink(to)
+							})
+						})
+					}()
 				})
 				return true
 			case hostMatchesDomain(host, "bilibili.com"):
@@ -649,7 +981,7 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 					if rid, err := strconv.ParseInt(m[1], 10, 64); err == nil && rid > 0 {
 						title := fmt.Sprintf("直播间 %d", rid)
 						t := a.browserTargetTab(modeBili, title, background)
-						a.browserRunInTab(t, func() {
+						a.browserRunBackgroundSafe(t, background, func() {
 							a.biliOpenLive(bili.LiveRoom{RoomID: rid, Title: title})
 						})
 						return true
@@ -659,14 +991,14 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 					if mid, err := strconv.ParseInt(m[1], 10, 64); err == nil && mid > 0 {
 						title := fmt.Sprintf("UP 主 %d", mid)
 						t := a.browserTargetTab(modeBili, title, background)
-						a.browserRunInTab(t, func() {
+						a.browserRunBackgroundSafe(t, background, func() {
 							a.biliOpenSpace(mid, "", "")
 						})
 						return true
 					}
 				}
 				t := a.browserTargetTab(modeBili, "哔哩哔哩", background)
-				a.browserRunInTab(t, func() {
+				a.browserRunBackgroundSafe(t, background, func() {
 					if !a.biliOpenLink(candidate) {
 						a.biliSearch(candidate)
 					}
@@ -677,13 +1009,13 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 			case hostMatchesDomain(host, "youtube.com") || host == "youtu.be" || hostMatchesDomain(host, "youtube-nocookie.com"):
 				if vid := yt.ExtractVideoID(candidate); vid != "" {
 					t := a.browserTargetTab(modeYouTube, vid, background)
-					a.browserRunInTab(t, func() {
+					a.browserRunBackgroundSafe(t, background, func() {
 						a.ytOpenVideo(yt.Video{ID: vid, Title: vid})
 					})
 					return true
 				}
 				t := a.browserTargetTab(modeYouTube, "YouTube", background)
-				a.browserRunInTab(t, func() {
+				a.browserRunBackgroundSafe(t, background, func() {
 					a.ytSearch(candidate)
 				})
 				return true
@@ -692,10 +1024,31 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 			case hostMatchesDomain(host, "douyin.com") || hostMatchesDomain(host, "iesdouyin.com"):
 				if dy.IsShortLink(candidate) {
 					t := a.browserTargetTab(modeDouyin, "抖音", background)
-					a.browserRunInTab(t, func() {
-						if a.c != nil {
-							a.followDouyinShort(candidate)
+					a.browserRunBackgroundSafe(t, background, func() {
+						if a.c == nil {
+							return
 						}
+						if !background {
+							a.followDouyinShort(candidate)
+							return
+						}
+						client := a.c
+						tabID := t.id
+						go func() {
+							ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+							defer cancel()
+							to, err := client.ResolveShortLink(ctx, candidate)
+							a.post(func() {
+								if err != nil || to == "" {
+									to = candidate
+								}
+								target := a.browserTabByID(tabID)
+								if target == nil {
+									return
+								}
+								a.browserOpenDouyinURLInTab(target, to, target.id != a.browser.activeID)
+							})
+						}()
 					})
 					return true
 				}
@@ -707,37 +1060,34 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 				title := "抖音"
 				if m := dyVideoLink.FindStringSubmatch(u.Path + "?" + u.RawQuery); len(m) == 2 {
 					title = m[1]
-					t := a.browserTargetTab(modeDouyin, title, background)
-					a.browserRunInTab(t, func() {
-						a.openDouyinLink(candidate)
-					})
-					return true
-				}
-				if m := dyUserLink.FindStringSubmatch(u.Path); len(m) == 2 && m[1] != "self" {
-					t := a.browserTargetTab(modeDouyin, m[1], background)
-					a.browserRunInTab(t, func() {
-						if len(a.pages) > 0 {
-							a.openDouyinLink(candidate)
-						} else if a.c != nil {
-							a.pages = []*page{{title: "@" + m[1], authorID: m[1], next: a.c.Posts(m[1]), grid: true, covers: portraitCovers}}
-						}
-					})
-					return true
+				} else if m := dyUserLink.FindStringSubmatch(u.Path); len(m) == 2 && m[1] != "self" {
+					title = m[1]
 				}
 				t := a.browserTargetTab(modeDouyin, title, background)
-				a.browserRunSearchInTab(t, modeDouyin, candidate, background)
+				a.browserOpenDouyinURLInTab(t, candidate, background)
 				return true
 
 			// TikTok: tiktok.com, vm.tiktok.com, vt.tiktok.com.
 			case hostMatchesDomain(host, "tiktok.com"):
 				title := "TikTok"
 				if m := browserTikTokVideoRe.FindStringSubmatch(u.Path); len(m) == 2 {
-					title = m[1]
-					t := a.browserTargetTab(modeTikTok, title, background)
-					a.browserRunInTab(t, func() {
-						if a.tt != nil {
-							a.openVideoByID(m[1], a.tt.Video)
+					vid := m[1]
+					t := a.browserTargetTab(modeTikTok, vid, background)
+					a.browserRunBackgroundSafe(t, background, func() {
+						if !background {
+							if a.tt != nil {
+								a.openVideoByID(vid, a.tt.Video)
+							}
+							return
 						}
+						var fetch func(string) (dy.Video, error)
+						if a.tt != nil {
+							fetch = a.tt.Video
+						}
+						s := &slot{v: dy.Video{ID: vid}, resolve: fetch}
+						a.pages = []*page{{title: vid, done: true, list: []*slot{s}}}
+						a.paused = true
+						a.sheet = nil
 					})
 					return true
 				}
@@ -756,13 +1106,13 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 				if m := browserFanqieBookRe.FindStringSubmatch(u.Path + "?" + u.RawQuery); len(m) == 2 {
 					bookID := m[1]
 					t := a.browserTargetTab(modeFanqie, bookID, background)
-					a.browserRunInTab(t, func() {
+					a.browserRunBackgroundSafe(t, background, func() {
 						a.fqOpenBook(fq.BookSummary{SourceID: fq.BuiltinSourceID, BookID: bookID})
 					})
 					return true
 				}
 				t := a.browserTargetTab(modeFanqie, "番茄小说", background)
-				a.browserRunInTab(t, func() {
+				a.browserRunBackgroundSafe(t, background, func() {
 					a.fqSearch(candidate)
 				})
 				return true
@@ -772,13 +1122,13 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 				if m := browserHongguoIDRe.FindStringSubmatch(u.Path + "?" + u.RawQuery); len(m) == 2 {
 					seriesID := m[1]
 					t := a.browserTargetTab(modeHongguo, seriesID, background)
-					a.browserRunInTab(t, func() {
+					a.browserRunBackgroundSafe(t, background, func() {
 						a.hgOpenDetail(hg.Series{ID: seriesID})
 					})
 					return true
 				}
 				t := a.browserTargetTab(modeHongguo, "红果短剧", background)
-				a.browserRunInTab(t, func() {
+				a.browserRunBackgroundSafe(t, background, func() {
 					a.hgSearch(candidate)
 				})
 				return true
@@ -788,7 +1138,7 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 				if id := a.findXHSPluginID(candidate); id != "" {
 					pm := pluginMode(id)
 					t := a.browserTargetTab(pm, "小红书", background)
-					a.browserRunInTab(t, func() {
+					a.browserRunBackgroundSafe(t, background, func() {
 						a.pluginSearch(id, candidate)
 					})
 					return true

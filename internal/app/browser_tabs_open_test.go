@@ -1,8 +1,10 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -10,6 +12,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 	"douyin/internal/yt"
 )
 
@@ -344,5 +347,475 @@ func TestBrowserTabsMiddleClickCardSpawnsBackgroundTabWithoutAutoScroll(t *testi
 	tt.Frame()
 	if len(a.browser.tabs) != 5 || a.browser.activeID == fg.id {
 		t.Fatalf("Cmd+Shift+Click expected 5 tabs with new foreground tab, got tabs=%d active=%d (fg=%d)", len(a.browser.tabs), a.browser.activeID, fg.id)
+	}
+}
+
+func TestBrowserTabsOmniboxMatchOpenTabsAndSuggestions(t *testing.T) {
+	a := newBrowserOpenTestApp(t)
+	a.hub, _ = hub.OpenLog("")
+
+	// Seed 5 matching Bilibili tabs to test limit=4 and case-insensitive matching.
+	for i := 1; i <= 5; i++ {
+		tab := a.openModeBrowserTab(modeBili, true)
+		tab.customTitle = fmt.Sprintf("Golang 教程 %d", i)
+	}
+	ytTab := a.openModeBrowserTab(modeYouTube, true)
+	ytTab.customTitle = "LoFi Hip Hop Radio"
+
+	// Seed hub recent history (>4 matches by Title and Author) and searches (>4 matches).
+	for i := 1; i <= 5; i++ {
+		a.hub.Record(hub.Item{
+			Source:    hub.Bili,
+			ID:        fmt.Sprintf("BV1go411c7m%d", i),
+			Title:     fmt.Sprintf("GoLang 实战课 %d", i),
+			Author:    "架构师",
+			WatchedAt: time.Now().Add(-time.Duration(i) * time.Minute),
+		})
+	}
+	a.hub.Record(hub.Item{
+		Source:    hub.YouTube,
+		ID:        "yt-author-match",
+		Title:     "Concurrency Patterns",
+		Author:    "GolangWeekly",
+		WatchedAt: time.Now().Add(time.Minute),
+	})
+	for i := 1; i <= 5; i++ {
+		a.hub.RecordSearch(fmt.Sprintf("golang tip %d", i), hub.Bili)
+	}
+	a.hub.RecordSearch("rust async", hub.YouTube)
+
+	// Open a New Tab and make sure it is never included in matched open tabs.
+	nt := a.openNewBrowserTab()
+	nt.customTitle = "golang newtab should be skipped"
+
+	if got := a.browserOmniboxMatchOpenTabs("", 4); len(got) != 0 {
+		t.Fatalf("empty query matched %d tabs, want 0", len(got))
+	}
+	if got := a.browserOmniboxMatchOpenTabs("GOLANG", 4); len(got) != 4 {
+		t.Fatalf("browserOmniboxMatchOpenTabs(GOLANG, 4) returned %d tabs, want 4", len(got))
+	} else {
+		for _, mt := range got {
+			if mt.id == nt.id || mt.kind != browserTabMode {
+				t.Fatalf("matched non-mode or active new tab: %+v", mt)
+			}
+		}
+	}
+	// Match by mode name / mode title.
+	if got := a.browserOmniboxMatchOpenTabs("youtube", 4); len(got) != 1 || got[0].id != ytTab.id {
+		t.Fatalf("match by mode name youtube = %+v, want ytTab %d", got, ytTab.id)
+	}
+
+	// Pure prefix with empty rest must return no suggestions.
+	for _, purePrefix := range []string{"", "   ", "b:", "b:   ", "yt:", "dy: ", "fq：", "tt:"} {
+		tabs, hist, searches := a.browserOmniboxSuggestions(purePrefix)
+		if len(tabs) != 0 || len(hist) != 0 || len(searches) != 0 {
+			t.Fatalf("pure prefix %q returned suggestions (%d,%d,%d), want (0,0,0)", purePrefix, len(tabs), len(hist), len(searches))
+		}
+	}
+
+	// Non-empty query (both plain and prefixed) caps each bucket at 4 and matches Title/Author/Query.
+	for _, q := range []string{"golang", "b: golang"} {
+		tabs, hist, searches := a.browserOmniboxSuggestions(q)
+		if len(tabs) != 4 {
+			t.Fatalf("query %q tabs = %d, want 4", q, len(tabs))
+		}
+		if len(hist) != 4 {
+			t.Fatalf("query %q history = %d, want 4", q, len(hist))
+		}
+		if hist[0].ID != "yt-author-match" {
+			t.Fatalf("query %q expected newest author-matched item first, got %+v", q, hist[0])
+		}
+		if len(searches) != 4 {
+			t.Fatalf("query %q searches = %d, want 4", q, len(searches))
+		}
+	}
+}
+
+func TestBrowserTabsNewTabOmniboxSwitchToExistingTabAndRecentHistoryBackground(t *testing.T) {
+	a := newBrowserOpenTestApp(t)
+	a.hub, _ = hub.OpenLog("")
+	a.hub.Record(hub.Item{
+		Source: hub.Bili,
+		ID:     "BV1xx411c7mD",
+		Title:  "Golang 并发模式精讲",
+		Author: "Go大师",
+	})
+	a.hub.RecordSearch("golang 内存模型", hub.Bili)
+
+	existing := a.openModeBrowserTab(modeBili, false)
+	existing.customTitle = "Golang 深度解析"
+	nt := a.openNewBrowserTab()
+	nt.omnibox = "golang"
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		testViewMu.Lock()
+		defer testViewMu.Unlock()
+		a.browserNewTabView(c)
+	}, 1100, 760)
+	tt.Frame()
+
+	// Verify suggestion sections render and New Tab header stays clean (no "新标签页" header).
+	if !tt.HasText("已打开的标签页") || !tt.HasText("切换到标签页") {
+		t.Fatal("expected open-tab suggestion section and 切换到标签页 badge")
+	}
+	if !tt.HasText("最近历史") || !tt.HasText("历史搜索") {
+		t.Fatal("expected recent history and search history suggestion sections")
+	}
+
+	tabsBefore := len(a.browser.tabs)
+
+	// Clicking "切换到标签页" activates existing tab instead of creating a duplicate tab.
+	if err := tt.Click("切换到标签页"); err != nil {
+		t.Fatalf("click 切换到标签页: %v", err)
+	}
+	tt.Frame()
+
+	if a.browser.activeID != existing.id {
+		t.Fatalf("activeID = %d, want existing tab %d", a.browser.activeID, existing.id)
+	}
+	if len(a.browser.tabs) != tabsBefore {
+		t.Fatalf("tab count changed from %d to %d; should switch instead of duplicating", tabsBefore, len(a.browser.tabs))
+	}
+
+	// Switch back to New Tab, keep omnibox="golang", and middle-click the Recent History suggestion row to open in background.
+	a.activateBrowserTab(nt.id)
+	tt.Frame()
+	if histRect, ok := tt.Find("Golang 并发模式精讲"); ok {
+		hx, hy := histRect.X+histRect.W/2, histRect.Y+histRect.H/2
+		tt.PressButton(2, hx, hy)
+		tt.ReleaseButton(2, hx, hy)
+		tt.Frame()
+		if a.browser.activeID != nt.id || len(a.browser.tabs) != tabsBefore+1 {
+			t.Fatalf("middle-click omnibox history row expected active=%d tabs=%d, got active=%d tabs=%d", nt.id, tabsBefore+1, a.browser.activeID, len(a.browser.tabs))
+		}
+		tabsBefore = len(a.browser.tabs)
+	} else {
+		t.Fatal("expected Golang 并发模式精讲 in omnibox recent history suggestions")
+	}
+
+	// Clicking a past search suggestion row executes browserOpenOmnibox in foreground.
+	if err := tt.Click("golang 内存模型"); err != nil {
+		t.Fatalf("click past search suggestion: %v", err)
+	}
+	tt.Frame()
+	if nt.kind != browserTabMode || nt.customTitle != "golang 内存模型" {
+		t.Fatalf("clicking search suggestion expected converted tab with title golang 内存模型, got kind=%v title=%q", nt.kind, nt.customTitle)
+	}
+
+	// Open a fresh New Tab with empty omnibox and verify Recent History cards support middle-click and right-click background open.
+	nt2 := a.openNewBrowserTab()
+	tabsBefore = len(a.browser.tabs)
+	tt.Frame()
+
+	recRect, ok := tt.Find("Golang 并发模式精讲")
+	if !ok {
+		t.Fatal("expected recent history card Golang 并发模式精讲 on New Tab Page")
+	}
+	rx, ry := recRect.X+recRect.W/2, recRect.Y+recRect.H/2
+
+	// Middle-click spawns a background Bilibili tab while keeping New Tab active.
+	tt.PressButton(2, rx, ry)
+	tt.ReleaseButton(2, rx, ry)
+	tt.Frame()
+
+	if a.browser.activeID != nt2.id {
+		t.Fatalf("middle-click recent card changed active tab to %d, want %d", a.browser.activeID, nt2.id)
+	}
+	if len(a.browser.tabs) != tabsBefore+1 {
+		t.Fatalf("middle-click recent card expected %d tabs, got %d", tabsBefore+1, len(a.browser.tabs))
+	}
+	bgTab := a.browser.tabs[a.browserActiveIndex()+1]
+	if bgTab.mode != modeBili || bgTab.customTitle != "Golang 并发模式精讲" || bgTab.lastActiveAt.IsZero() {
+		t.Fatalf("unexpected background history tab: mode=%v title=%q lastActiveAt=%v", bgTab.mode, bgTab.customTitle, bgTab.lastActiveAt)
+	}
+
+	// Right-click menu offers 在后台新标签页打开 on Recent History cards.
+	tt.RightClickAt(rx, ry)
+	menu := tt.Menu()
+	if !slices.Contains(menu, "在后台新标签页打开") {
+		t.Fatalf("expected 在后台新标签页打开 in recent card context menu, got %v", menu)
+	}
+	if err := tt.ChooseMenuItem("在后台新标签页打开"); err != nil {
+		t.Fatalf("ChooseMenuItem failed: %v", err)
+	}
+	tt.Frame()
+
+	if a.browser.activeID != nt2.id || len(a.browser.tabs) != tabsBefore+2 {
+		t.Fatalf("right-click background open expected %d tabs with active=%d, got tabs=%d active=%d", tabsBefore+2, nt2.id, len(a.browser.tabs), a.browser.activeID)
+	}
+}
+
+func TestBrowserTabsMatchClipboardURL(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		wantCand string
+		wantPlat string
+		wantOK   bool
+	}{
+		{
+			name:     "bili-bare-bv",
+			raw:      "BV1xx411c7mD",
+			wantCand: "BV1xx411c7mD",
+			wantPlat: "哔哩哔哩",
+			wantOK:   true,
+		},
+		{
+			name:     "bili-lowercase-bv-in-copy",
+			raw:      "强烈推荐看看 bv1xx411c7mD 太好看了",
+			wantCand: "BV1xx411c7mD",
+			wantPlat: "哔哩哔哩",
+			wantOK:   true,
+		},
+		{
+			name:     "bili-video-url",
+			raw:      "https://www.bilibili.com/video/BV1xx411c7mD/?spm_id_from=333",
+			wantCand: "https://www.bilibili.com/video/BV1xx411c7mD/?spm_id_from=333",
+			wantPlat: "哔哩哔哩",
+			wantOK:   true,
+		},
+		{
+			name:     "bili-b23-short",
+			raw:      "【测试】 https://b23.tv/abc1234",
+			wantCand: "https://b23.tv/abc1234",
+			wantPlat: "哔哩哔哩",
+			wantOK:   true,
+		},
+		{
+			name:     "bili-bare-host",
+			raw:      "www.bilibili.com/video/BV1xx411c7mD",
+			wantCand: "https://www.bilibili.com/video/BV1xx411c7mD",
+			wantPlat: "哔哩哔哩",
+			wantOK:   true,
+		},
+		{
+			name:     "youtube-watch",
+			raw:      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+			wantCand: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+			wantPlat: "YouTube",
+			wantOK:   true,
+		},
+		{
+			name:     "youtube-short",
+			raw:      "https://youtu.be/dQw4w9WgXcQ",
+			wantCand: "https://youtu.be/dQw4w9WgXcQ",
+			wantPlat: "YouTube",
+			wantOK:   true,
+		},
+		{
+			name:     "douyin-share-copy",
+			raw:      "5.38 复制打开抖音，看看作品 https://v.douyin.com/iRNBho6u/ 03/11",
+			wantCand: "https://v.douyin.com/iRNBho6u/",
+			wantPlat: "抖音",
+			wantOK:   true,
+		},
+		{
+			name:     "iesdouyin",
+			raw:      "https://www.iesdouyin.com/share/video/7300000000000000000/",
+			wantCand: "https://www.iesdouyin.com/share/video/7300000000000000000/",
+			wantPlat: "抖音",
+			wantOK:   true,
+		},
+		{
+			name:     "tiktok",
+			raw:      "https://www.tiktok.com/@creator/video/7300000000000000000",
+			wantCand: "https://www.tiktok.com/@creator/video/7300000000000000000",
+			wantPlat: "TikTok",
+			wantOK:   true,
+		},
+		{
+			name:     "fanqie",
+			raw:      "https://fanqienovel.com/page/7100000000000000000",
+			wantCand: "https://fanqienovel.com/page/7100000000000000000",
+			wantPlat: "番茄小说",
+			wantOK:   true,
+		},
+		{
+			name:     "hongguo",
+			raw:      "https://hongguoduanju.com/detail?series_id=7601365416262257726",
+			wantCand: "https://hongguoduanju.com/detail?series_id=7601365416262257726",
+			wantPlat: "红果短剧",
+			wantOK:   true,
+		},
+		{
+			name:     "xiaohongshu",
+			raw:      "https://www.xiaohongshu.com/explore/65a1b2c3d4e5",
+			wantCand: "https://www.xiaohongshu.com/explore/65a1b2c3d4e5",
+			wantPlat: "小红书",
+			wantOK:   true,
+		},
+		{
+			name:     "xhslink",
+			raw:      "小红书笔记 http://xhslink.com/a/abc123",
+			wantCand: "http://xhslink.com/a/abc123",
+			wantPlat: "小红书",
+			wantOK:   true,
+		},
+		{
+			name:   "reject-empty",
+			raw:    "   ",
+			wantOK: false,
+		},
+		{
+			name:   "reject-plain-text",
+			raw:    "just some regular clipboard text without media links",
+			wantOK: false,
+		},
+		{
+			name:   "reject-unrelated-url",
+			raw:    "https://github.com/egoist/mygo/issues/1",
+			wantOK: false,
+		},
+		{
+			name:   "reject-unrelated-url-with-bv-like-path",
+			raw:    "https://example.com/BV1xx411c7mD",
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cand, plat, ok := browserMatchClipboardURL(tc.raw)
+			if ok != tc.wantOK || cand != tc.wantCand || plat != tc.wantPlat {
+				t.Fatalf("browserMatchClipboardURL(%q) = (%q, %q, %v), want (%q, %q, %v)",
+					tc.raw, cand, plat, ok, tc.wantCand, tc.wantPlat, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestBrowserTabsNewTabClipboardBannerRenderClickAndDismiss(t *testing.T) {
+	origRead := browserReadClipboard
+	t.Cleanup(func() {
+		browserReadClipboard = origRead
+		browserResetClipboardCache()
+	})
+	browserResetClipboardCache()
+
+	clipText := "https://youtu.be/dQw4w9WgXcQ"
+	readCount := 0
+	browserReadClipboard = func() string {
+		readCount++
+		return clipText
+	}
+
+	a := newBrowserOpenTestApp(t)
+	nt := a.openNewBrowserTab()
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		testViewMu.Lock()
+		defer testViewMu.Unlock()
+		a.browserNewTabView(c)
+	}, 1100, 760)
+	tt.Frame()
+	tt.Frame()
+	tt.Frame()
+
+	// Clipboard should be cached rather than polled on every single frame.
+	if readCount != 1 {
+		t.Fatalf("expected clipboard to be read once across back-to-back frames, got %d", readCount)
+	}
+	if !tt.HasText("从剪贴板打开链接") || !tt.HasText("YouTube") {
+		t.Fatal("expected clipboard banner with 从剪贴板打开链接 and YouTube platform badge")
+	}
+
+	// Middle-click on banner opens the link in a background tab without leaving New Tab.
+	bannerRect, ok := tt.Find("从剪贴板打开链接")
+	if !ok {
+		t.Fatal("could not find 从剪贴板打开链接 banner")
+	}
+	bx, by := bannerRect.X+bannerRect.W/2, bannerRect.Y+bannerRect.H/2
+	tt.PressButton(2, bx, by)
+	tt.ReleaseButton(2, bx, by)
+	tt.Frame()
+
+	if a.browser.activeID != nt.id {
+		t.Fatalf("middle-click clipboard banner changed active tab to %d, want %d", a.browser.activeID, nt.id)
+	}
+	if len(a.browser.tabs) != 3 {
+		t.Fatalf("expected 3 tabs after middle-clicking clipboard banner, got %d", len(a.browser.tabs))
+	}
+	bgYT := a.browser.tabs[a.browserActiveIndex()+1]
+	if bgYT.mode != modeYouTube || bgYT.customTitle != "dQw4w9WgXcQ" {
+		t.Fatalf("unexpected background clipboard tab: mode=%v title=%q", bgYT.mode, bgYT.customTitle)
+	}
+
+	// Dismissing hides the banner for the dismissed link.
+	if err := tt.Click("忽略剪贴板链接"); err != nil {
+		t.Fatalf("click dismiss clipboard banner: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("从剪贴板打开链接") {
+		t.Fatal("expected clipboard banner to hide after dismiss")
+	}
+
+	// New link on clipboard re-shows the banner, and left-clicking opens it in foreground.
+	clipText = "BV1xx411c7mD"
+	browserClipCache.checkedAt = time.Time{} // force next poll
+	tt.Frame()
+	if !tt.HasText("从剪贴板打开链接") || !tt.HasText("哔哩哔哩") {
+		t.Fatal("expected clipboard banner to reappear for new Bilibili BV link")
+	}
+	if err := tt.Click("从剪贴板打开链接"); err != nil {
+		t.Fatalf("click clipboard banner open: %v", err)
+	}
+	tt.Frame()
+
+	if nt.kind != browserTabMode || nt.mode != modeBili || nt.customTitle != "BV1xx411c7mD" {
+		t.Fatalf("expected foreground open from clipboard banner to convert New Tab into Bili BV1xx411c7mD, got kind=%v mode=%v title=%q",
+			nt.kind, nt.mode, nt.customTitle)
+	}
+}
+
+func TestBrowserTabsBackgroundOpenersPreserveActiveStateAndSetLastActiveAt(t *testing.T) {
+	a := newBrowserOpenTestApp(t)
+	fixedNow := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	a.now = func() time.Time { return fixedNow }
+
+	// Active Douyin tab with explicit page stack, theater=false, paused=false, query="keep-me".
+	rootPage := stub("推荐", 2)
+	a.pages = []*page{rootPage}
+	a.query = "keep-me"
+	a.theater = false
+	a.paused = false
+	a.ytTheater = true // verifies YouTube background open does not leak theater=true into foreground!
+	fg := a.browserActiveTab()
+
+	opened := []*browserTab{
+		a.browserOpenBiliVideoTab(bili.Video{BVID: "BV1ab411c7mD", Title: "B站后台"}, true),
+		a.browserOpenYTVideoTab(yt.Video{ID: "dQw4w9WgXcQ", Title: "YT后台"}, true),
+		a.browserOpenDouyinVideoTab(modeDouyin, dy.Video{ID: "7309", Desc: "抖音后台"}, true),
+		a.browserOpenHGSeriesTab(hg.Series{ID: "hg-9", Title: "红果后台"}, true),
+		a.browserOpenFQBookTab(fq.BookSummary{SourceID: fq.BuiltinSourceID, BookID: "fq-9", Title: "番茄后台"}, true),
+		a.browserOpenSearchTab(modeBili, "后台搜索", true),
+	}
+	if !a.browserOpenOmnibox("https://www.douyin.com/video/7300000000000000000", true) {
+		t.Fatal("background omnibox douyin video returned false")
+	}
+	opened = append(opened, a.browser.tabs[a.browserActiveIndex()+1])
+
+	for i, tab := range opened {
+		if tab == nil {
+			t.Fatalf("opened[%d] is nil", i)
+		}
+		if !tab.lastActiveAt.Equal(fixedNow) {
+			t.Fatalf("opened[%d] (%q) lastActiveAt = %v, want %v", i, tab.customTitle, tab.lastActiveAt, fixedNow)
+		}
+	}
+
+	if a.browser.activeID != fg.id || a.mode != modeDouyin {
+		t.Fatalf("active tab disrupted: activeID=%d (want %d) mode=%v", a.browser.activeID, fg.id, a.mode)
+	}
+	if len(a.pages) != 1 || a.pages[0] != rootPage {
+		t.Fatalf("foreground page stack disrupted: got %d pages", len(a.pages))
+	}
+	if a.theater {
+		t.Fatal("background YouTube open leaked a.theater=true into active tab")
+	}
+	if a.paused {
+		t.Fatal("background opener paused active tab")
+	}
+	if a.query != "keep-me" {
+		t.Fatalf("background opener overwrote foreground query: got %q, want %q", a.query, "keep-me")
 	}
 }
