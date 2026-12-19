@@ -17,6 +17,11 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	livepkg "douyin/internal/live"
+	"douyin/internal/plugin"
+	"douyin/internal/rr"
+	"douyin/internal/tvbox"
+	"douyin/internal/xm"
 	"douyin/internal/yt"
 )
 
@@ -224,6 +229,7 @@ func (a *app) browserRunBackgroundSafe(t *browserTab, background bool, fn func()
 	}
 	savedTheater := a.theater
 	savedTheaterPrev := a.theaterPrev
+	a.theater = false
 	a.browserRunInTab(t, fn)
 	a.theater = savedTheater
 	a.theaterPrev = savedTheaterPrev
@@ -412,6 +418,173 @@ func (a *app) browserOpenFQBookTab(b fq.BookSummary, background bool) *browserTa
 	t.customTitle = browserSingleLineTitle(fqFirstNonEmpty(b.Title, b.BookID))
 	a.browserRunBackgroundSafe(t, background, func() {
 		a.fqOpenBook(b)
+	})
+	return t
+}
+
+func (a *app) browserOpenXMAlbumTab(album xm.Album, background bool) *browserTab {
+	if strings.TrimSpace(album.ID) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(modeXimalaya, background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(xmFirstNonEmpty(album.Title, album.ID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		a.xmOpenAlbum(album)
+	})
+	return t
+}
+
+func (a *app) browserOpenRRDramaTab(d rr.Drama, background bool) *browserTab {
+	return a.browserOpenRRDramaAtTab(d, "", 0, 0, background)
+}
+
+func (a *app) browserOpenRRDramaAtTab(d rr.Drama, epSID string, epNo int, resume time.Duration, background bool) *browserTab {
+	if strings.TrimSpace(d.ID) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(modeRenren, background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(rrFirstNonEmpty(d.Title, d.ID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		if epSID != "" || epNo > 0 || resume > 0 {
+			a.rrOpenDramaAt(d, epSID, epNo, resume)
+			return
+		}
+		a.rrOpenDrama(d)
+	})
+	return t
+}
+
+func (a *app) browserOpenTVVodTab(v tvbox.Vod, background bool) *browserTab {
+	if strings.TrimSpace(v.ID) == "" && strings.TrimSpace(v.Title) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(modeTVBox, background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(tvFirst(v.Title, v.ID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		if v.SiteKey == "" && a.tv != nil {
+			v.SiteKey = a.tv.activeSiteKey
+		}
+		if v.Folder && v.ID != "" {
+			a.tvOpenFolder(v.SiteKey, v)
+			return
+		}
+		a.tvOpenVod(v)
+	})
+	return t
+}
+
+func (a *app) browserOpenTVVodAtTab(siteKey string, v tvbox.Vod, epIdx int, route string, progress time.Duration, background bool) *browserTab {
+	if strings.TrimSpace(v.ID) == "" && strings.TrimSpace(v.Title) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(modeTVBox, background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(tvFirst(v.Title, v.ID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		if siteKey == "" && a.tv != nil {
+			siteKey = a.tv.activeSiteKey
+		}
+		a.tvOpenVodAt(siteKey, v, epIdx, route, progress)
+	})
+	return t
+}
+
+func (a *app) browserOpenTVMergedVodTab(m tvbox.MergedVod, background bool) *browserTab {
+	if len(m.Hits) == 0 && strings.TrimSpace(m.Title) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(modeTVBox, background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(tvFirst(m.Title, m.Key))
+	a.browserRunBackgroundSafe(t, background, func() {
+		a.tvOpenMergedVod(m)
+	})
+	return t
+}
+
+func (a *app) browserOpenTVDiscoverTab(item tvbox.DiscoverItem, background bool) *browserTab {
+	if strings.TrimSpace(item.Title) == "" && strings.TrimSpace(item.ID) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(modeTVBox, background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(tvFirst(item.Title, item.ID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		a.tvOpenDiscoverItem(item)
+	})
+	return t
+}
+
+func (a *app) browserOpenLiveRoomTab(ch liveChanDrag, background bool) *browserTab {
+	if !livepkg.IsLivePlatform(ch.Platform) || strings.TrimSpace(ch.RoomID) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(modeLive, background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(firstNonEmptyStr(ch.Title, ch.Name, livePlatformLabel(ch.Platform)+" "+ch.RoomID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		a.liveOpenVideoInSlot(0, ch)
+	})
+	return t
+}
+
+func (a *app) browserResolveTabPlugin(t *browserTab, id string) *pluginApp {
+	if t != nil && t.plugin != nil {
+		return t.plugin
+	}
+	if a.plugins != nil && a.plugins[id] != nil {
+		return a.plugins[id]
+	}
+	return a.ensurePlugin(id)
+}
+
+func (a *app) browserOpenPluginCardTab(pluginID string, card plugin.CatalogCard, background bool) *browserTab {
+	id := strings.TrimSpace(pluginID)
+	if id == "" || strings.TrimSpace(card.ID) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(pluginMode(id), background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(pluginFirstNonEmpty(card.Title, card.ID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		if p := a.browserResolveTabPlugin(t, id); p != nil {
+			a.pluginOpenCardFor(p, card)
+		}
+	})
+	return t
+}
+
+func (a *app) browserOpenPluginHistoryTab(pluginID string, e plugin.HistoryEntry, background bool) *browserTab {
+	id := strings.TrimSpace(pluginID)
+	if id == "" || strings.TrimSpace(e.VariantID) == "" {
+		return nil
+	}
+	t := a.openModeBrowserTab(pluginMode(id), background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(pluginFirstNonEmpty(e.Title, e.VariantID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		if p := a.browserResolveTabPlugin(t, id); p != nil {
+			a.pluginOpenHistoryEntryFor(p, e)
+		}
+	})
+	return t
+}
+
+func (a *app) browserOpenPluginShortDramaTab(pluginID string, it plugin.ShortDramaItem, background bool) *browserTab {
+	id := strings.TrimSpace(pluginID)
+	if id == "" || (strings.TrimSpace(it.Card.ID) == "" && strings.TrimSpace(it.Entry.Token) == "") {
+		return nil
+	}
+	t := a.openModeBrowserTab(pluginMode(id), background)
+	t.lastActiveAt = a.clockNow()
+	t.customTitle = browserSingleLineTitle(pluginFirstNonEmpty(it.Card.Title, it.Card.ID))
+	a.browserRunBackgroundSafe(t, background, func() {
+		if p := a.browserResolveTabPlugin(t, id); p != nil {
+			a.pluginOpenShortDramaFor(p, it)
+		}
 	})
 	return t
 }
