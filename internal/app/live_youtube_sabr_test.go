@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	livepkg "douyin/internal/live"
@@ -36,6 +37,40 @@ func liveSABRTestSession(tv bool) *yt.WatchSession {
 			{Itag: 140, IsAudio: true, MimeType: "audio/mp4", Codecs: "mp4a.40.2"},
 		},
 	}
+}
+
+type liveSigningPage struct{}
+
+func (*liveSigningPage) EvalContext(ctx context.Context, _ string) (any, error) {
+	return `{"ok":true,"n":"solved"}`, ctx.Err()
+}
+
+func TestMyLiveConcurrentSABRSigning(t *testing.T) {
+	a := newYTReadyTestApp(t)
+	page := &liveSigningPage{}
+	const js = "https://www.youtube.com/s/player/test/base.js"
+	a.ytWeb.v = &ytSigningView{Page: func() ytSigningPage { return page }, Destroy: func() {}}
+	a.ytWeb.lastPage, a.ytWeb.pageReady, a.ytWeb.loadedJSURL = page, true, js
+	var wg sync.WaitGroup
+	for _, id := range []string{"live0000001", "live0000002", "live0000003", "live0000004"} {
+		wg.Go(func() {
+			ws := liveSABRTestSession(true)
+			ws.VideoID, ws.PlayerJSURL = id, js
+			svc := &liveSABRTestService{stubYTService: &stubYTService{}, ws: ws}
+			opts, err := a.liveYouTubeSABROptions(t.Context(), svc, ws, "auto")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if n, err := opts.SABR.OnSolveN(t.Context(), "original"); err != nil || n != "solved" {
+				t.Errorf("signing %s: %q %v", id, n, err)
+			}
+			if _, err := opts.SABR.OnReload(t.Context(), ""); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestMyLiveYouTubeSABROptionsAndReload(t *testing.T) {

@@ -49,7 +49,6 @@ func (a *app) liveYouTubeSABROptions(ctx context.Context, svc yt.Service, ws *yt
 			}
 			return u, po, err
 		}
-		a.ytWeb.a = a
 		if !session.LiveTV {
 			return a.ytWeb.PrepareSABR(pctx, ps, session)
 		}
@@ -90,7 +89,6 @@ func (a *app) liveYouTubeSABROptions(ctx context.Context, svc yt.Service, ws *yt
 		if js == "" {
 			return "", errors.New("直播缺少播放器签名脚本")
 		}
-		a.ytWeb.a = a
 		return a.ytWeb.SolveN(sctx, svc, js, n)
 	}
 	src.OnReload = func(rctx context.Context, _ string) (media.SABRReloadResult, error) {

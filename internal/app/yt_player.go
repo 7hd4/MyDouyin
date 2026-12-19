@@ -852,7 +852,6 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 	}
 	prepFn := a.prepareYTSABR
 	if prepFn == nil {
-		a.ytWeb.a = a
 		a.ytWeb.open() // robots.txt loads while the watch page downloads
 		prepFn = func(c context.Context, s yt.Service, ws *yt.WatchSession) (string, []byte, error) {
 			return a.ytWeb.PrepareSABR(c, s, ws)
@@ -1116,7 +1115,6 @@ func (a *app) ytSABRSource(svc yt.Service, ws *yt.WatchSession, vFmt, aFmt *yt.F
 		Duration:        time.Duration(ws.Detail.DurationSec) * time.Second,
 		Live:            ws.IsLive,
 		OnMintPo: func(mctx context.Context) ([]byte, error) {
-			a.ytWeb.a = a
 			return a.ytWeb.MintPoToken(mctx, svc, ws.VideoID)
 		},
 		OnBackoff: onBackoff,
@@ -1127,7 +1125,6 @@ func (a *app) ytSABRSource(svc yt.Service, ws *yt.WatchSession, vFmt, aFmt *yt.F
 			if jsURL == "" {
 				return origN, nil
 			}
-			a.ytWeb.a = a
 			return a.ytWeb.SolveN(sctx, svc, jsURL, origN)
 		},
 		OnReload: func(rctx context.Context, _ string) (media.SABRReloadResult, error) {

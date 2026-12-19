@@ -533,7 +533,9 @@ func (a *app) ensureYT() *ytApp {
 		}
 	}
 	y.svc = newSvc(cfg)
-	a.ytWeb.a = a
+	if a.ytWeb.a == nil {
+		a.ytWeb.a = a
+	}
 	a.ytWeb.seedSigning(y.svc)
 	y.initImages(a)
 	y.loadDownloads()
