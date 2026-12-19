@@ -286,8 +286,9 @@ func TestBrowserTabsChromeShortcutsContextMenuAndMiddleClickClose(t *testing.T) 
 	tt.Frame()
 
 	// Right-click tab t1 and pin it via ContextMenu.
-	if err := tt.RightClick("MyDouyin"); err != nil {
-		t.Fatalf("right-click MyDouyin tab: %v", err)
+	t1Title := a.browserTabTitle(t1)
+	if err := tt.RightClick(t1Title); err != nil {
+		t.Fatalf("right-click t1 tab (%q): %v", t1Title, err)
 	}
 	tt.Frame()
 	if err := tt.ChooseMenuItem("固定标签页"); err != nil {
@@ -299,9 +300,10 @@ func TestBrowserTabsChromeShortcutsContextMenuAndMiddleClickClose(t *testing.T) 
 	}
 
 	// Middle-click unpinned tab t2 (MyBili) closes it without starting autoScroll.
-	biliRect, ok := tt.Find("MyBili")
+	t2Title := a.browserTabTitle(t2)
+	biliRect, ok := tt.Find(t2Title)
 	if !ok {
-		t.Fatal("expected MyBili tab in top bar")
+		t.Fatalf("expected t2 tab (%q) in top bar", t2Title)
 	}
 	tt.PressButton(2, biliRect.X+biliRect.W/2, biliRect.Y+biliRect.H/2)
 	tt.ReleaseButton(2, biliRect.X+biliRect.W/2, biliRect.Y+biliRect.H/2)

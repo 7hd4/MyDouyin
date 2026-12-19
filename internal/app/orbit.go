@@ -974,9 +974,9 @@ func (a *app) topRight(c *ui.Context) {
 	availW := w - right
 	var nameW float32
 	switch {
-	case availW >= 1080:
+	case availW >= 1120:
 		nameW = 100
-	case availW >= 920:
+	case availW >= 960:
 		nameW = 56
 	}
 	row.Children(func() {

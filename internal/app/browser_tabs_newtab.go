@@ -45,17 +45,10 @@ func (a *app) browserLaunchModeInTab(t *browserTab, mode appMode) {
 	if t == nil {
 		return
 	}
-	t.kind = browserTabMode
-	t.mode = mode
-	if mode.isPlugin() {
-		t.pluginID = a.resolvePluginID(mode)
-	} else {
-		t.pluginID = ""
+	if a.browser.activeID != t.id {
+		a.activateBrowserTab(t.id)
 	}
-	a.browser.switching = true
-	a.changeMainMode(mode, false)
-	a.browser.switching = false
-	a.redraw()
+	a.switchMainMode(mode)
 }
 
 func (a *app) browserNewTabView(c *ui.Context) {
