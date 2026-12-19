@@ -106,6 +106,7 @@ import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.SHORT_SLIDE_NEIGHBOR_TAG
 import dev.margbug.mydouyin.tv.player.ShortSlide
 import dev.margbug.mydouyin.tv.player.SidewaysZone
+import dev.margbug.mydouyin.tv.player.SpeedBoostBadge
 import dev.margbug.mydouyin.tv.player.TouchPlayerHeader
 import dev.margbug.mydouyin.tv.player.TouchPlayerOrientation
 import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
@@ -289,6 +290,14 @@ private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm)
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                         .padding(top = EmbeddedHeaderHeight),
                 )
+                // The hold for 2× shows its badge here too, under the shell's header (#1070).
+                if (pb.boosted) {
+                    SpeedBoostBadge(
+                        Modifier.align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(top = EmbeddedHeaderHeight + 12.dp),
+                    )
+                }
             }
         },
         wheel = { Modifier },
@@ -775,6 +784,7 @@ private fun ShortBottomChrome(
     val verticalLive = mode == ShortCellMode.LIVE && (session.source == Mode.DOUYIN || session.source == Mode.TIKTOK)
     var chatOn by rememberSaveable(session.sessionId) { mutableStateOf(true) }
     val chat = remember(session.sessionId) { ShortLiveChat() }
+    val haptics = LocalHapticFeedback.current
     Column(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
@@ -841,7 +851,16 @@ private fun ShortBottomChrome(
                 onEpisodes = { host.openDrawer(ShortDrawerTab.EPISODES) },
                 onShare = host.openOptions,
                 onListen = if (card != null && listenTitleFor(card) != null) vm::startFeedListening else null,
-                modifier = Modifier.padding(bottom = 8.dp),
+                // The rail is the side of the picture: a hold on it, on a button or between them, is 2× too (#1070).
+                modifier = Modifier.padding(bottom = 8.dp).holdOverButtons(
+                    enabled = !session.isLive,
+                    onHold = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        vm.playback.boost(true)
+                        true
+                    },
+                    onRelease = { vm.playback.boost(false) },
+                ),
             )
         }
         if (durationMs > 0L) {
