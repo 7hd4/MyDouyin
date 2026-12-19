@@ -2099,21 +2099,36 @@ func (p *pluginMode) Chapter(ctx context.Context, bookID, itemID string) (ReadCh
 	if err != nil {
 		return ReadChapter{}, err
 	}
+	// The reader's 目录 is the detail's episodes, whose ids are token|chapter:
+	// the plugin knows a chapter by the part after the bar (#1104).
+	if _, epID := decodePluginEpisodeID(itemID); epID != "" {
+		itemID = epID
+	}
 	cc, err := r.ReadChapter(ctx, bookID, itemID)
 	if err != nil {
 		return ReadChapter{}, err
 	}
-	// The clients here draw no pictures: a picture inside the text (U+FFFC,
-	// a rare character set as an image) would show as a box.
+	// The clients here draw no picture inside the text (U+FFFC, a rare
+	// character set as an image), which would show as a box; a picture
+	// standing in a paragraph of its own they draw at the reading width.
 	paras := make([]string, len(cc.Paragraphs))
 	for i, s := range cc.Paragraphs {
 		paras[i] = strings.ReplaceAll(s, "\uFFFC", "")
+	}
+	var images []ReadImage
+	for _, img := range cc.Images {
+		if img.Inline || img.Index < 0 || img.Index >= len(paras) {
+			continue
+		}
+		if u := p.e.ImageURL(p.mode, strings.TrimSpace(img.URL)); u != "" {
+			images = append(images, ReadImage{Index: img.Index, URL: u, Ratio: img.Ratio})
+		}
 	}
 	return ReadChapter{
 		BookID: cc.BookID, ItemID: cc.ItemID, Title: cc.Title,
 		Paragraphs: paras, Locked: cc.Locked, Notice: cc.Notice,
 		Index: cc.Index, Total: cc.Total, PrevID: cc.PrevID, NextID: cc.NextID,
-		Paragraph: cc.Paragraph,
+		Paragraph: cc.Paragraph, Images: images,
 	}, nil
 }
 

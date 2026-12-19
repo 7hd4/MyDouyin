@@ -1093,7 +1093,14 @@
     ],
     "paragraph": 1,
     "locked": false,
-    "notice": "这一章用了番茄的加密字体，有些字显示不出来"
+    "notice": "这一章用了番茄的加密字体，有些字显示不出来",
+    "images": [
+      {
+        "index": 1,
+        "url": "http://127.0.0.1:43210/api/v1/image?source=weread\u0026url=https%3A%2F%2Fres.weread.qq.com%2Fp.jpg",
+        "ratio": 1.5
+      }
+    ]
   },
   "readProgress": {
     "bookId": "7200000000000000001",

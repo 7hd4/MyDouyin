@@ -274,6 +274,8 @@ class ContractJsonTest {
         assertEquals("7200000000000000103", chapter.nextId)
         assertEquals(1, chapter.paragraph)
         assertFalse(chapter.locked)
+        assertEquals(listOf(1 to 1.5), chapter.images.map { it.index to it.ratio })
+        assertTrue(chapter.images.single().url.contains("/api/v1/image?"))
         val sent = CoreJson.parseToJsonElement(CoreJson.encodeToString(ReadProgress.serializer(), fixture("readProgress", ReadProgress.serializer())))
         assertEquals(fixtures["readProgress"], sent)
 

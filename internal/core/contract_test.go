@@ -501,6 +501,7 @@ func contractFixtures() map[string]any {
 			BookID: "7200000000000000001", BookTitle: "四季", ItemID: "7200000000000000102", Title: "第二章 落雪",
 			Index: 1, Total: 3, PrevID: "7200000000000000101", NextID: "7200000000000000103",
 			Paragraphs: []string{"落雪了。", "天黑了。"}, Paragraph: 1, Notice: "这一章用了番茄的加密字体，有些字显示不出来",
+			Images: []ReadImage{{Index: 1, URL: "http://127.0.0.1:43210/api/v1/image?source=weread&url=https%3A%2F%2Fres.weread.qq.com%2Fp.jpg", Ratio: 1.5}},
 		},
 		"readProgress": ReadProgress{BookID: "7200000000000000001", ItemID: "7200000000000000102", Paragraph: 1},
 		"companionPeers": map[string]any{

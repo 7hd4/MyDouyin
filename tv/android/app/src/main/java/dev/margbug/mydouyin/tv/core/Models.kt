@@ -982,7 +982,13 @@ data class ReadChapter(
     val paragraph: Int = 0,
     val locked: Boolean = false,
     val notice: String = "",
+    /** The chapter's pictures, each in the empty paragraph at its index (微信读书插图、漫画, #1104). */
+    val images: List<ReadImage> = emptyList(),
 )
+
+/** A chapter picture behind the core's image proxy; [ratio] is its height over its width (0 = unknown). */
+@Serializable
+data class ReadImage(val index: Int = 0, val url: String = "", val ratio: Double = 0.0)
 
 @Serializable
 data class ReadProgress(val bookId: String, val itemId: String, val paragraph: Int)
