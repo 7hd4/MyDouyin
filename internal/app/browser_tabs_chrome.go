@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -10,7 +11,8 @@ import (
 
 // browser_tabs_chrome.go owns the top horizontal browser tab bar, the left
 // vertical Arc-style collapsible and auto-hiding tab sidebar, window keyboard
-// shortcuts, the top-right Browser Mode toggle button, and layout insets.
+// shortcuts, the top-right Browser Mode toggle button, tab groups UI,
+// drag-to-reorder & tear-out detection, and layout insets.
 
 var (
 	iconBrowserTabs     = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M9 4v5"/><path d="M15 4v5"/>`)
@@ -120,7 +122,7 @@ func (a *app) browserFocusOrOpenOmnibox(c *ui.Context) {
 	a.openNewBrowserTab()
 }
 
-func (a *app) browserWindowKeys(c *ui.Context, modalOpen, _ bool) {
+func (a *app) browserWindowKeys(c *ui.Context, modalOpen, textFocused bool) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyB, func() {
 		if !c.ShortcutRepeated() {
 			a.toggleBrowserMode()
@@ -136,14 +138,17 @@ func (a *app) browserWindowKeys(c *ui.Context, modalOpen, _ bool) {
 	})
 	c.OnWindowShortcut(ui.Cmd, ui.KeyW, func() {
 		if !c.ShortcutRepeated() {
-			if cur := a.browserActiveTab(); cur != nil {
-				a.closeBrowserTab(cur.id)
-			}
+			a.browserHandleCloseShortcut(a.win)
 		}
 	})
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 		if !c.ShortcutRepeated() {
 			a.reopenClosedBrowserTab()
+		}
+	})
+	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyA, func() {
+		if !c.ShortcutRepeated() {
+			a.toggleBrowserTabSwitcher()
 		}
 	})
 	c.OnWindowShortcut(ui.Cmd, ui.KeyL, func() {
@@ -166,9 +171,32 @@ func (a *app) browserWindowKeys(c *ui.Context, modalOpen, _ bool) {
 			a.toggleBrowserSideCollapsed()
 		}
 	})
+	inputFocused := textFocused || c.Focused(a.browser.switcherBox)
+	if !inputFocused {
+		c.OnWindowShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
+			if !c.ShortcutRepeated() {
+				a.browserTabGoBack()
+			}
+		})
+		c.OnWindowShortcut(ui.Cmd, ui.KeyBracketRight, func() {
+			if !c.ShortcutRepeated() {
+				a.browserTabGoForward()
+			}
+		})
+		c.OnWindowShortcut(0, ui.KeyForward, func() {
+			if !c.ShortcutRepeated() {
+				a.browserTabGoForward()
+			}
+		})
+		c.OnWindowShortcut(ui.Cmd, ui.KeyR, func() {
+			if !c.ShortcutRepeated() {
+				a.browserReloadActiveTab()
+			}
+		})
+	}
 }
 
-func (a *app) browserTabKeys(c *ui.Context, _ bool) {
+func (a *app) browserTabKeys(c *ui.Context, textFocused bool) {
 	if !a.browser.on {
 		return
 	}
@@ -190,6 +218,28 @@ func (a *app) browserTabKeys(c *ui.Context, _ bool) {
 			a.cycleBrowserTab(1)
 		}
 	})
+	if !textFocused && !c.Focused(a.browser.switcherBox) {
+		c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
+			if !c.ShortcutRepeated() {
+				a.browserTabGoBack()
+			}
+		})
+		c.OnShortcut(ui.Cmd, ui.KeyBracketRight, func() {
+			if !c.ShortcutRepeated() {
+				a.browserTabGoForward()
+			}
+		})
+		c.OnShortcut(0, ui.KeyForward, func() {
+			if !c.ShortcutRepeated() {
+				a.browserTabGoForward()
+			}
+		})
+		c.OnShortcut(ui.Cmd, ui.KeyR, func() {
+			if !c.ShortcutRepeated() {
+				a.browserReloadActiveTab()
+			}
+		})
+	}
 }
 
 func browserSideExpandTop() float32 {
@@ -274,15 +324,18 @@ func (a *app) browserWrapContent(c *ui.Context, inner func()) {
 		case topDocked:
 			ui.Column(c.Key("browser-shell-top")).Fill().Children(func() {
 				a.browserTopTabBar(c, false)
-				ui.Box(c.Key("browser-stage")).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(inner)
+				stageKey := fmt.Sprintf("browser-stage-%d", a.browser.activeID)
+				ui.Box(c.Key(stageKey)).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(inner)
 			})
 		case sideDocked:
 			ui.Row(c.Key("browser-shell-side")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.browserSideTabBar(c, false)
-				ui.Box(c.Key("browser-stage")).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(inner)
+				stageKey := fmt.Sprintf("browser-stage-%d", a.browser.activeID)
+				ui.Box(c.Key(stageKey)).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(inner)
 			})
 		default:
-			ui.Box(c.Key("browser-stage")).Fill().Clip().Children(inner)
+			stageKey := fmt.Sprintf("browser-stage-%d", a.browser.activeID)
+			ui.Box(c.Key(stageKey)).Fill().Clip().Children(inner)
 		}
 
 		if showSideExpand && !a.browser.sidePeek {
@@ -311,6 +364,9 @@ func (a *app) browserWrapContent(c *ui.Context, inner func()) {
 				a.browserSideTabBar(c, true)
 			})
 		}
+
+		a.browserTabHoverPreviewOverlay(c)
+		a.browserTabSwitcherOverlay(c)
 	})
 }
 
@@ -333,6 +389,87 @@ func (a *app) browserTabIndex(id uint64) int {
 	return -1
 }
 
+func (a *app) browserLookupGroup(id uint64) *browserTabGroup {
+	if id == 0 {
+		return nil
+	}
+	if g := a.browserGroupByID(id); g != nil {
+		return g
+	}
+	for _, g := range a.browser.groups {
+		if g != nil && g.id == id {
+			return g
+		}
+	}
+	return nil
+}
+
+func browserGroupColor(g *browserTabGroup) ui.Color {
+	hex := browserGroupColorPresets[0].hex
+	if g != nil && strings.TrimSpace(g.colorHex) != "" {
+		hex = strings.TrimSpace(g.colorHex)
+	}
+	return ui.Hex(hex)
+}
+
+func browserGroupDisplayName(g *browserTabGroup) string {
+	if g != nil {
+		if name := strings.TrimSpace(g.name); name != "" {
+			return name
+		}
+	}
+	return tl("分组")
+}
+
+func (a *app) browserToggleGroupCollapsed(g *browserTabGroup) {
+	if g == nil {
+		return
+	}
+	was := g.collapsed
+	a.toggleBrowserTabGroupCollapsed(g.id)
+	if g.collapsed == was {
+		g.collapsed = !was
+		a.redraw()
+	}
+}
+
+func (a *app) browserGroupContextMenu(m *ui.Menu, g *browserTabGroup) {
+	if g == nil {
+		return
+	}
+	if m.Item(tl(onOff(g.collapsed, "展开分组", "折叠分组"))).Chosen() {
+		a.browserToggleGroupCollapsed(g)
+	}
+	m.Separator()
+	for _, preset := range browserGroupColorPresets {
+		p := preset
+		if m.Item(tl(p.label)).Radio(strings.EqualFold(g.colorHex, p.hex)).Chosen() {
+			a.recolorBrowserTabGroup(g.id, p.hex)
+		}
+	}
+	m.Separator()
+	if m.Item(tl("静音分组内标签")).Chosen() {
+		a.muteBrowserTabGroup(g.id, true)
+	}
+	if m.Item(tl("取消静音分组")).Chosen() {
+		a.muteBrowserTabGroup(g.id, false)
+	}
+	m.Separator()
+	if m.Item(tl("解散分组")).Chosen() {
+		a.ungroupBrowserTabGroup(g.id)
+	}
+	if m.Item(tl("关闭分组")).Chosen() {
+		a.closeBrowserTabGroup(g.id)
+	}
+}
+
+func (a *app) browserTabTooltip(t *browserTab, title string) string {
+	if t != nil && t.sleeping {
+		return title + " (" + tl("休眠") + ")"
+	}
+	return title
+}
+
 func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab) {
 	if t == nil {
 		return
@@ -353,6 +490,41 @@ func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab) {
 	}
 	if m.Item(tl(onOff(t.muted, "取消静音标签页", "静音标签页"))).Chosen() {
 		a.toggleMuteBrowserTab(t.id)
+	}
+	if m.Item(tl("静音其他标签页")).Disabled(len(a.browser.tabs) <= 1).Chosen() {
+		a.muteOtherBrowserTabs(t.id)
+	}
+	sleepDisabled := t.id == a.browser.activeID || t.kind == browserTabNew
+	if t.sleeping {
+		if m.Item(tl("唤醒标签页")).Disabled(t.kind == browserTabNew).Chosen() {
+			a.wakeBrowserTab(t.id)
+		}
+	} else {
+		if m.Item(tl("休眠此标签页")).Disabled(sleepDisabled).Chosen() {
+			a.sleepBrowserTab(t.id)
+		}
+	}
+	if m.Item(tl("移到独立窗口")).Disabled(t.kind == browserTabNew).Chosen() {
+		a.detachBrowserTabToWindow(t.id)
+	}
+	m.Separator()
+	if t.groupID == 0 {
+		if m.Item(tl("新建标签分组")).Chosen() {
+			a.createBrowserTabGroup("", "", t.id)
+		}
+		for _, grp := range a.browser.groups {
+			if grp == nil {
+				continue
+			}
+			g := grp
+			if m.Item(tl("加入分组：" + browserGroupDisplayName(g))).Chosen() {
+				a.setBrowserTabGroup(t.id, g.id)
+			}
+		}
+	} else {
+		if m.Item(tl("移出标签分组")).Chosen() {
+			a.setBrowserTabGroup(t.id, 0)
+		}
 	}
 	m.Separator()
 	canMoveLeft := idx > 0 && idx < len(a.browser.tabs) && a.browser.tabs[idx-1] != nil && a.browser.tabs[idx-1].pinned == t.pinned
@@ -400,6 +572,158 @@ func (a *app) browserMiddleCloseHandler(tabID uint64) func(ui.InputEvent) bool {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 2 {
 			a.autoScroll.stop()
 			a.closeBrowserTab(tabID)
+			return true
+		}
+		return false
+	}
+}
+
+func (a *app) browserRecordTabBounds(tabID uint64, r ui.Rect) {
+	if tabID == 0 || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	if a.browser.dragBounds == nil {
+		a.browser.dragBounds = map[uint64]ui.Rect{}
+	}
+	a.browser.dragBounds[tabID] = r
+}
+
+func (a *app) browserDragReorder(tabID uint64, cur float32, vertical bool) {
+	if len(a.browser.dragBounds) == 0 {
+		return
+	}
+	for range len(a.browser.tabs) {
+		fromIdx := a.browserTabIndex(tabID)
+		if fromIdx < 0 {
+			return
+		}
+		tab := a.browser.tabs[fromIdx]
+		if tab == nil {
+			return
+		}
+		moved := false
+		// Check moving forward (right in top bar, down in sidebar).
+		for i := fromIdx + 1; i < len(a.browser.tabs); i++ {
+			other := a.browser.tabs[i]
+			if other == nil || other.pinned != tab.pinned {
+				break
+			}
+			r, ok := a.browser.dragBounds[other.id]
+			if !ok || r.W <= 0 || r.H <= 0 {
+				continue
+			}
+			mid := r.X + r.W/2
+			if vertical {
+				mid = r.Y + r.H/2
+			}
+			if cur > mid {
+				a.moveBrowserTab(fromIdx, i)
+				a.browser.dragBounds[tab.id], a.browser.dragBounds[other.id] = r, a.browser.dragBounds[tab.id]
+				moved = true
+				break
+			}
+			break
+		}
+		if moved {
+			continue
+		}
+		// Check moving backward (left in top bar, up in sidebar).
+		for i := fromIdx - 1; i >= 0; i-- {
+			other := a.browser.tabs[i]
+			if other == nil || other.pinned != tab.pinned {
+				break
+			}
+			r, ok := a.browser.dragBounds[other.id]
+			if !ok || r.W <= 0 || r.H <= 0 {
+				continue
+			}
+			mid := r.X + r.W/2
+			if vertical {
+				mid = r.Y + r.H/2
+			}
+			if cur < mid {
+				a.moveBrowserTab(fromIdx, i)
+				a.browser.dragBounds[tab.id], a.browser.dragBounds[other.id] = r, a.browser.dragBounds[tab.id]
+				moved = true
+				break
+			}
+			break
+		}
+		if !moved {
+			return
+		}
+	}
+}
+
+func (a *app) browserTabDragHandler(tabID uint64, vertical bool, elBounds ui.Rect) func(ui.InputEvent) bool {
+	return func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 2 {
+			a.autoScroll.stop()
+			a.closeBrowserTab(tabID)
+			return true
+		}
+		b := elBounds
+		if b.W <= 0 && b.H <= 0 && a.browser.dragBounds != nil {
+			b = a.browser.dragBounds[tabID]
+		}
+		wx, wy := b.X+ev.X, b.Y+ev.Y
+
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Button != 0 {
+				return false
+			}
+			a.browser.dragTabID = tabID
+			a.browser.dragStartX, a.browser.dragStartY = wx, wy
+			a.browser.dragCurX, a.browser.dragCurY = wx, wy
+			a.browser.dragActive = false
+			a.browser.dragVertical = vertical
+			return true
+
+		case ui.InputPointerMove:
+			if a.browser.dragTabID != tabID {
+				return false
+			}
+			a.browser.dragCurX, a.browser.dragCurY = wx, wy
+			dx := wx - a.browser.dragStartX
+			dy := wy - a.browser.dragStartY
+			if !a.browser.dragActive && dx*dx+dy*dy >= 64 { // 8 DIP threshold
+				a.browser.dragActive = true
+				a.browser.hoverPreviewID = 0
+				a.browser.hoverPreviewSince = time.Time{}
+				a.redraw()
+			}
+			if a.browser.dragActive {
+				cur := wx
+				if vertical {
+					cur = wy
+				}
+				a.browserDragReorder(tabID, cur, vertical)
+			}
+			return true
+
+		case ui.InputPointerUp:
+			if a.browser.dragTabID != tabID {
+				return false
+			}
+			wasDrag := a.browser.dragActive
+			dy := wy - a.browser.dragStartY
+			a.browser.dragTabID = 0
+			a.browser.dragActive = false
+			if ev.Canceled {
+				a.redraw()
+				return true
+			}
+			if !wasDrag {
+				a.activateBrowserTab(tabID)
+				return true
+			}
+			if t := a.browserTabByID(tabID); t != nil && !t.pinned && t.kind == browserTabMode {
+				if (!vertical && dy > 72) || (vertical && wx > browserSideBarWidth+60) {
+					a.detachBrowserTabToWindow(t.id)
+				}
+			}
+			a.redraw()
 			return true
 		}
 		return false
@@ -508,6 +832,21 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		}
 	}
 
+	visibleUnpinned := 0
+	groupCount := 0
+	seenCountGroups := map[uint64]bool{}
+	for _, tab := range unpinnedTabs {
+		g := a.browserLookupGroup(tab.groupID)
+		if g != nil && !seenCountGroups[g.id] {
+			seenCountGroups[g.id] = true
+			groupCount++
+		}
+		if g != nil && g.collapsed && tab.id != a.browser.activeID {
+			continue
+		}
+		visibleUnpinned++
+	}
+
 	winW, _ := c.Size()
 	const (
 		leadingDropW float32 = 34
@@ -519,14 +858,16 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 	if len(pinnedTabs) > 0 && len(unpinnedTabs) > 0 {
 		pinnedW += 10
 	}
-	availW := winW - leftPad - rightPad - leadingDropW - pinnedW - plusBtnW - trailingW - 2*flarePad - 12
+	availW := winW - leftPad - rightPad - leadingDropW - pinnedW - plusBtnW - trailingW - 2*flarePad - 12 - float32(groupCount)*76
 	tabW := float32(204)
-	if len(unpinnedTabs) > 0 {
-		tabW = max(124, min(216, availW/float32(len(unpinnedTabs))))
+	if visibleUnpinned > 0 {
+		tabW = max(124, min(216, availW/float32(visibleUnpinned)))
 	}
 
 	prevHover := a.browser.hoveredTabID
 	var nextHover uint64
+	var nextHoverRect ui.Rect
+	seenBounds := make(map[uint64]bool, len(a.browser.tabs))
 	const tabRowH = browserTopBarHeight - 6
 
 	bar := ui.Row(c.Key("browser-topbar")).FillWidth().Height(browserTopBarHeight).
@@ -539,39 +880,16 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 	}
 
 	bar.Children(func() {
-		// 1. Chrome-style leading squircle dropdown ("⌄" All Tabs / Recently Closed)
+		// 1. Chrome-style leading squircle button ("⌄" Searchable All-Tabs Switcher)
 		drop := ui.ButtonBase(c.Key("browser-all-tabs")).Size(28, 28).Radius(9).Center().
-			Shrink(0).FocusRing(false).Label(tl("全部标签页")).Tooltip(tl("全部标签页")).
-			Menu(func(m *ui.Menu) {
-				tabsSnap := append([]*browserTab(nil), a.browser.tabs...)
-				for _, tab := range tabsSnap {
-					if tab == nil {
-						continue
-					}
-					t := tab
-					if m.Item(rawStr(a.browserTabTitle(t))).Radio(t.id == a.browser.activeID).Chosen() {
-						a.activateBrowserTab(t.id)
-					}
-				}
-				m.Separator()
-				if m.Item(tl("新建标签页")).Shortcut(ui.Cmd, ui.KeyT).Chosen() {
-					a.openNewBrowserTab()
-				}
-				if m.Item(tl("恢复刚关闭的标签页")).Disabled(len(a.browser.closed) == 0).Shortcut(ui.Cmd|ui.Shift, ui.KeyT).Chosen() {
-					a.reopenClosedBrowserTab()
-				}
-				m.Separator()
-				if m.Item(tl("切换左侧竖向标签栏")).Chosen() {
-					a.setBrowserTabLayout(browserTabsSide)
-				}
-				if m.Item(tl("退出标签页模式")).Chosen() {
-					a.setBrowserMode(false)
-				}
-			})
-		drop.Background(onOff(drop.Hovered(), cs.dropPillHov, cs.dropPillBg))
+			Shrink(0).FocusRing(false).Label(tl("全部标签页")).Tooltip(tl("全部标签页"))
+		drop.Background(onOff(drop.Hovered() || a.browser.switcherOpen, cs.dropPillHov, cs.dropPillBg))
 		drop.Children(func() {
 			ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(cs.iconStrong)
 		})
+		if drop.Clicked() {
+			a.toggleBrowserTabSwitcher()
+		}
 
 		// 2. Optional Pinned Tabs (compact Chrome pinned tabs, flush bottom when active)
 		if len(pinnedTabs) > 0 {
@@ -582,34 +900,74 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 					active := t.id == a.browser.activeID
 					playing := a.browserTabPlaying(t)
 					title := a.browserTabTitle(t)
+					tooltip := a.browserTabTooltip(t, title)
+					dragging := a.browser.dragActive && a.browser.dragTabID == t.id
 
-					pill := ui.ButtonBase(c.Key(fmt.Sprintf("btab-pin-%d", t.id))).Size(38, tabRowH).
-						Center().FocusRing(false).
-						Label(rawStr(title)).Tooltip(rawStr(title))
-					hovered := pill.Hovered()
-					if hovered {
-						nextHover = t.id
+					wrap := ui.Box(c.Key(fmt.Sprintf("btab-pin-wrap-%d", t.id))).Size(38, tabRowH).Shrink(0)
+					wrapRect := wrap.Bounds()
+					a.browserRecordTabBounds(t.id, wrapRect)
+					seenBounds[t.id] = true
+					if dragging {
+						wrap.Opacity(0.85)
 					}
-					pill.Draw(func(p *ui.Painter, r ui.Rect) {
-						switch {
-						case active:
-							drawChromeActiveTab(p, r, cs.activeFill)
-						case hovered:
-							p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 3, W: max(0, r.W-4), H: max(0, r.H-6)}, cs.hoverFill, 10)
+
+					wrap.Children(func() {
+						pill := ui.ButtonBase(c.Key(fmt.Sprintf("btab-pin-%d", t.id))).Fill().
+							Center().FocusRing(false).
+							Label(rawStr(title)).Tooltip(rawStr(tooltip))
+						hovered := wrap.Hovered() || pill.Hovered()
+						if hovered {
+							nextHover = t.id
+							nextHoverRect = wrapRect
 						}
-					})
-					pill.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
-					pill.Children(func() {
-						a.browserTabIcon(c, t, 16, active)
+						pill.Draw(func(p *ui.Painter, r ui.Rect) {
+							switch {
+							case active:
+								drawChromeActiveTab(p, r, cs.activeFill)
+							case hovered:
+								p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 3, W: max(0, r.W-4), H: max(0, r.H-6)}, cs.hoverFill, 10)
+							}
+							if dragging {
+								p.Stroke(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, pal.accent.Alpha(0.55), 10, 1)
+							}
+						})
+						pill.HandleInput(a.browserTabDragHandler(t.id, false, pill.Bounds()))
+						pill.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
+						pill.Children(func() {
+							iconBox := ui.Box(c).Center()
+							if t.sleeping {
+								iconBox.Opacity(0.55)
+							}
+							iconBox.Children(func() {
+								a.browserTabIcon(c, t, 16, active)
+							})
+							if t.sleeping {
+								ui.Box(c).Absolute().Bottom(3).Left(3).Size(10, 10).Center().
+									HitTest(func(float32, float32, ui.Rect) bool { return false }).Children(func() {
+									ui.Icon(c, iconMoon).Size(9, 9).TextColor(pal.faint)
+								})
+							}
+						})
+						if pill.Clicked() {
+							a.activateBrowserTab(t.id)
+						}
+
 						if playing || t.muted {
-							ui.Box(c).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).
-								Background(onOff(t.muted, cs.iconMuted, pal.accent)).
-								HitTest(func(float32, float32, ui.Rect) bool { return false })
+							muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
+							mb := ui.ButtonBase(c.Key(fmt.Sprintf("btab-pin-mute-%d", t.id))).Absolute().
+								Top(1).Right(1).Size(18, 18).Radius(9).Center().ZIndex(2).
+								FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel)).
+								Border(1, pal.hairline)
+							mb.Background(onOff(mb.Hovered(), cs.dropPillHov, pal.popover))
+							mb.Children(func() {
+								ui.Icon(c, onOff(t.muted, iconMuted, iconVolume)).Size(11, 11).
+									TextColor(onOff(t.muted, cs.iconMuted, pal.accent))
+							})
+							if mb.Clicked() {
+								a.toggleMuteBrowserTab(t.id)
+							}
 						}
 					})
-					if pill.Clicked() {
-						a.activateBrowserTab(t.id)
-					}
 				}
 			})
 			if len(unpinnedTabs) > 0 && pinnedTabs[len(pinnedTabs)-1].id != a.browser.activeID && unpinnedTabs[0].id != a.browser.activeID {
@@ -617,29 +975,74 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 			}
 		}
 
-		// 3. Unpinned Chrome Tab Strip + immediate '+' New Tab button right beside the last tab
+		// 3. Unpinned Chrome Tab Strip + Tab Group Pills + immediate '+' New Tab button
 		ui.ScrollHorizontal(c.Key("browser-top-scroll")).Grow(1).Shrink(1).MinWidth(0).Height(tabRowH).
 			Padding(0, flarePad, 0, flarePad).Gap(0).AlignItems(ui.Center).Children(func() {
-			for pos, tab := range unpinnedTabs {
+			seenGroups := map[uint64]bool{}
+			var prevVisibleTab *browserTab
+
+			for _, tab := range unpinnedTabs {
 				t := tab
+				g := a.browserLookupGroup(t.groupID)
+				if g != nil && !seenGroups[g.id] {
+					seenGroups[g.id] = true
+					grp := g
+					gc := browserGroupColor(grp)
+					gName := browserGroupDisplayName(grp)
+					gp := ui.ButtonBase(c.Key(fmt.Sprintf("btab-grp-%d", grp.id))).Row().
+						Height(24).Padding(0, 8).Margin(0, 4, 0, 2).Radius(8).Gap(5).
+						AlignItems(ui.Center).Shrink(0).FocusRing(false).
+						Label(rawStr(gName)).Tooltip(rawStr(gName)).
+						Border(1, gc.Alpha(0.45))
+					gp.Background(onOff(gp.Hovered(), gc.Alpha(0.28), gc.Alpha(0.16)))
+					gp.ContextMenu(func(m *ui.Menu) { a.browserGroupContextMenu(m, grp) })
+					gp.Children(func() {
+						ui.Box(c).Size(7, 7).Radius(4).Background(gc).Shrink(0)
+						ui.Text(c, rawStr(gName)).FontSize(11.5).FontWeight(600).
+							TextColor(cs.activeText).SingleLine()
+					})
+					if gp.Clicked() {
+						a.browserToggleGroupCollapsed(grp)
+					}
+					prevVisibleTab = nil
+				}
+
 				active := t.id == a.browser.activeID
+				if g != nil && g.collapsed && !active {
+					continue
+				}
+
 				playing := a.browserTabPlaying(t)
 				title := a.browserTabTitle(t)
+				tooltip := a.browserTabTooltip(t, title)
+				dragging := a.browser.dragActive && a.browser.dragTabID == t.id
 
 				showLeftDivider := false
-				if pos > 0 && !active {
-					prevTab := unpinnedTabs[pos-1]
-					if prevTab != nil && prevTab.id != a.browser.activeID && prevTab.id != prevHover && t.id != prevHover {
+				if prevVisibleTab != nil && !active {
+					if prevVisibleTab.id != a.browser.activeID && prevVisibleTab.id != prevHover && t.id != prevHover {
 						showLeftDivider = true
 					}
 				}
+				prevVisibleTab = t
 
 				pill := ui.Row(c.Key(fmt.Sprintf("btab-%d", t.id))).Width(tabW).Height(tabRowH).
 					Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).Shrink(0).
 					Cursor(ui.CursorPointer)
+				pillRect := pill.Bounds()
+				a.browserRecordTabBounds(t.id, pillRect)
+				seenBounds[t.id] = true
+				if dragging {
+					pill.Opacity(0.85)
+				}
 				hovered := pill.Hovered()
 				if hovered {
 					nextHover = t.id
+					nextHoverRect = pillRect
+				}
+				var groupColor ui.Color
+				hasGroup := g != nil
+				if hasGroup {
+					groupColor = browserGroupColor(g)
 				}
 				pill.Draw(func(p *ui.Painter, r ui.Rect) {
 					switch {
@@ -651,22 +1054,41 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 						divY := r.Y + (r.H-16)/2
 						p.Fill(ui.Rect{X: r.X - 1, Y: divY, W: 2, H: 16}, cs.divider, 1)
 					}
+					if hasGroup {
+						p.Fill(ui.Rect{X: r.X + 10, Y: r.Y + 1, W: max(0, r.W-20), H: 2}, groupColor, 1)
+					}
+					if dragging {
+						p.Stroke(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, pal.accent.Alpha(0.55), 10, 1)
+					}
 				})
 
-				midClose := a.browserMiddleCloseHandler(t.id)
-				pill.HandleInput(midClose)
+				pill.HandleInput(a.browserMiddleCloseHandler(t.id))
 				pill.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
 
 				pill.Children(func() {
 					act := ui.ButtonBase(c.Key(fmt.Sprintf("btab-act-%d", t.id))).Row().
 						Grow(1).Shrink(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(8).
-						FocusRing(false).Label(rawStr(title)).HandleInput(midClose)
+						FocusRing(false).Label(rawStr(title)).Tooltip(rawStr(tooltip))
+					act.HandleInput(a.browserTabDragHandler(t.id, false, act.Bounds()))
 					act.Children(func() {
-						a.browserTabIcon(c, t, 16, active)
+						iconBox := ui.Box(c).Shrink(0)
+						if t.sleeping {
+							iconBox.Opacity(0.55)
+						}
+						iconBox.Children(func() {
+							a.browserTabIcon(c, t, 16, active)
+						})
+						titleColor := onOff(active, cs.activeText, cs.inactiveText)
+						if t.sleeping {
+							titleColor = pal.faint
+						}
 						ui.Text(c, rawStr(title)).FontSize(12.5).
 							FontWeight(onOff(active, 600, 500)).
-							TextColor(onOff(active, cs.activeText, cs.inactiveText)).
+							TextColor(titleColor).
 							SingleLine().Grow(1).Shrink(1).MinWidth(0)
+						if t.sleeping {
+							ui.Icon(c, iconMoon).Size(11, 11).TextColor(pal.faint).Shrink(0)
+						}
 					})
 					if act.Clicked() {
 						a.activateBrowserTab(t.id)
@@ -675,12 +1097,14 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 					if playing || t.muted {
 						muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
 						mb := ui.ButtonBase(c.Key(fmt.Sprintf("btab-mute-%d", t.id))).Size(22, 22).Center().Radius(11).
-							FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel))
+							Shrink(0).FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel))
 						if mb.Hovered() {
 							mb.Background(cs.btnHover)
+						} else if playing && !t.muted {
+							mb.Background(pal.accent.Alpha(0.12))
 						}
 						mb.Children(func() {
-							ui.Icon(c, onOff(t.muted, iconMuted, iconVolume)).Size(12.5, 12.5).
+							ui.Icon(c, onOff(t.muted, iconMuted, iconVolume)).Size(13.5, 13.5).
 								TextColor(onOff(t.muted, cs.iconMuted, pal.accent))
 						})
 						if mb.Clicked() {
@@ -689,7 +1113,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 					}
 
 					cb := ui.ButtonBase(c.Key(fmt.Sprintf("btab-close-%d", t.id))).Size(22, 22).Center().Radius(11).
-						FocusRing(false).Label(tl("关闭标签页")).Tooltip(tl("关闭标签页"))
+						Shrink(0).FocusRing(false).Label(tl("关闭标签页")).Tooltip(tl("关闭标签页"))
 					if cb.Hovered() {
 						cb.Background(cs.btnHover)
 					}
@@ -746,7 +1170,15 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		})
 	})
 
+	if !a.browser.dragActive {
+		for id := range a.browser.dragBounds {
+			if !seenBounds[id] {
+				delete(a.browser.dragBounds, id)
+			}
+		}
+	}
 	a.browser.hoveredTabID = nextHover
+	a.browserUpdateHoverPreview(c, nextHover, nextHoverRect)
 }
 
 func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
@@ -763,6 +1195,10 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 			unpinnedTabs = append(unpinnedTabs, tab)
 		}
 	}
+
+	var nextHover uint64
+	var nextHoverRect ui.Rect
+	seenBounds := make(map[uint64]bool, len(a.browser.tabs))
 
 	bar := ui.Column(c.Key("browser-sidebar")).Width(browserSideBarWidth).FillHeight().
 		Padding(topPad, 10, 10, 10).Gap(8).
@@ -796,33 +1232,76 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 					active := t.id == a.browser.activeID
 					playing := a.browserTabPlaying(t)
 					title := a.browserTabTitle(t)
+					tooltip := a.browserTabTooltip(t, title)
+					dragging := a.browser.dragActive && a.browser.dragTabID == t.id
 
-					tile := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-pin-%d", t.id))).Size(44, 38).Radius(10).Center().
-						FocusRing(false).Label(rawStr(title)).Tooltip(rawStr(title))
-					switch {
-					case active:
-						tile.Background(pal.bg).Border(1, pal.hairline)
-					case tile.Hovered():
-						tile.Background(pal.press)
-					default:
-						tile.Background(pal.hover)
+					wrap := ui.Box(c.Key(fmt.Sprintf("bstab-pin-wrap-%d", t.id))).Size(44, 38).Shrink(0)
+					wrapRect := wrap.Bounds()
+					a.browserRecordTabBounds(t.id, wrapRect)
+					seenBounds[t.id] = true
+					if dragging {
+						wrap.Opacity(0.85)
 					}
-					tile.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
-					tile.Children(func() {
-						a.browserTabIcon(c, t, 18, active)
-						if active {
-							ui.Box(c).Absolute().Bottom(3).Width(14).Height(2).Radius(1).Background(pal.accent).
-								HitTest(func(float32, float32, ui.Rect) bool { return false })
+
+					wrap.Children(func() {
+						tile := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-pin-%d", t.id))).Fill().Radius(10).Center().
+							FocusRing(false).Label(rawStr(title)).Tooltip(rawStr(tooltip))
+						hovered := wrap.Hovered() || tile.Hovered()
+						if hovered {
+							nextHover = t.id
+							nextHoverRect = wrapRect
 						}
+						switch {
+						case dragging:
+							tile.Background(pal.bg).Border(1, pal.accent.Alpha(0.55))
+						case active:
+							tile.Background(pal.bg).Border(1, pal.hairline)
+						case hovered:
+							tile.Background(pal.press)
+						default:
+							tile.Background(pal.hover)
+						}
+						tile.HandleInput(a.browserTabDragHandler(t.id, false, tile.Bounds()))
+						tile.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
+						tile.Children(func() {
+							iconBox := ui.Box(c).Center()
+							if t.sleeping {
+								iconBox.Opacity(0.55)
+							}
+							iconBox.Children(func() {
+								a.browserTabIcon(c, t, 18, active)
+							})
+							if active {
+								ui.Box(c).Absolute().Bottom(3).Width(14).Height(2).Radius(1).Background(pal.accent).
+									HitTest(func(float32, float32, ui.Rect) bool { return false })
+							}
+							if t.sleeping {
+								ui.Box(c).Absolute().Bottom(3).Left(3).Size(10, 10).Center().
+									HitTest(func(float32, float32, ui.Rect) bool { return false }).Children(func() {
+									ui.Icon(c, iconMoon).Size(9, 9).TextColor(pal.faint)
+								})
+							}
+						})
+						if tile.Clicked() {
+							a.activateBrowserTab(t.id)
+						}
+
 						if playing || t.muted {
-							ui.Box(c).Absolute().Top(4).Right(4).Size(6, 6).Radius(3).
-								Background(onOff(t.muted, pal.muted, pal.accent)).
-								HitTest(func(float32, float32, ui.Rect) bool { return false })
+							muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
+							mb := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-pin-mute-%d", t.id))).Absolute().
+								Top(1).Right(1).Size(18, 18).Radius(9).Center().ZIndex(2).
+								FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel)).
+								Border(1, pal.hairline)
+							mb.Background(onOff(mb.Hovered(), pal.press, pal.popover))
+							mb.Children(func() {
+								ui.Icon(c, onOff(t.muted, iconMuted, iconVolume)).Size(11, 11).
+									TextColor(onOff(t.muted, pal.muted, pal.accent))
+							})
+							if mb.Clicked() {
+								a.toggleMuteBrowserTab(t.id)
+							}
 						}
 					})
-					if tile.Clicked() {
-						a.activateBrowserTab(t.id)
-					}
 				}
 			})
 		}
@@ -844,17 +1323,61 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 
 		ui.Scroll(c.Key("browser-side-list")).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
+				seenGroups := map[uint64]bool{}
 				for _, tab := range unpinnedTabs {
 					t := tab
+					g := a.browserLookupGroup(t.groupID)
+					if g != nil && !seenGroups[g.id] {
+						seenGroups[g.id] = true
+						grp := g
+						gc := browserGroupColor(grp)
+						gName := browserGroupDisplayName(grp)
+						gp := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-grp-%d", grp.id))).Row().
+							FillWidth().Height(26).Padding(0, 8).Radius(7).Gap(6).
+							AlignItems(ui.Center).FocusRing(false).
+							Label(rawStr(gName)).Tooltip(rawStr(gName)).
+							Border(1, gc.Alpha(0.35))
+						gp.Background(onOff(gp.Hovered(), gc.Alpha(0.22), gc.Alpha(0.12)))
+						gp.ContextMenu(func(m *ui.Menu) { a.browserGroupContextMenu(m, grp) })
+						gp.Children(func() {
+							ui.Box(c).Size(7, 7).Radius(4).Background(gc).Shrink(0)
+							ui.Text(c, rawStr(gName)).FontSize(11.5).FontWeight(600).
+								TextColor(pal.strong).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+							ui.Icon(c, onOff(grp.collapsed, iconNext, iconChevronDown)).Size(11, 11).
+								TextColor(pal.muted).Shrink(0)
+						})
+						if gp.Clicked() {
+							a.browserToggleGroupCollapsed(grp)
+						}
+					}
+
 					active := t.id == a.browser.activeID
+					if g != nil && g.collapsed && !active {
+						continue
+					}
+
 					playing := a.browserTabPlaying(t)
 					title := a.browserTabTitle(t)
+					tooltip := a.browserTabTooltip(t, title)
+					dragging := a.browser.dragActive && a.browser.dragTabID == t.id
 
 					row := ui.Row(c.Key(fmt.Sprintf("bstab-%d", t.id))).FillWidth().Height(34).
 						Padding(0, 6, 0, 8).Gap(6).Radius(9).AlignItems(ui.Center).
 						Cursor(ui.CursorPointer)
+					rowRect := row.Bounds()
+					a.browserRecordTabBounds(t.id, rowRect)
+					seenBounds[t.id] = true
+					if dragging {
+						row.Opacity(0.85)
+					}
 					hovered := row.Hovered()
+					if hovered {
+						nextHover = t.id
+						nextHoverRect = rowRect
+					}
 					switch {
+					case dragging:
+						row.Background(pal.bg).Border(1, pal.accent.Alpha(0.55))
 					case active:
 						row.Background(pal.bg).Border(1, pal.hairline)
 					case hovered:
@@ -862,8 +1385,13 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 					default:
 						row.Background(ui.Transparent)
 					}
-					midClose := a.browserMiddleCloseHandler(t.id)
-					row.HandleInput(midClose)
+					if g != nil {
+						gc := browserGroupColor(g)
+						row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+							p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + r.H - 2, W: max(0, r.W-16), H: 2}, gc, 1)
+						})
+					}
+					row.HandleInput(a.browserMiddleCloseHandler(t.id))
 					row.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
 
 					row.Children(func() {
@@ -872,13 +1400,27 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 						}
 						act := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-act-%d", t.id))).Row().
 							Grow(1).Shrink(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(7).
-							FocusRing(false).Label(rawStr(title)).HandleInput(midClose)
+							FocusRing(false).Label(rawStr(title)).Tooltip(rawStr(tooltip))
+						act.HandleInput(a.browserTabDragHandler(t.id, true, act.Bounds()))
 						act.Children(func() {
-							a.browserTabIcon(c, t, 16, active)
+							iconBox := ui.Box(c).Shrink(0)
+							if t.sleeping {
+								iconBox.Opacity(0.55)
+							}
+							iconBox.Children(func() {
+								a.browserTabIcon(c, t, 16, active)
+							})
+							titleColor := onOff(active, pal.strong, onOff(hovered, pal.text, pal.muted))
+							if t.sleeping {
+								titleColor = pal.faint
+							}
 							ui.Text(c, rawStr(title)).FontSize(13).
 								FontWeight(onOff(active, 600, 500)).
-								TextColor(onOff(active, pal.strong, onOff(hovered, pal.text, pal.muted))).
+								TextColor(titleColor).
 								SingleLine().Grow(1).Shrink(1).MinWidth(0)
+							if t.sleeping {
+								ui.Icon(c, iconMoon).Size(11, 11).TextColor(pal.faint).Shrink(0)
+							}
 						})
 						if act.Clicked() {
 							a.activateBrowserTab(t.id)
@@ -886,13 +1428,15 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 
 						if playing || t.muted {
 							muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
-							mb := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-mute-%d", t.id))).Size(20, 20).Center().Radius(6).
-								FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel))
+							mb := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-mute-%d", t.id))).Size(22, 22).Center().Radius(11).
+								Shrink(0).FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel))
 							if mb.Hovered() {
 								mb.Background(pal.press)
+							} else if playing && !t.muted {
+								mb.Background(pal.accent.Alpha(0.12))
 							}
 							mb.Children(func() {
-								ui.Icon(c, onOff(t.muted, iconMuted, iconVolume)).Size(12, 12).
+								ui.Icon(c, onOff(t.muted, iconMuted, iconVolume)).Size(13.5, 13.5).
 									TextColor(onOff(t.muted, pal.muted, pal.accent))
 							})
 							if mb.Clicked() {
@@ -901,7 +1445,7 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 						}
 
 						cb := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-close-%d", t.id))).Size(22, 22).Center().Radius(11).
-							FocusRing(false).Label(tl("关闭标签页")).Tooltip(tl("关闭标签页"))
+							Shrink(0).FocusRing(false).Label(tl("关闭标签页")).Tooltip(tl("关闭标签页"))
 						if cb.Hovered() {
 							cb.Background(pal.press)
 						}
@@ -917,4 +1461,14 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 			})
 		})
 	})
+
+	if !a.browser.dragActive {
+		for id := range a.browser.dragBounds {
+			if !seenBounds[id] {
+				delete(a.browser.dragBounds, id)
+			}
+		}
+	}
+	a.browser.hoveredTabID = nextHover
+	a.browserUpdateHoverPreview(c, nextHover, nextHoverRect)
 }
