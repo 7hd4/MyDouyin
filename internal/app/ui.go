@@ -1788,8 +1788,15 @@ func (a *app) cardByline(c *ui.Context, p *page, v dy.Video, size float32, weigh
 				text(c, name, base).Shrink(1).MinWidth(0)
 			} else {
 				b := ui.ButtonBase(c.Key("author")).FocusRing(false).Label(tl(name)).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0)
+				var openAuthorTab func(bool)
+				if a.browser.on {
+					openAuthorTab = func(bg bool) {
+						a.browserOpenDouyinAuthorTab(a.mode, author, v.AuthorID, v.AuthorHandle, bg)
+					}
+					a.browserCardGesture(b, openAuthorTab)
+				}
 				b.Children(func() { text(c, name, onOff(b.Hovered(), hover, base)) })
-				if b.Clicked() {
+				if b.Clicked() && !a.browserHandleCardClick(b, openAuthorTab) {
 					a.openAuthorHandle(p, author, v.AuthorID, v.AuthorHandle)
 				}
 			}
@@ -1809,7 +1816,8 @@ func (a *app) cardByline(c *ui.Context, p *page, v dy.Video, size float32, weigh
 func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) ui.Element {
 	v := s.v
 	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(tl(v.Desc))
-	a.dyCoverMenu(b, p, s, v.Cover)
+	openInTab := func(bg bool) { a.browserOpenDouyinVideoTab(a.mode, v, bg) }
+	a.browserDyCardMenu(b, p, s, v.Cover, openInTab)
 	previewing := a.previews(p, i) && s.vp != nil
 	b.Children(func() {
 		cover := ui.Box(c).AspectRatio(p.covers.ratio()).Radius(10).Clip().Background(pal.well)
@@ -1863,7 +1871,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 		a.img.get(v.Poster) // what the stage shows until the video does, there as it is clicked
 		a.hoverPick(c, p, i)
 	}
-	if b.Clicked() {
+	if b.Clicked() && !a.browserHandleCardClick(b, openInTab) {
 		a.play(p, i)
 	}
 	return b
@@ -1880,7 +1888,8 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		cover = v.WideCover
 	}
 	b := ui.ButtonBase(c).Grow(width).Basis(0).MinWidth(0).Height(height).Radius(12).Clip().Background(ui.RGB(0, 0, 0)).FocusRing(false).Label(tl(v.Desc))
-	a.dyCoverMenu(b, p, s, cover)
+	openInTab := func(bg bool) { a.browserOpenDouyinVideoTab(a.mode, v, bg) }
+	a.browserDyCardMenu(b, p, s, cover, openInTab)
 	if nativePlayer(s.vp) {
 		b.Background(ui.Color{})
 	}
@@ -1910,7 +1919,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 	if b.Hovered() {
 		a.hoverPick(c, p, 0)
 	}
-	if b.Clicked() {
+	if b.Clicked() && !a.browserHandleCardClick(b, openInTab) {
 		a.play(p, 0)
 	}
 }
