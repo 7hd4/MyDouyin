@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -464,6 +465,15 @@ func AvailableHeights(formats []Format, allowAV1 bool) []int {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] > out[j] })
 	return out
+}
+
+// AV1OnlyHeights are the heights only AV1 plays, highest first: YouTube's
+// H.264 stops at 1080p, and its 2K and 4K come as AV1 in MP4 and VP9 in
+// WebM, which no player here takes (SABR bridges carry MP4 alone). A
+// system without AV1 decoding cannot have them (#1072).
+func AV1OnlyHeights(formats []Format) []int {
+	avc := AvailableHeights(formats, false)
+	return slices.DeleteFunc(AvailableHeights(formats, true), func(h int) bool { return slices.Contains(avc, h) })
 }
 
 // AvailableAudioTracks returns deduplicated compatible audio tracks with
