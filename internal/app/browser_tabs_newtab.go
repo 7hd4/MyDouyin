@@ -61,17 +61,8 @@ func (a *app) browserNewTabView(c *ui.Context) {
 	gridW := max(float32(300), min(float32(920), roomW-56))
 
 	ui.Scroll(c.Key("browser-newtab")).Fill().Background(pal.bg).Children(func() {
-		ui.Column(c.Key("browser-newtab-inner")).FillWidth().Padding(36, 28, 44, 28).Gap(22).
+		ui.Column(c.Key("browser-newtab-inner")).FillWidth().Padding(44, 28, 44, 28).Gap(24).
 			AlignItems(ui.Center).Children(func() {
-			// Header
-			ui.Column(c.Key("browser-newtab-head")).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconCompass).Size(22, 22).TextColor(pal.accent)
-					ui.Text(c, tl("新标签页")).FontSize(24).FontWeight(700).TextColor(pal.strong)
-				})
-				ui.Text(c, tl("搜索全站内容、粘贴视频链接，或快速启动任意平台")).FontSize(13).TextColor(pal.muted)
-			})
-
 			// Omnibox & Prefix Chips
 			ui.Column(c.Key("browser-omnibox-section")).Width(omniW).Gap(10).AlignItems(ui.Center).Children(func() {
 				focused := c.Focused(t.omniboxBox)

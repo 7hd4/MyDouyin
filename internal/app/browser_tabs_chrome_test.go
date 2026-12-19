@@ -62,8 +62,16 @@ func TestBrowserTabsChromeTopBarToggleAndNewTabLaunch(t *testing.T) {
 	if lastRoomW != 1100 || lastRoomH != 760-browserTopBarHeight {
 		t.Fatalf("top bar roomSize = (%v, %v), want (1100, %v)", lastRoomW, lastRoomH, 760-browserTopBarHeight)
 	}
-	if _, ok := tt.Find("新建标签页"); !ok {
+	plusRect, ok := tt.Find("新建标签页")
+	if !ok {
 		t.Fatal("expected '+' new tab button in top tab bar")
+	}
+	closeRect, ok := tt.Find("关闭标签页")
+	if !ok {
+		t.Fatal("expected '×' close tab button in top tab bar")
+	}
+	if diff := (plusRect.Y + plusRect.H/2) - (closeRect.Y + closeRect.H/2); diff < -0.1 || diff > 0.1 {
+		t.Fatalf("close button center Y (%v) != plus button center Y (%v)", closeRect.Y+closeRect.H/2, plusRect.Y+plusRect.H/2)
 	}
 
 	// 2. Click '+' to open Omnibox New Tab Page.
