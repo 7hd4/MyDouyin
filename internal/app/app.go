@@ -664,6 +664,7 @@ type app struct {
 	globalMuteAcc, globalMuteErr       string // 全局静音's key system wide (#981)
 	globalPausedSide, globalPausedBoth bool
 	globalKeys                         globalShortcutHost // nil uses mygo.GlobalShortcut when a.win != nil
+	systemMediaControlsOff             bool               // system media controls are disabled (#1106)
 	nowPlaying                         nowPlayingShown    // what the system's media controls show (#786)
 	dmText                             string             // the bullet comment being written
 	dmBox                              ui.Handle

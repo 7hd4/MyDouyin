@@ -63,6 +63,7 @@ type settings struct {
 	LiveQuality           string        `json:"liveQuality,omitempty"`      // "" or 智能 for live default
 	Volume                float64       `json:"volume"`
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
+	SystemMediaControls   *bool         `json:"systemMediaControls,omitempty"` // nil or true reports playback to SMTC / Now Playing / MPRIS (#1106)
 	DouyinDoubleClick     dyDoubleClick `json:"douyinDoubleClick,omitempty"`
 	DouyinDefaultSpeed    float64       `json:"douyinDefaultSpeed,omitempty"` // 抖音全局默认倍速 (#576); 0 = 记住上次
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
@@ -324,6 +325,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveQuality == other.LiveQuality &&
 		s.Volume == other.Volume &&
 		s.PlaybackSpeed == other.PlaybackSpeed &&
+		eqBoolPtr(s.SystemMediaControls, other.SystemMediaControls, true) &&
 		s.DouyinDoubleClick == other.DouyinDoubleClick &&
 		s.DouyinDefaultSpeed == other.DouyinDefaultSpeed &&
 		s.BiliDefaultSpeed == other.BiliDefaultSpeed &&
@@ -710,6 +712,7 @@ func (a *app) loadSettings(file string) {
 		hgDirect = *s.HGDirect
 	}
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
+	a.systemMediaControlsOff = s.SystemMediaControls != nil && !*s.SystemMediaControls
 	a.upd.autoDownload = s.AutoDownloadUpdate
 	a.biliAutoNext = s.biliAutoNext()
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
@@ -1074,35 +1077,42 @@ func (a *app) current() settings {
 		browserSavedTabs, browserSavedGroups, browserSavedActive = a.browserExportSavedSession()
 	}
 	return settings{
-		AutoNext:              a.autoNext,
-		BiliAutoNext:          new(a.biliAutoNext),
-		ReverseNext:           a.reverseNext,
-		FollowLatest:          a.followLatest,
-		SearchVideos:          a.searchVideos,
-		IsolatedSearch:        maps.Clone(a.isolatedSearch),
-		SkipLive:              a.skipLive,
-		LiveStay:              a.liveStay,
-		SkipAds:               a.skipAds,
-		DouyinFilter:          a.dyf.rules,
-		QuietLikes:            a.quietLikes,
-		HideDouyinHot:         a.hideDouyinHot,
-		LoudnessNorm:          a.loudnessNorm,
-		Danmaku:               !a.dmOff,
-		DanmakuByMode:         negated(a.dmOffBy),
-		DanmakuSpeed:          dm.Speed,
-		DanmakuSize:           dm.Size,
-		DanmakuWeight:         dm.Weight,
-		DanmakuStroke:         dm.Stroke,
-		DanmakuOpacity:        dm.Opacity,
-		DanmakuArea:           dm.Area,
-		DanmakuMerge:          dmMerge,
-		DanmakuMergeText:      a.dmMergeText,
-		DanmakuOverBars:       a.dmOverBars,
-		DanmakuBlock:          a.dmBlock,
-		Quality:               a.quality,
-		LiveQuality:           a.liveQuality,
-		Volume:                a.volume,
-		PlaybackSpeed:         playbackSpeed,
+		AutoNext:         a.autoNext,
+		BiliAutoNext:     new(a.biliAutoNext),
+		ReverseNext:      a.reverseNext,
+		FollowLatest:     a.followLatest,
+		SearchVideos:     a.searchVideos,
+		IsolatedSearch:   maps.Clone(a.isolatedSearch),
+		SkipLive:         a.skipLive,
+		LiveStay:         a.liveStay,
+		SkipAds:          a.skipAds,
+		DouyinFilter:     a.dyf.rules,
+		QuietLikes:       a.quietLikes,
+		HideDouyinHot:    a.hideDouyinHot,
+		LoudnessNorm:     a.loudnessNorm,
+		Danmaku:          !a.dmOff,
+		DanmakuByMode:    negated(a.dmOffBy),
+		DanmakuSpeed:     dm.Speed,
+		DanmakuSize:      dm.Size,
+		DanmakuWeight:    dm.Weight,
+		DanmakuStroke:    dm.Stroke,
+		DanmakuOpacity:   dm.Opacity,
+		DanmakuArea:      dm.Area,
+		DanmakuMerge:     dmMerge,
+		DanmakuMergeText: a.dmMergeText,
+		DanmakuOverBars:  a.dmOverBars,
+		DanmakuBlock:     a.dmBlock,
+		Quality:          a.quality,
+		LiveQuality:      a.liveQuality,
+		Volume:           a.volume,
+		PlaybackSpeed:    playbackSpeed,
+		SystemMediaControls: func() *bool {
+			if !a.systemMediaControlsOff {
+				return nil
+			}
+			off := false
+			return &off
+		}(),
 		DouyinDoubleClick:     a.douyinDoubleClick,
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
@@ -3209,6 +3219,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				ui.Switch(c.Key("fullScreenMaximized"), &a.fullScreenMaximized).Label(tl("全屏时使用最大化窗口形态"))
 			})
 		}
+		s.row("启用系统媒体控制", "向 Windows SMTC、macOS Now Playing 与 Linux MPRIS 上报正在播放信息，并响应多媒体键。关闭后立即清理系统媒体会话", func() {
+			on := !a.systemMediaControlsOff
+			if ui.Switch(c.Key("systemMediaControls"), &on).Label(tl("系统媒体控制开关")).Changed() {
+				a.setSystemMediaControls(on)
+			}
+		})
 	})
 
 	s.group("浏览器标签页模式", func() {
