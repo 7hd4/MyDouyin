@@ -294,6 +294,8 @@ internal fun HairlineScrubber(
     onScrub: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    /** The played part at rest; 进度条颜色 picks a dimmer one against burn-in (#1120). */
+    played: Color = ProgressColor.WHITE.color,
 ) {
     val accent = LocalAccent.current
     val scrub by rememberUpdatedState(onScrub)
@@ -340,7 +342,7 @@ internal fun HairlineScrubber(
         val h = (if (dragging) 4.dp else 2.dp).toPx()
         val y = size.height - h
         drawRect(Color(0x40FFFFFF), topLeft = Offset(0f, y), size = Size(size.width, h))
-        drawRect(if (dragging) accent else Color(0xE6FFFFFF), topLeft = Offset(0f, y), size = Size(size.width * fraction, h))
+        drawRect(if (dragging) accent else played, topLeft = Offset(0f, y), size = Size(size.width * fraction, h))
         if (dragging) drawCircle(Color.White, 6.dp.toPx(), Offset(size.width * fraction, y + h / 2))
     }
 }

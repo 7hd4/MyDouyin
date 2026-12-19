@@ -402,6 +402,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
 
     val overlay = vm.phoneOverlay
     val look = overlay.appearance
+    FeedOnScreenEffect(overlay, onTop = if (host.embedded) vm.remote is RemoteState.Browse else vm.remote is RemoteState.ShortFeed)
     val stageBounds = remember { PlacedBounds() }
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black).onPlaced { stageBounds.coords = it }.then(slots.wheel { scrubMs != null })
@@ -540,7 +541,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(start = 14.dp, end = 10.dp, bottom = 4.dp),
+                    .padding(start = 14.dp, end = 10.dp, bottom = 4.dp)
+                    .alpha(look.controlsAlpha),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -554,6 +556,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                             scrubMs = target
                         },
                         onSeek = ::seekTo,
+                        played = look.progressColor.color,
                     )
                 }
             }
@@ -607,7 +610,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     { fullScreen = !fullScreen },
                     Modifier.align(Alignment.TopEnd)
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
-                        .padding(12.dp),
+                        .padding(12.dp)
+                        .alpha(look.controlsAlpha),
                     size = 40.dp,
                     containerColor = Color(0x66000000),
                     borderColor = Color(0x47FFFFFF),
@@ -818,7 +822,7 @@ private fun ShortBottomChrome(
     scrubMs: Long?,
     onScrub: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
-    /** 界面显隐与防烧屏: whether and how strongly the rail and the author and caption show (#1032). */
+    /** 界面显隐与防烧屏: whether and how strongly the rail, the caption, the pills and the progress show (#1032, #1120). */
     look: OverlayAppearance,
     /** A hold on the rail, with where it is in the window. */
     onRailHold: (Offset) -> Unit,
@@ -855,7 +859,11 @@ private fun ShortBottomChrome(
                 }
                 val danmakuToggle = session.danmaku.supported && mode != ShortCellMode.LIVE
                 if (danmakuToggle || turn != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.testTag(SHORT_PILLS_TAG).alpha(look.controlsAlpha),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         if (danmakuToggle) {
                             DanmakuToggle(vm.settings.danmakuEnabled) { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }
                         }
@@ -917,14 +925,16 @@ private fun ShortBottomChrome(
             )
         }
         if (durationMs > 0L) {
-            PhoneText(
-                "${formatTime((scrubMs ?: positionMs) / 1000)} / ${formatTime(durationMs / 1000)}",
-                Modifier.fillMaxWidth().padding(top = 4.dp, end = 4.dp),
-                style = onVideo(PhoneTypography.meta.copy(fontSize = 11.sp, fontFeatureSettings = "tnum")),
-                textAlign = TextAlign.End,
-                maxLines = 1,
-            )
-            HairlineScrubber(positionMs, durationMs, scrubMs, onScrub, onSeek)
+            Column(Modifier.testTag(SHORT_PROGRESS_TAG).alpha(look.controlsAlpha)) {
+                PhoneText(
+                    "${formatTime((scrubMs ?: positionMs) / 1000)} / ${formatTime(durationMs / 1000)}",
+                    Modifier.fillMaxWidth().padding(top = 4.dp, end = 4.dp),
+                    style = onVideo(PhoneTypography.meta.copy(fontSize = 11.sp, fontFeatureSettings = "tnum")),
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                )
+                HairlineScrubber(positionMs, durationMs, scrubMs, onScrub, onSeek, played = look.progressColor.color)
+            }
         }
     }
 }
