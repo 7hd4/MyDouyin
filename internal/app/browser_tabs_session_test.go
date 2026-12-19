@@ -140,7 +140,9 @@ func TestBrowserTabsInstantSuspendAndResume(t *testing.T) {
 	a, _, _ := newTestBrowserApp()
 	a.setBrowserMode(true)
 
-	// Bilibili Instant Suspend: closes active decoder, preserves resume, keeps shared img cache.
+	// Switching tabs preserves live simultaneous background playback (does NOT
+	// close decoders or disrupt outgoing pages), while sleepBrowserTab and
+	// closeBrowserTab DO release hardware decoders and preserve resume timestamps.
 	b1 := a.openModeBrowserTab(modeBili, false)
 	biliFP := &fakeHGVideoPlayer{playing: true, pos: 42 * time.Second, dur: 120 * time.Second}
 	b1.bili.player = &biliPlayer{
@@ -155,26 +157,35 @@ func TestBrowserTabsInstantSuspendAndResume(t *testing.T) {
 	}
 
 	b2 := a.openModeBrowserTab(modeBili, false)
-	if !biliFP.closed {
-		t.Fatal("expected outgoing Bilibili tab's hardware player to be closed by Instant Suspend")
+	if biliFP.closed || b1.bili.player.pl.vp != biliFP {
+		t.Fatal("switching tabs must keep outgoing Bilibili tab's decoder alive for simultaneous background playback")
 	}
-	if b1.bili.player.pl.vp != nil {
-		t.Fatal("expected outgoing Bilibili tab's vp to be nil after Instant Suspend")
-	}
-	if b1.bili.player.resume != 42*time.Second {
-		t.Fatalf("expected outgoing Bilibili tab resume=42s, got %v", b1.bili.player.resume)
-	}
-	if len(b1.bili.img.m) == 0 {
-		t.Fatal("expected shared Bilibili cover cache to survive when sibling Bili tab exists")
-	}
-	if a.browserTabPlaying(b1) {
-		t.Fatal("expected suspended background Bilibili tab to report playing=false")
+	if !a.browserTabPlaying(b1) {
+		t.Fatal("expected live playing background Bilibili tab to still report playing=true")
 	}
 	if b2.bili == nil || a.bili != b2.bili {
 		t.Fatal("expected b2 to be active")
 	}
 
-	// YouTube Instant Suspend: closes active decoder, preserves resume, keeps shared img cache.
+	// Sleeping b1 DOES release its hardware decoder while preserving resume=42s and shared cover cache.
+	a.sleepBrowserTab(b1.id)
+	if !b1.sleeping {
+		t.Fatal("expected b1.sleeping=true after sleepBrowserTab")
+	}
+	if !biliFP.closed || b1.bili.player.pl.vp != nil {
+		t.Fatal("expected sleeping Bilibili tab's hardware player to be closed")
+	}
+	if b1.bili.player.resume != 42*time.Second {
+		t.Fatalf("expected sleeping Bilibili tab resume=42s, got %v", b1.bili.player.resume)
+	}
+	if len(b1.bili.img.m) == 0 {
+		t.Fatal("expected shared Bilibili cover cache to survive when sibling Bili tab exists")
+	}
+	if a.browserTabPlaying(b1) {
+		t.Fatal("expected sleeping Bilibili tab to report playing=false")
+	}
+
+	// YouTube: switching tabs keeps decoder alive; closing releases decoder and preserves resume.
 	y1 := a.openModeBrowserTab(modeYouTube, false)
 	ytFP := &fakeHGVideoPlayer{playing: true, pos: 95 * time.Second, dur: 300 * time.Second}
 	y1.yt.player = &ytPlayer{
@@ -185,17 +196,24 @@ func TestBrowserTabsInstantSuspendAndResume(t *testing.T) {
 	y1.yt.img.m["https://i.ytimg.com/vi/YT1/hqdefault.jpg"] = &picture{}
 
 	_ = a.openModeBrowserTab(modeYouTube, false)
+	if ytFP.closed || y1.yt.player.pl.vp != ytFP {
+		t.Fatal("switching tabs must keep outgoing YouTube tab's decoder alive")
+	}
+	if !a.browserTabPlaying(y1) {
+		t.Fatal("expected live background YouTube tab to report playing=true")
+	}
+	a.closeBrowserTab(y1.id)
 	if !ytFP.closed || y1.yt.player.pl.vp != nil {
-		t.Fatal("expected outgoing YouTube tab's decoder to be closed by Instant Suspend")
+		t.Fatal("expected closed YouTube tab's decoder to be closed")
 	}
 	if y1.yt.player.resume != 95*time.Second {
-		t.Fatalf("expected outgoing YouTube tab resume=95s, got %v", y1.yt.player.resume)
+		t.Fatalf("expected closed YouTube tab resume=95s, got %v", y1.yt.player.resume)
 	}
 	if len(y1.yt.img.m) == 0 {
 		t.Fatal("expected shared YouTube cover cache to survive when sibling YT tab exists")
 	}
 
-	// Douyin Instant Suspend: closes active slot player and held player while keeping pages & resume.
+	// Douyin: switching tabs keeps slot & held decoders alive; sleeping releases them while preserving pages & resume.
 	dy1 := a.browser.tabs[0]
 	a.activateBrowserTab(dy1.id)
 	dyFP := &fakeHGVideoPlayer{playing: true, pos: 15 * time.Second}
@@ -211,14 +229,21 @@ func TestBrowserTabsInstantSuspendAndResume(t *testing.T) {
 		t.Fatal("expected active Douyin tab to report playing=true")
 	}
 	_ = a.openModeBrowserTab(modeDouyin, false)
+	if dyFP.closed || feedSlot.vp != dyFP {
+		t.Fatal("switching tabs must keep outgoing Douyin tab's slot player alive")
+	}
+	if !a.browserTabPlaying(dy1) {
+		t.Fatal("expected live background Douyin tab to report playing=true")
+	}
+	a.sleepBrowserTab(dy1.id)
 	if !dyFP.closed || feedSlot.vp != nil {
-		t.Fatal("expected outgoing Douyin tab's slot player to be closed by Instant Suspend")
+		t.Fatal("expected sleeping Douyin tab's slot player to be closed")
 	}
 	if !heldFP.closed || heldSlot.vp != nil {
-		t.Fatal("expected outgoing Douyin tab's held player to be closed by Instant Suspend")
+		t.Fatal("expected sleeping Douyin tab's held player to be closed")
 	}
 	if dy1.short == nil || len(dy1.short.pages) != 1 || len(dy1.short.pages[0].list) != 1 {
-		t.Fatal("expected outgoing Douyin tab's page stack and list to remain intact")
+		t.Fatal("expected sleeping Douyin tab's page stack and list to remain intact")
 	}
 }
 
@@ -365,24 +390,30 @@ func TestBrowserTabsPinMuteDuplicateCloseReopenModeSwitchAndRoundTrip(t *testing
 		t.Fatalf("expected duplicated Bili tab to clone search query, got top=%+v", dup.bili.top())
 	}
 
-	// Per-tab mute isolates mute state across tab switches and restores global mute on unmute.
+	// Per-tab mute applies directly to each tab's player without stomping global a.muted.
+	a.volume = 0.8
 	a.muted = false
+	t2FP := &fakeHGVideoPlayer{playing: true, volume: 0.8}
+	t2.bili.player = &biliPlayer{video: bili.Video{BVID: "BV_MUTE"}, pl: players{vp: t2FP}}
 	a.activateBrowserTab(t2.id)
 	a.toggleMuteBrowserTab(t2.id)
-	if !t2.muted || !a.muted {
-		t.Fatalf("expected active muted tab to mute app: tab=%v app=%v", t2.muted, a.muted)
+	if !t2.muted || a.muted {
+		t.Fatalf("expected per-tab mute to keep global a.muted unchanged: tab=%v app=%v", t2.muted, a.muted)
+	}
+	if !t2FP.muted || t2FP.volume != 0 {
+		t.Fatalf("expected muted tab player to receive muted=true volume=0, got muted=%v vol=%v", t2FP.muted, t2FP.volume)
 	}
 	a.activateBrowserTab(t1.id)
-	if a.muted {
-		t.Fatal("expected switching to unmuted tab to restore app muted=false")
+	if a.muted || !t2.muted {
+		t.Fatalf("expected switching tabs to preserve global and per-tab mute: app=%v t2=%v", a.muted, t2.muted)
 	}
-	a.activateBrowserTab(t2.id)
-	if !a.muted {
-		t.Fatal("expected returning to muted tab to re-apply app muted=true")
-	}
+	// Toggling mute on a background tab does not switch away from active t1.
 	a.toggleMuteBrowserTab(t2.id)
-	if t2.muted || a.muted {
-		t.Fatalf("expected unmuting active tab to restore app muted=false: tab=%v app=%v", t2.muted, a.muted)
+	if a.browser.activeID != t1.id {
+		t.Fatalf("toggling mute on background tab must not switch active tab: active=%d", a.browser.activeID)
+	}
+	if t2.muted || t2FP.muted || t2FP.volume != 0.8 {
+		t.Fatalf("expected unmuting background tab to restore its volume: tab=%v fpMuted=%v fpVol=%v", t2.muted, t2FP.muted, t2FP.volume)
 	}
 
 	// Close & reopenClosedBrowserTab restores the closed tab and its state.

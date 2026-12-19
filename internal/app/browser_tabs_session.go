@@ -10,9 +10,9 @@ import (
 )
 
 // browser_tabs_session.go owns multi-instance tab creation, active-tab mounting,
-// background tab suspension (Instant Suspend releasing hardware decoders while
-// preserving resume positions), duplicate/pin/mute, non-disruptive background
-// execution, and closed-tab restoration.
+// non-disruptive simultaneous background playback, visual detachment on tab
+// switches, explicit suspension (for sleep/close/teardown), duplicate/pin/mute,
+// non-disruptive background execution, and closed-tab restoration.
 
 func (a *app) nextBrowserTabID() uint64 {
 	a.browser.nextID++
@@ -69,11 +69,11 @@ func (a *app) setBrowserTabLayout(layout browserTabLayout) {
 func (a *app) browserBootstrapInitialTab() {
 	id := a.nextBrowserTabID()
 	tab := &browserTab{
-		id:         id,
-		kind:       browserTabMode,
-		mode:       a.mode,
-		pluginID:   a.activePluginID,
-		savedMuted: a.muted,
+		id:           id,
+		kind:         browserTabMode,
+		mode:         a.mode,
+		pluginID:     a.activePluginID,
+		lastActiveAt: a.clockNow(),
 	}
 	if a.mode.isPlugin() && tab.pluginID == "" {
 		tab.pluginID = a.resolvePluginID(a.mode)
@@ -824,6 +824,95 @@ func (a *app) browserReleaseBackgroundSlot(s *slot) {
 	s.dmGen++
 }
 
+// browserDetachTabVisuals hides ONLY visual native layers, web views, and
+// transient overlays when switching away from an active tab, while keeping all
+// video/audio decoders alive and continuously playing in the background.
+func (a *app) browserDetachTabVisuals(t *browserTab) {
+	a.mainVideo.hide()
+	a.mainVideo.player = nil
+	a.web.layout = false
+	a.ttWeb.layout = false
+	if t == nil || t.kind != browserTabMode {
+		return
+	}
+	switch t.mode {
+	case modeDouyin, modeTikTok:
+		if s := t.short; s != nil && len(s.pages) > 0 && s.pages[len(s.pages)-1] != nil {
+			s.pages[len(s.pages)-1].paused = s.paused
+		}
+	case modeBili:
+		if b := t.bili; b != nil {
+			b.stopPreview()
+			if a.bili == b {
+				a.biliCloseLogin()
+			}
+			b.accountOpen = false
+		}
+	case modeYouTube:
+		if y := t.yt; y != nil {
+			if a.yt == y {
+				a.ytCloseLogin()
+				a.ytCloseVerify()
+			}
+			y.accountOpen = false
+			y.downloadsOpen, y.downloadOptionsOpen = false, false
+			y.downloadOptions = nil
+		}
+	case modeHongguo:
+		if h := t.hg; h != nil && a.hg == h {
+			a.hgCloseAuthDialogs()
+		}
+	case modeFanqie:
+		if f := t.fq; f != nil && a.fq == f {
+			a.fqCloseDialogs()
+		}
+	case modeRenren:
+		if r := t.rr; r != nil {
+			if a.rr == r {
+				a.rrCloseLogin()
+			}
+			r.accountOpen = false
+		}
+	case modeTVBox:
+		if tv := t.tv; tv != nil {
+			if a.tv == tv {
+				a.tvClosePanLogin()
+			}
+			tv.subDialogOpen = false
+			tv.siteMenuOpen = false
+		}
+	case modeLive:
+		if l := t.ml; l != nil {
+			if a.ml == l {
+				a.liveCloseAuthDialog()
+			}
+			l.dmSettingsOpen = false
+			for _, cell := range l.cells {
+				if cell == nil {
+					continue
+				}
+				cell.menuOpen = ""
+				cell.surface.hide()
+				cell.surface.player = nil
+			}
+		}
+	case modeXimalaya:
+		if x := t.xm; x != nil {
+			if a.xm == x {
+				a.xmCloseLogin()
+			}
+			x.accountOpen = false
+			x.manuscriptOpen = false
+			x.commentsOpen = false
+		}
+	default:
+		if t.mode.isPlugin() && t.plugin != nil {
+			t.plugin.closeWebLogin()
+			t.plugin.authOpen = false
+		}
+	}
+}
+
 // browserSuspendTabMedia performs Instant Suspend on tab t, releasing any open
 // hardware decoders, streams, and audio players while preserving resume
 // timestamps and navigation stacks. When backgroundOnly is true, foreground
@@ -1321,6 +1410,44 @@ func (a *app) browserInstallTabPointers(t *browserTab) {
 	}
 }
 
+func (a *app) browserModeSupportsPip(m appMode) bool {
+	switch m {
+	case modeDouyin, modeTikTok, modeHongguo, modeBili, modeLive:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *app) browserMountLiveTab(t *browserTab) {
+	if t == nil || t.kind != browserTabMode {
+		return
+	}
+	prevMode := a.mode
+	a.browserEnsureTabSession(t)
+	a.browserInstallTabPointers(t)
+	if t.mode == modeLive && t.ml != nil {
+		t.ml.modeSuspended = false
+	}
+	a.recordGroupMode(prevMode)
+	a.split.prev = prevMode
+	a.recordGroupMode(t.mode)
+	if prevMode == modeYouTube && t.mode != modeYouTube && !(a.split.on && a.split.side == modeYouTube) {
+		a.ytWeb.touch()
+	}
+	if a.modeMemory == nil {
+		a.modeMemory = make(map[appMode]modeMemory)
+	}
+	a.modeMemory[t.mode] = t.stage
+	var m modeMemory
+	if !a.split.on && a.canRestoreModeStage() {
+		m = t.stage
+	}
+	a.applyModeStage(m)
+	a.applyRate()
+	a.browserApplyTabVolume(t)
+}
+
 func (a *app) browserMountTab(t *browserTab, returning bool) {
 	if t == nil || t.kind != browserTabMode {
 		return
@@ -1328,6 +1455,9 @@ func (a *app) browserMountTab(t *browserTab, returning bool) {
 	prevMode := a.mode
 	a.browserEnsureTabSession(t)
 	a.browserInstallTabPointers(t)
+	if t.mode == modeLive && t.ml != nil {
+		t.ml.modeSuspended = false
+	}
 	a.recordGroupMode(prevMode)
 	a.split.prev = prevMode
 	a.recordGroupMode(t.mode)
@@ -1347,11 +1477,16 @@ func (a *app) browserMountTab(t *browserTab, returning bool) {
 		a.fill()
 	}
 	a.applyRate()
+	a.browserApplyTabVolume(t)
 }
 
 // --- Teardown to Classic Mode ---
 
 func (a *app) browserTeardownToClassic() {
+	if a.browser.autoPipTabID != 0 {
+		a.setPip(false)
+		a.browser.autoPipTabID = 0
+	}
 	cur := a.browserActiveTab()
 	if cur != nil && cur.kind == browserTabNew {
 		for _, t := range a.browser.tabs {
@@ -1361,9 +1496,6 @@ func (a *app) browserTeardownToClassic() {
 				break
 			}
 		}
-	}
-	if cur != nil && cur.muted {
-		a.setVolume(a.volume, cur.savedMuted)
 	}
 	for _, t := range a.browser.tabs {
 		if t != nil && t != cur {
@@ -1377,6 +1509,7 @@ func (a *app) browserTeardownToClassic() {
 	}
 	a.browser.tabs = nil
 	a.browser.closed = nil
+	a.browser.groups = nil
 	a.browser.activeID = 0
 	a.browser.sharedBili = nil
 	a.browser.sharedYT = nil
@@ -1387,6 +1520,7 @@ func (a *app) browserTeardownToClassic() {
 	a.browser.sharedML = nil
 	a.browser.sharedXM = nil
 	a.browser.sharedPlugins = nil
+	a.setVolume(a.volume, a.muted)
 }
 
 // --- Tab Lifecycle Operations ---
@@ -1469,36 +1603,52 @@ func (a *app) activateBrowserTab(id uint64) {
 		}
 	}
 
+	now := a.clockNow()
 	cur := a.browserTabByID(a.browser.activeID)
 	if cur != nil {
+		cur.lastActiveAt = now
 		if cur.kind == browserTabMode {
 			a.browserCaptureStage(cur)
 			a.browserCaptureCurrentIntoTab(cur)
-			a.browserSuspendTabMedia(cur, false)
+			if a.browser.autoPip && a.browserModeSupportsPip(cur.mode) && a.browserTabPlaying(cur) {
+				a.setPip(true)
+				a.browser.autoPipTabID = cur.id
+			}
+			a.browserDetachTabVisuals(cur)
 		}
-		if cur.muted {
-			a.muted = cur.savedMuted
-		}
+	}
+
+	if a.browser.autoPipTabID != 0 && next.id == a.browser.autoPipTabID {
+		a.setPip(false)
+		a.browser.autoPipTabID = 0
 	}
 
 	a.browserClearTransientUI()
 	a.browser.activeID = next.id
 
 	if next.kind == browserTabNew {
+		next.lastActiveAt = now
 		a.applyModeStage(modeMemory{})
-		next.savedMuted = a.muted
-		a.setVolume(a.volume, a.muted || next.muted)
 		a.syncNowPlaying()
 		a.redraw()
 		return
 	}
 
+	wasLive := a.browserTabHasSession(next) && !next.sleeping && !next.lastActiveAt.IsZero()
+	if next.sleeping {
+		next.sleeping = false
+	}
+	next.lastActiveAt = now
+
 	a.browser.switching = true
-	a.browserMountTab(next, true)
+	if wasLive {
+		a.browserMountLiveTab(next)
+	} else {
+		a.browserMountTab(next, true)
+	}
 	a.browser.switching = false
 
-	next.savedMuted = a.muted
-	a.setVolume(a.volume, a.muted || next.muted)
+	a.browserApplyTabVolume(next)
 
 	if a.win != nil {
 		a.win.SetTitle(tl(a.windowTitle()))
@@ -1525,6 +1675,10 @@ func (a *app) closeBrowserTab(id uint64) {
 	if closing.pinned {
 		return
 	}
+	if closing.id == a.browser.autoPipTabID {
+		a.setPip(false)
+		a.browser.autoPipTabID = 0
+	}
 	wasActive := closing.id == a.browser.activeID
 	if wasActive {
 		if closing.kind == browserTabMode {
@@ -1532,31 +1686,33 @@ func (a *app) closeBrowserTab(id uint64) {
 			a.browserCaptureCurrentIntoTab(closing)
 			a.browserSuspendTabMedia(closing, false)
 		}
-		if closing.muted {
-			a.muted = closing.savedMuted
-		}
 	} else if closing.kind == browserTabMode {
 		a.browserSuspendTabMedia(closing, true)
 	}
+	closingGroupID := closing.groupID
 	if closing.kind == browserTabMode {
+		closing.sleeping = false
+		closing.lastActiveAt = time.Time{}
 		a.browser.closed = append(a.browser.closed, closing)
 		if len(a.browser.closed) > browserMaxClosedTabs {
 			a.browser.closed = a.browser.closed[len(a.browser.closed)-browserMaxClosedTabs:]
 		}
 	}
 	a.browser.tabs = append(a.browser.tabs[:idx], a.browser.tabs[idx+1:]...)
+	if closingGroupID != 0 {
+		a.browserPruneEmptyGroup(closingGroupID)
+	}
 	if len(a.browser.tabs) == 0 {
 		nt := &browserTab{
-			id:         a.nextBrowserTabID(),
-			kind:       browserTabNew,
-			mode:       a.mode,
-			focusOmni:  true,
-			savedMuted: a.muted,
+			id:           a.nextBrowserTabID(),
+			kind:         browserTabNew,
+			mode:         a.mode,
+			focusOmni:    true,
+			lastActiveAt: a.clockNow(),
 		}
 		a.browser.tabs = []*browserTab{nt}
 		a.browser.activeID = nt.id
 		a.applyModeStage(modeMemory{})
-		a.setVolume(a.volume, a.muted)
 		a.syncNowPlaying()
 		a.redraw()
 		return
@@ -1958,40 +2114,129 @@ func (a *app) browserTabTitle(t *browserTab) string {
 }
 
 func (a *app) browserTabPlaying(t *browserTab) bool {
-	if t == nil || t.kind == browserTabNew || a.browser.activeID != t.id {
+	if t == nil || t.kind == browserTabNew || t.sleeping {
 		return false
 	}
+	active := a.browser.activeID == t.id
 	switch t.mode {
 	case modeDouyin, modeTikTok:
-		if len(a.pages) == 0 || a.paused {
+		var (
+			pages  []*page
+			paused bool
+		)
+		if active {
+			pages, paused = a.pages, a.paused
+		} else if t.short != nil {
+			pages, paused = t.short.pages, t.short.paused
+		}
+		if len(pages) == 0 || paused {
 			return false
 		}
-		p := a.cur()
+		p := pages[len(pages)-1]
 		if p == nil || (p.grid && !p.playing) || p.idx < 0 || p.idx >= len(p.list) {
 			return false
 		}
 		s := p.list[p.idx]
 		return s != nil && (s.vp != nil || s.live != nil || s.ap != nil || s.music != nil)
 	case modeBili:
-		if a.bili == nil {
+		b := t.bili
+		if active && a.bili != nil {
+			b = a.bili
+		}
+		if b == nil {
 			return false
 		}
-		if lp := a.bili.live; a.biliLivePlaying() && lp != nil {
-			return !lp.paused && (lp.pl.vp != nil || lp.pl.live != nil || lp.pl.ap != nil)
+		if lp := b.live; lp != nil && !lp.paused && (lp.pl.vp != nil || lp.pl.live != nil || lp.pl.ap != nil) {
+			return true
 		}
-		if bp := a.bili.player; bp != nil {
-			return !bp.paused && (bp.pl.vp != nil || bp.pl.live != nil || bp.pl.ap != nil)
+		if bp := b.player; bp != nil {
+			return !bp.paused && !bp.finished && (bp.pl.vp != nil || bp.pl.live != nil || bp.pl.ap != nil)
+		}
+		return false
+	case modeYouTube:
+		y := t.yt
+		if active && a.yt != nil {
+			y = a.yt
+		}
+		if y == nil || y.player == nil {
+			return false
+		}
+		yp := y.player
+		return !yp.paused && !yp.finished && (yp.pl.vp != nil || yp.pl.live != nil || yp.pl.ap != nil)
+	case modeHongguo:
+		h := t.hg
+		if active && a.hg != nil {
+			h = a.hg
+		}
+		if h == nil || h.player == nil {
+			return false
+		}
+		hp := h.player
+		return !hp.paused && !hp.finished && (hp.pl.vp != nil || hp.pl.live != nil || hp.pl.ap != nil)
+	case modeRenren:
+		r := t.rr
+		if active && a.rr != nil {
+			r = a.rr
+		}
+		if r == nil || r.player == nil {
+			return false
+		}
+		rp := r.player
+		return !rp.paused && !rp.finished && (rp.pl.vp != nil || rp.pl.live != nil || rp.pl.ap != nil)
+	case modeTVBox:
+		tv := t.tv
+		if active && a.tv != nil {
+			tv = a.tv
+		}
+		if tv == nil || tv.player == nil {
+			return false
+		}
+		tp := tv.player
+		return !tp.paused && !tp.finished && (tp.pl.vp != nil || tp.pl.live != nil || tp.pl.ap != nil)
+	case modeLive:
+		l := t.ml
+		if active && a.ml != nil {
+			l = a.ml
+		}
+		if l == nil || l.modeSuspended {
+			return false
+		}
+		for _, cell := range l.cells {
+			if cell == nil || cell.paused {
+				continue
+			}
+			if (cell.pl.vp != nil && cell.pl.vp.Playing()) || (cell.pl.vp == nil && cell.pl.live != nil) {
+				return true
+			}
 		}
 		return false
 	case modeXimalaya:
-		return a.xm != nil && a.xm.player.active && !a.xm.player.paused && !a.xm.player.ended && a.xm.player.audio != nil
+		x := t.xm
+		if active && a.xm != nil {
+			x = a.xm
+		}
+		return x != nil && x.player.active && !x.player.paused && !x.player.ended && x.player.audio != nil
 	case modeFanqie:
-		return a.fq != nil && a.fq.tts.state.Active && !a.fq.tts.state.Paused
-	case modeLive:
-		return a.liveAnyCellPlaying()
+		f := t.fq
+		if active && a.fq != nil {
+			f = a.fq
+		}
+		return f != nil && f.tts.state.Active && !f.tts.state.Paused
 	default:
-		sp, ok := a.playback(t.mode)
-		return ok && !sp.paused && sp.vp != nil
+		if t.mode.isPlugin() {
+			p := t.plugin
+			if active {
+				if ap := a.activePlugin(); ap != nil {
+					p = ap
+				}
+			}
+			if p == nil || p.player == nil {
+				return false
+			}
+			pl := p.player
+			return !pl.paused && !pl.finished && (pl.pl.vp != nil || pl.pl.live != nil || pl.pl.ap != nil)
+		}
+		return false
 	}
 }
 
@@ -2329,6 +2574,11 @@ func (a *app) togglePinBrowserTab(id uint64) {
 	}
 	t := a.browser.tabs[idx]
 	t.pinned = !t.pinned
+	if t.pinned && t.groupID != 0 {
+		oldGroupID := t.groupID
+		t.groupID = 0
+		a.browserPruneEmptyGroup(oldGroupID)
+	}
 	a.browser.tabs = append(a.browser.tabs[:idx], a.browser.tabs[idx+1:]...)
 	insertAt := 0
 	for insertAt < len(a.browser.tabs) && a.browser.tabs[insertAt] != nil && a.browser.tabs[insertAt].pinned {
@@ -2345,18 +2595,8 @@ func (a *app) toggleMuteBrowserTab(id uint64) {
 	if t == nil {
 		return
 	}
-	if !t.muted {
-		t.muted = true
-		if t.id == a.browser.activeID {
-			t.savedMuted = a.muted
-			a.setVolume(a.volume, a.muted || t.muted)
-		}
-	} else {
-		t.muted = false
-		if t.id == a.browser.activeID {
-			a.setVolume(a.volume, t.savedMuted)
-		}
-	}
+	t.muted = !t.muted
+	a.browserApplyTabVolume(t)
 	a.redraw()
 }
 
@@ -2713,12 +2953,15 @@ func (a *app) browserHandleModeSwitch(next appMode, returning bool) bool {
 	cur.pluginID = nextPluginID
 	cur.customTitle = ""
 	cur.stage = modeMemory{}
+	cur.forward = nil
+	cur.sleeping = false
+	cur.lastActiveAt = a.clockNow()
 
 	a.browser.switching = true
 	a.browserMountTab(cur, returning)
 	a.browser.switching = false
 
-	a.setVolume(a.volume, a.muted || cur.muted)
+	a.browserApplyTabVolume(cur)
 	if a.win != nil {
 		a.win.SetTitle(tl(a.windowTitle()))
 	}
