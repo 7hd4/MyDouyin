@@ -555,3 +555,30 @@ func TestBrowserTabsOmniboxFromNewTabIsolatesSiblingSession(t *testing.T) {
 		t.Fatalf("expected isolated bili session for new tab: t1.bili=%p t2.bili=%p b1=%p", t1.bili, t2.bili, b1)
 	}
 }
+
+func TestBrowserTabsTopBarAlignmentAndSleepingTooltip(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.setBrowserMode(true)
+	t2 := a.openModeBrowserTab(modeBili, true)
+	t2.muted = true
+	t2.sleeping = true
+
+	tt := newTester(a)
+	tt.Frame()
+
+	wantY := float32(24.0)
+	for _, label := range []string{"全部标签页", "取消静音标签页", "关闭标签页", "新建标签页", "切换左侧竖向标签栏", "退出标签页模式"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("expected top bar control %q", label)
+		}
+		midY := r.Y + r.H/2
+		if diff := midY - wantY; diff < -0.1 || diff > 0.1 {
+			t.Fatalf("top bar control %q center Y = %v, want %v (rect=%+v)", label, midY, wantY, r)
+		}
+	}
+
+	if got := a.browserTabTooltip(t2, "MyBili"); got != "MyBili (休眠)" {
+		t.Fatalf("sleeping tab tooltip = %q, want %q", got, "MyBili (休眠)")
+	}
+}
