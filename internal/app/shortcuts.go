@@ -1170,6 +1170,18 @@ var xmVideoOnlyActs = map[keyActionID]bool{
 	actClear: true, actFullscreen: true, actTheater: true, actRotateVideo: true, actResetRotation: true, actMirrorH: true, actMirrorV: true,
 }
 
+// clearHeldPlayerKey drops the app-side state of a held player shortcut when
+// the window loses focus. mygo clears its own key state on blur, so waiting for
+// a later KeyUp here can leave → boost active forever.
+func (a *app) clearHeldPlayerKey() {
+	boosted := a.fwd.boosted
+	a.fwd = forward{}
+	if boosted {
+		a.applyRate()
+		a.redraw()
+	}
+}
+
 // playerKeys registers the keys of the player showing unless blocked, as by
 // a dialog or a text field, and ends a held → once it is let go of. In 小窗
 // (pip) it registers pipActs alone.

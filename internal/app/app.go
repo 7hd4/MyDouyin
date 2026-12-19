@@ -6822,6 +6822,9 @@ func Run() error {
 		}
 		a.win.OnResize(windowChanged)
 		a.win.OnMove(windowChanged)
+		// mygo clears native key state on blur, so clear app-owned held player
+		// shortcuts at the same boundary instead of waiting for a missing KeyUp.
+		a.win.OnBlur(a.clearHeldPlayerKey)
 		// Leaving the window, the user may look for what was watched on the phone.
 		a.win.OnBlur(a.sendWatchedNow)
 		// 切走窗口时 (#220): Windows reports no app going inactive, so the
