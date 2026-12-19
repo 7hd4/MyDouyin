@@ -106,6 +106,8 @@ final class AppStore {
     /// The tab each mode opens on until one is picked this session (#1112); a mode without one opens
     /// on its first tab.
     private(set) var launchChannels: [ModeID: String]
+    /// The live player's layout as last chosen; one room until then (#1111).
+    private(set) var liveGridLayout: LiveGridLayout
     private let defaults: UserDefaults
 
     var settings = AppSettings() {
@@ -143,6 +145,7 @@ final class AppStore {
         launchMode = defaults.string(forKey: LocalSettingsKey.launchMode).map(ModeID.init(rawValue:)) ?? .douyin
         let savedChannels = defaults.dictionary(forKey: LocalSettingsKey.launchChannels) as? [String: String] ?? [:]
         launchChannels = Dictionary(uniqueKeysWithValues: savedChannels.map { (ModeID(rawValue: $0.key), $0.value) })
+        liveGridLayout = defaults.string(forKey: LocalSettingsKey.liveGridLayout).flatMap(LiveGridLayout.init(rawValue:)) ?? .single
         settings = Self.loadLocalSettings(over: AppSettings(), defaults: defaults)
         activeMode = launchMode
         rememberedModes[launchMode.group] = launchMode
@@ -679,6 +682,7 @@ final class AppStore {
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
         static let launchMode = "MyDouyin.local.launchMode"
         static let launchChannels = "MyDouyin.local.launchChannels"
+        static let liveGridLayout = "MyDouyin.local.liveGridLayout"
     }
 
     /// The settings only the iOS app has; the core knows nothing of them.
@@ -807,6 +811,21 @@ final class AppStore {
             forKey: LocalSettingsKey.launchChannels
         )
         NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    }
+
+    func setLiveGridLayout(_ layout: LiveGridLayout) {
+        liveGridLayout = layout
+        defaults.set(layout.rawValue, forKey: LocalSettingsKey.liveGridLayout)
+    }
+
+    /// Follows the live room a pasted link, share text or room number names (POST /api/v1/live/follows).
+    /// `added` is false when it was already followed.
+    func followLive(input: String) async throws -> (card: MediaCard, added: Bool) {
+        guard let coreClient, let coreRepository else {
+            throw AppStoreError.coreUnavailable("内核还没启动，稍后再试")
+        }
+        let result = try await coreClient.followLive(input: input)
+        return (coreRepository.card(result.card), result.added)
     }
 
     func toggleHongguoLayout() {

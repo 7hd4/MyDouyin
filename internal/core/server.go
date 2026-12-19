@@ -87,6 +87,7 @@ func (c *Core) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/subtitle", c.subtitle)
 	mux.HandleFunc("GET /api/v1/danmaku/ws", c.liveDanmaku)
 	mode("POST /api/v1/live/comment", c.liveComment)
+	mode("POST /api/v1/live/follows", c.liveFollow)
 	h("GET /api/v1/downloads", c.listDownloads)
 	h("POST /api/v1/downloads", c.addDownload)
 	h("POST /api/v1/downloads/{jobId}/cancel", c.cancelDownloadJob)

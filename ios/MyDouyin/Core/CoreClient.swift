@@ -338,6 +338,10 @@ final class CoreClient: Sendable {
         try await send("POST", ["fanqie", "audio", "stream"], body: request)
     }
 
+    func followLive(input: String) async throws -> CoreLiveFollowResult {
+        try await send("POST", ["live", "follows"], body: CoreLiveFollowRequest(input: input))
+    }
+
     func deleteHongguoReservation(itemId: String, seriesId: String, online: Bool) async throws {
         try await send("DELETE", ["hongguo", "reservations"], query: [
             "itemId": itemId, "seriesId": seriesId, "online": online ? "true" : "false",

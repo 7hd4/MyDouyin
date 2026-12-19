@@ -178,6 +178,8 @@ final class BrowseViewController: UIViewController {
         case loading
         case loadingMore
         case empty(String)
+        /// MyLive's followed rooms are empty or offline: how to add one (#1111).
+        case noLiveRooms
         case failed(message: String, action: CoreErrorAction)
     }
 
@@ -687,8 +689,8 @@ final class BrowseViewController: UIViewController {
         switch store.activeMode {
         case .live:
             browseQuickActionButton.isHidden = false
-            browseQuickActionButton.configure(symbolName: "square.grid.2x2", title: "2×2")
-            browseQuickActionButton.accessibilityLabel = "开启 2×2 多宫格同播"
+            browseQuickActionButton.configure(symbolName: "plus", title: "添加")
+            browseQuickActionButton.accessibilityLabel = "添加主播或开启多宫格同播"
         default:
             browseQuickActionButton.isHidden = true
         }
@@ -1675,7 +1677,9 @@ final class BrowseViewController: UIViewController {
         if let error = state.error {
             result.append(.status(Self.failure(error)))
         } else if !hasCards {
-            result.append(.status(state.isLoading ? .loading : .empty("这里还没有内容")))
+            let followedLive = mode == .live && !["rec_bili", "rec_dy"].contains(channel.id)
+            let empty: BrowseStatus = followedLive ? .noLiveRooms : .empty("这里还没有内容")
+            result.append(.status(state.isLoading ? .loading : empty))
         } else if state.isLoading || state.hasMore {
             result.append(.status(.loadingMore))
         }
@@ -1807,8 +1811,9 @@ final class BrowseViewController: UIViewController {
         }
 
         if channel.kind == .live {
+            let hasRooms = !items.isEmpty
             appendHero(limit: 3)
-            result.append(.multiLiveCallout)
+            if hasRooms { result.append(.multiLiveCallout) }
             appendShelves()
             if !items.isEmpty {
                 result.append(.liveGrid(title: "全部直播间", items: items))
@@ -1872,8 +1877,9 @@ final class BrowseViewController: UIViewController {
             }
 
         case .liveHub:
+            let hasRooms = !items.isEmpty
             appendHero(limit: 4)
-            result.append(.multiLiveCallout)
+            if hasRooms { result.append(.multiLiveCallout) }
             appendShelves()
             if !items.isEmpty {
                 result.append(.liveGrid(title: "全部直播间", items: items))
@@ -2014,7 +2020,7 @@ final class BrowseViewController: UIViewController {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         switch store.activeMode {
         case .live:
-            didTapMultiLive()
+            presentLiveActions()
         default:
             break
         }
@@ -2024,6 +2030,62 @@ final class BrowseViewController: UIViewController {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         store.toggleHongguoLayout()
         reloadFeedContent(scrollToTop: false)
+    }
+
+    /// MyLive's header button: add a room by its link, or watch several at once.
+    private func presentLiveActions() {
+        let sheet = UIAlertController(title: "聚合直播", message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "粘贴链接添加主播", style: .default) { [weak self] _ in
+            self?.presentAddLiveRoom()
+        })
+        sheet.addAction(UIAlertAction(title: "多宫格同播（2×2）", style: .default) { [weak self] _ in
+            self?.didTapMultiLive()
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = browseQuickActionButton
+        sheet.popoverPresentationController?.sourceRect = browseQuickActionButton.bounds
+        present(sheet, animated: true)
+    }
+
+    /// Follows the room a pasted link, share text or room number names, as the desktop's
+    /// 添加直播间 does (#1111).
+    private func presentAddLiveRoom() {
+        let alert = UIAlertController(
+            title: "添加主播",
+            message: "粘贴虎牙、斗鱼、B 站、抖音、Twitch 的直播间链接、分享口令或房间号（如 hy:660000）",
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.placeholder = "直播间链接或房间号"
+            field.clearButtonMode = .whileEditing
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .none
+        }
+        let submit = { [weak self, weak alert] (watch: Bool) in
+            let input = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let self, !input.isEmpty else { return }
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let (card, added) = try await self.store.followLive(input: input)
+                    let name = card.author.isEmpty ? card.title : card.author
+                    ToastPresenter.show(added ? "已关注 \(name)" : "\(name) 已在关注列表", in: self)
+                    self.loadChannels(for: .live)
+                    if let key = self.currentFeedKey, key.mode == .live {
+                        self.loadFeed(key, reset: true)
+                    }
+                    if watch {
+                        self.router.openLongPlayer(card: card, episodeIndex: 0, multiLive: false, from: self)
+                    }
+                } catch {
+                    ToastPresenter.show("添加失败：\(error.localizedDescription)", in: self)
+                }
+            }
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "添加并观看", style: .default) { _ in submit(true) })
+        alert.addAction(UIAlertAction(title: "添加", style: .default) { _ in submit(false) })
+        present(alert, animated: true)
     }
 
     /// Opens the 2×2 grid on the first live room on screen.
@@ -2273,7 +2335,11 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 for: indexPath
             ) as? BrowseStatusCell else { return UICollectionViewCell() }
             cell.statusView.configure(status: status, accent: Theme.accent(for: store.activeMode)) { [weak self] action in
-                self?.performStatusAction(action)
+                if case .noLiveRooms = status {
+                    self?.presentAddLiveRoom()
+                } else {
+                    self?.performStatusAction(action)
+                }
             }
             return cell
 
@@ -3636,6 +3702,12 @@ private final class BrowseStatusView: UIView {
             (spinning, message) = (true, "")
         case .empty(let text):
             (spinning, message, action, actionTitle) = (false, text, .retry, "刷新")
+        case .noLiveRooms:
+            (spinning, message, actionTitle) = (
+                false,
+                "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音的直播间链接或房间号来关注，或到「B站热门」「抖音热门」逛逛",
+                "粘贴链接添加主播"
+            )
         case .failed(let text, let failureAction):
             (spinning, message, action) = (false, text, failureAction)
             switch failureAction {

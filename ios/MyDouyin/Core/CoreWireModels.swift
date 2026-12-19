@@ -405,6 +405,17 @@ struct CoreCommentLikeResult: Codable, Sendable, Hashable {
     @Lenient var liked: Bool = false
 }
 
+/// POST /api/v1/live/follows: a room link, share text or room number to follow (#1111).
+struct CoreLiveFollowRequest: Codable, Sendable, Hashable {
+    var input: String
+}
+
+/// The room followed; `added` is false when it already was.
+struct CoreLiveFollowResult: Codable, Sendable, Hashable {
+    var card: CoreMediaCard
+    @Lenient var added: Bool = false
+}
+
 /// GET /api/v1/modes/{mode}/emotes: the comment emote panel's tabs.
 struct CoreEmotePanel: Codable, Sendable, Hashable {
     @Lenient var packages: [CoreEmotePackage] = []

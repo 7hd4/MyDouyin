@@ -312,6 +312,33 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertEqual(AppStore(repository: MockMediaRepository.shared, defaults: defaults).launchChannels[.hongguo], nil)
     }
 
+    // MARK: - MyLive (#1111)
+
+    @MainActor
+    func testLiveFollowsAPastedLinkAndOpensOnOneRoom() async throws {
+        let suite = "MyDouyinTests.live.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = try makeClient()
+        MockURLProtocol.route("/api/v1/live/follows", 200, Data(#"{"card":{"source":"live","id":"huya:660000","author":"TheShy","isLive":true},"added":true}"#.utf8))
+        let store = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        store.attachCore(state: .stopped, client: client, repository: CoreMediaRepository(client: client))
+
+        let (card, added) = try await store.followLive(input: "https://www.huya.com/660000")
+        XCTAssertTrue(added)
+        XCTAssertEqual(card.id, "huya:660000")
+        XCTAssertEqual(card.author, "TheShy")
+        XCTAssertTrue(card.isLive)
+        let sent = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/live/follows").first)
+        XCTAssertEqual(sent.request.httpMethod, "POST")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: sent.body) as? [String: Any])
+        XCTAssertEqual(body["input"] as? String, "https://www.huya.com/660000")
+
+        XCTAssertEqual(store.liveGridLayout, .single, "a room opens on its own, not in a 2×2 grid")
+        store.setLiveGridLayout(.quad)
+        XCTAssertEqual(AppStore(repository: MockMediaRepository.shared, defaults: defaults).liveGridLayout, .quad, "a layout picked in the player is kept")
+    }
+
     // MARK: - Helpers
 
     override func tearDown() {
