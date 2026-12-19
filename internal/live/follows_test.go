@@ -257,6 +257,27 @@ func TestFollowStoreAtomicPersistenceAndBackupCompatibility(t *testing.T) {
 	}
 }
 
+func TestYouTubeFollowRejectsBroadcastIDs(t *testing.T) {
+	const video = "XyZ_12-aBcD"
+	if SameRoomID(PlatformYouTube, video, "xyZ_12-aBcD") {
+		t.Fatal("video IDs are case-sensitive")
+	}
+	st, err := NewFollowStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.Add(Channel{Platform: PlatformYouTube, RoomID: video}); err == nil {
+		t.Fatal("saved a broadcast as a channel")
+	}
+	ch, _, err := st.Add(Channel{Platform: PlatformYouTube, RoomID: "@channel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.Update(ch.ID, func(c *Channel) { c.RoomID = video }); err == nil || st.List()[0].RoomID != ch.RoomID {
+		t.Fatal("update replaced a channel with a broadcast")
+	}
+}
+
 func TestYouTubeChannelIdentityAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "follows.json")
 	st, err := NewFollowStore(path)
@@ -269,7 +290,7 @@ func TestYouTubeChannelIdentityAndPersistence(t *testing.T) {
 		same        bool
 	}{
 		{PlatformYouTube, "UCabcdefghijklmnopqrstuv", "UCAbcdefghijklmnopqrstuv", false},
-		{PlatformYouTube, "XyZ_12-aBcD", "xyZ_12-aBcD", false},
+		{PlatformYouTube, "UC123456789012345678901a", "UC123456789012345678901A", false},
 		{PlatformYouTube, "@MyChannel", "@mychannel", true},
 	} {
 		if SameRoomID(tc.platform, tc.id, tc.variant) != tc.same {
@@ -302,6 +323,7 @@ func TestYouTubeChannelIdentityAndPersistence(t *testing.T) {
 		{"platform":"youtube","room_id":"@OtherName"},
 		{"platform":"youtube","roomId":"@othername"},
 		{"platform":"youtube","roomId":"@mychannel"},
+		{"platform":"youtube","roomId":"XyZ_12-aBcD"},
 		{"platform":"youtube","roomId":"/shorts/123"}
 	]`))
 	if err != nil || res.Added != 1 || res.Skipped != 2 || res.ToAdd[0].RoomID != "@OtherName" || res.ToAdd[0].URL != "https://www.youtube.com/@OtherName/live" {

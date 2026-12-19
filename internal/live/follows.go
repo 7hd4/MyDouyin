@@ -295,6 +295,9 @@ func followTarget(platform Platform, roomID, rawURL string) (string, string, err
 		if !parsed.OK {
 			return "", "", errFromParsedInput(parsed)
 		}
+		if parsed.VideoID != "" {
+			return "", "", errors.New("live: YouTube 订阅需要频道 ID 或 @用户名")
+		}
 		return parsed.RoomID, parsed.URL, nil
 	}
 	if rawURL == "" && IsLivePlatform(platform) && roomID != "" {
@@ -704,6 +707,13 @@ func (st *FollowStore) Update(id string, fn func(*Channel)) (Channel, bool, erro
 			next := prev
 			fn(&next)
 			next.ID = prev.ID
+			if next.Platform == PlatformYouTube {
+				var err error
+				next.RoomID, next.URL, err = followTarget(next.Platform, next.RoomID, next.URL)
+				if err != nil {
+					return Channel{}, false, err
+				}
+			}
 			st.channels[i] = next
 			if err := st.saveLocked(); err != nil {
 				st.channels[i] = prev
