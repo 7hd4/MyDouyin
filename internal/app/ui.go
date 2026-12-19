@@ -475,6 +475,10 @@ func (a *app) view(c *ui.Context) {
 	a.syncAwake()
 	a.syncNowPlaying()
 	a.syncVideoMute()
+	if a.browser.on {
+		a.browserTickBackgroundTabs(a.clockNow())
+		a.browserApplyPendingActiveContext()
+	}
 	t.Accent, t.AccentText = pal.accent, white
 	t.Inverse, t.InverseText = onOff(pal.dark, white, ui.Hex("#11141e")), onOff(pal.dark, ui.Hex("#11141e"), white) // toasts': by default the text is the Background, clear here
 	t.Selection = pal.accent.Alpha(0.35)
@@ -505,7 +509,7 @@ func (a *app) view(c *ui.Context) {
 	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
 	pluginInputFocused := a.mode.isPlugin() && a.activePlugin() != nil && a.activePlugin().inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
+	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen
 	pageSearch := c.Focused(a.searchBox) || hgSearchFocused || biliSearchFocused || ytSearchFocused ||
 		rrInputFocused && c.Focused(a.rr.searchBox) || tvInputFocused && c.Focused(a.tv.searchBox) ||
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
@@ -3992,6 +3996,24 @@ func (a *app) stepZoom(d int) {
 	a.setUIScale(z)
 }
 
+func (a *app) onMacCloseMenu(w *mygo.Window) bool {
+	return a.onMacCloseMenuWith(w, func(win *mygo.Window) {
+		if win != nil {
+			win.Close()
+		}
+	})
+}
+
+func (a *app) onMacCloseMenuWith(w *mygo.Window, closeWin func(*mygo.Window)) bool {
+	if a.browserHandleCloseShortcut(w) {
+		return true
+	}
+	if closeWin != nil {
+		closeWin(w)
+	}
+	return false
+}
+
 // installZoomMenu makes the zoom items of macOS's 显示 menu step 界面大小.
 // The default menu's items zoom web pages only and do nothing here, yet
 // take ⌘= ⌘- ⌘0 before the view sees them. Elsewhere there is no menu and
@@ -4005,7 +4027,13 @@ func (a *app) installZoomMenu() {
 	}
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu},
-		{Role: mygo.RoleFileMenu},
+		{Role: mygo.RoleFileMenu, Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleClose, Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+				a.post(func() {
+					a.onMacCloseMenu(w)
+				})
+			}},
+		}},
 		{Role: mygo.RoleEditMenu},
 		{Role: mygo.RoleViewMenu, Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleToggleDevTools},
