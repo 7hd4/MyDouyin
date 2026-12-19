@@ -40,6 +40,8 @@ internal data class OverlayAppearance(
     val statusBarHidden: Boolean = false,
     val controlsAlpha: Float = 1f,
     val progressColor: ProgressColor = ProgressColor.WHITE,
+    /** 自动隐藏控制栏 (#1118), see [autoHidesControls]. */
+    val autoHideControls: Boolean = false,
 ) {
     val isDefault: Boolean get() = this == OverlayAppearance()
 
@@ -94,6 +96,7 @@ internal class PhoneOverlayPrefs(private val prefs: SharedPreferences) {
             .putBoolean(KEY_STATUS_BAR_HIDDEN, next.statusBarHidden)
             .putFloat(KEY_CONTROLS_ALPHA, next.controlsAlpha)
             .putString(KEY_PROGRESS_COLOR, next.progressColor.name)
+            .putBoolean(KEY_AUTO_HIDE, next.autoHideControls)
             .apply()
     }
 
@@ -121,6 +124,7 @@ internal class PhoneOverlayPrefs(private val prefs: SharedPreferences) {
         statusBarHidden = prefs.getBoolean(KEY_STATUS_BAR_HIDDEN, false),
         controlsAlpha = prefs.getFloat(KEY_CONTROLS_ALPHA, 1f),
         progressColor = ProgressColor.entries.firstOrNull { it.name == prefs.getString(KEY_PROGRESS_COLOR, null) } ?: ProgressColor.WHITE,
+        autoHideControls = prefs.getBoolean(KEY_AUTO_HIDE, false),
     ).normalized()
 
     private fun readGestures() = QuadrantGestures(
@@ -141,6 +145,7 @@ internal class PhoneOverlayPrefs(private val prefs: SharedPreferences) {
         const val KEY_STATUS_BAR_HIDDEN = "overlay.statusBarHidden"
         const val KEY_CONTROLS_ALPHA = "overlay.controlsAlpha"
         const val KEY_PROGRESS_COLOR = "overlay.progressColor"
+        const val KEY_AUTO_HIDE = "overlay.autoHideControls"
         const val KEY_GESTURES_ON = "quadrant.enabled"
 
         fun slotKey(slot: GestureSlot) = "quadrant.${slot.quadrant.name}.${slot.gesture.name}"

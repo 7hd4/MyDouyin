@@ -404,8 +404,10 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     val look = overlay.appearance
     FeedOnScreenEffect(overlay, onTop = if (host.embedded) vm.remote is RemoteState.Browse else vm.remote is RemoteState.ShortFeed)
     val stageBounds = remember { PlacedBounds() }
+    var touches by remember { mutableIntStateOf(0) }
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black).onPlaced { stageBounds.coords = it }.then(slots.wheel { scrubMs != null })
+        Modifier.fillMaxSize().background(Color.Black).onPlaced { stageBounds.coords = it }.onEveryTouch { touches++ }
+            .then(slots.wheel { scrubMs != null })
             .then(
                 if (!gestures) Modifier else Modifier.feedEdgeGestures(
                     onPinch = { out ->
@@ -526,6 +528,12 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         hearts.toList().forEach { burst -> key(burst.id) { HeartBurstView(burst) { hearts.remove(burst) } } }
 
         val chrome = !clean && !controlsHidden && !drawer && !options && !listening && !inPip
+        // 自动隐藏控制栏 (#1118): a tap brings them back; pausing, scrubbing or a sheet keeps them.
+        val autoHide = !douyinLandscape && autoHidesControls(look.autoHideControls, session)
+        AutoHideControlsEffect(
+            running = autoHide && chrome && pb.isPlaying && scrubMs == null,
+            restart = if (autoHide) touches to session?.sessionId else null,
+        ) { hidden = true }
         if (douyinLandscape && chrome) {
             LandscapePlayPauseKey(paused = userPaused || !pb.isPlaying && pb.player?.playWhenReady == false, ::playPause, Modifier.align(Alignment.Center))
         } else if (userPaused && !listening && !inPip) {

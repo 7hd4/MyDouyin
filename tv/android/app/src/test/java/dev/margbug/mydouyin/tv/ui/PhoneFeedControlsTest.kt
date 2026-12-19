@@ -1,0 +1,161 @@
+package dev.margbug.mydouyin.tv.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import dev.margbug.mydouyin.tv.core.CoreJson
+import dev.margbug.mydouyin.tv.core.Episode
+import dev.margbug.mydouyin.tv.core.FeedPage
+import dev.margbug.mydouyin.tv.core.MediaCard
+import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.PlayRequest
+import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.ui.phone.CONTROLS_HIDE_AFTER_MS
+import dev.margbug.mydouyin.tv.ui.phone.PhoneOverlaySettingsPage
+import kotlinx.serialization.encodeToString
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The phone 红果 刷剧 feed's controls: 自动隐藏控制栏 (#1118). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w390dp-h844dp-port-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PhoneFeedControlsTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val core = PhoneTestCore(compose)
+    private val vms = mutableListOf<AppViewModel>()
+    private val drama = MediaCard(Mode.HONGGUO, "1001", "短剧甲", isVertical = true, totalEpisodes = 2)
+
+    @Before fun start() {
+        core.start()
+        core.route = { req, body ->
+            when (req.requestUrl!!.encodedPath) {
+                "/api/v1/modes/hongguo/channels" -> PhoneTestCore.json("""{"channels":[{"id":"recommend","title":"刷剧","kind":"short_feed"}]}""")
+                "/api/v1/modes/hongguo/feed" -> PhoneTestCore.json(CoreJson.encodeToString(FeedPage(items = listOf(drama))))
+                "/api/v1/play" -> {
+                    val r = CoreJson.decodeFromString<PlayRequest>(body)
+                    val session = PlaySession(
+                        sessionId = "s-${r.episodeIndex}", source = r.source, id = r.id, title = drama.title,
+                        streamUrl = core.server.url("/video.mp4").toString(), isVertical = true, durationSec = 60,
+                        episodes = List(2) { Episode(index = it, id = "ep$it", title = "第${it + 1}集") },
+                        currentEpisodeIndex = r.episodeIndex,
+                    )
+                    PhoneTestCore.json(CoreJson.encodeToString(session))
+                }
+                "/video.mp4" -> PhoneTestCore.json("", 404)
+                else -> null
+            }
+        }
+    }
+
+    @After fun stop() {
+        compose.runOnIdle { vms.forEach { it.playback.close() } }
+        core.stop()
+    }
+
+    /** 刷剧 playing, with the stream's own failure settled so only the test says whether it plays. */
+    private fun bingeFeed(setup: (AppViewModel) -> Unit = {}): AppViewModel {
+        val vm = core.readyVm(Mode.HONGGUO).also { vms += it }
+        setup(vm)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        core.await { vm.playback.session?.id == drama.id }
+        compose.runOnIdle { vm.playback.onFirstFrameRendered() }
+        compose.waitForIdle()
+        playing(vm, true)
+        return vm
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun playing(vm: AppViewModel, on: Boolean) = compose.runOnIdle {
+        val field = PlaybackController::class.java.getDeclaredField("isPlaying\$delegate").apply { isAccessible = true }
+        (field.get(vm.playback) as MutableState<Boolean>).value = on
+    }
+
+    private fun advance(ms: Long) {
+        compose.mainClock.advanceTimeBy(ms)
+        compose.waitForIdle()
+    }
+
+    private fun controlsShown() = compose.onAllNodes(hasText("播放设置")).fetchSemanticsNodes().isNotEmpty()
+
+    // ------------------------------------------------------------------ 自动隐藏控制栏 (#1118)
+
+    @Test fun theSwitchLivesInOverlaySettings() {
+        val vm = core.readyVm(Mode.HONGGUO).also { vms += it }
+        compose.setContent { PhoneOverlaySettingsPage(vm, onBack = {}, openPicker = {}) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("自动隐藏控制栏"))
+        compose.onNodeWithText("自动隐藏控制栏").performClick()
+        compose.runOnIdle { assertTrue(vm.phoneOverlay.appearance.autoHideControls) }
+    }
+
+    @Test fun controlsStayWithAutoHideOff() {
+        bingeFeed()
+        advance(CONTROLS_HIDE_AFTER_MS * 2)
+        assertTrue("off by default: the controls stay", controlsShown())
+    }
+
+    @Test fun controlsHideAfterTwoAndAHalfSecondsAndATouchRestartsTheCount() {
+        val vm = bingeFeed { it.phoneOverlay.updateAppearance { a -> a.copy(autoHideControls = true) } }
+        advance(2_000)
+        assertTrue(controlsShown())
+        // A finger landing anywhere, here one lifted off without a tap, counts the 2.5 s again.
+        compose.onRoot().performTouchInput {
+            down(center)
+            cancel()
+        }
+        advance(2_000)
+        assertTrue("4 s in, but only 2 s since the touch", controlsShown())
+        advance(700)
+        assertTrue("2.7 s after the touch they go", !controlsShown())
+        compose.onNodeWithText("设置").assertDoesNotExist()
+
+        // The tap that shows the controls (双击暂停, the default) brings them back, with the dock.
+        compose.onRoot().performTouchInput { click(center) }
+        advance(400)
+        assertTrue(controlsShown())
+        compose.onNodeWithText("设置").assertIsDisplayed()
+        assertTrue("the tap did not pause", vm.playback.isPlaying)
+    }
+
+    @Test fun pausedScrubbingOrUnderASheetTheControlsStay() {
+        val vm = bingeFeed { it.phoneOverlay.updateAppearance { a -> a.copy(autoHideControls = true) } }
+        playing(vm, false)
+        advance(CONTROLS_HIDE_AFTER_MS + 1_000)
+        assertTrue("paused, they stay", controlsShown())
+
+        playing(vm, true)
+        val bar = compose.onNodeWithContentDescription("播放进度")
+        bar.performTouchInput { down(centerLeft) }
+        advance(CONTROLS_HIDE_AFTER_MS + 1_000)
+        assertTrue("held on the progress bar, they stay", controlsShown())
+        bar.performTouchInput { up() }
+
+        compose.onNodeWithText("播放设置").performClick()
+        advance(CONTROLS_HIDE_AFTER_MS + 1_000)
+        compose.onNodeWithText("1.5×").assertIsDisplayed()
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        compose.waitForIdle()
+        assertTrue("back from the sheet, they are still there", controlsShown())
+        advance(CONTROLS_HIDE_AFTER_MS + 200)
+        assertTrue("and go 2.5 s later", !controlsShown())
+    }
+}

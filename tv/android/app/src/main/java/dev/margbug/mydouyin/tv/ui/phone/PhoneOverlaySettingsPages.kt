@@ -126,6 +126,14 @@ internal fun PhoneOverlaySettingsPage(vm: AppViewModel, onBack: () -> Unit, open
                 SettingsValueRow(PhoneIcons.Sliders, "进度条颜色", a.progressColor.label) { openPicker(progressColorPicker(prefs)) }
             }
         }
+        item(key = "autoHide") {
+            PhoneSectionGroup(title = "播放控制栏") {
+                SettingsSwitchRow(
+                    PhoneIcons.Timer, "自动隐藏控制栏", a.autoHideControls,
+                    subtitle = "红果等轻触可呼出控制栏的视频，无操作 2.5 秒后收起；暂停、拖动进度或打开面板时保持显示",
+                ) { on -> set { it.copy(autoHideControls = on) } }
+            }
+        }
         item(key = "reset") {
             Column {
                 PhoneSecondaryButton("恢复默认", { prefs.resetAppearance() }, Modifier.fillMaxWidth().alpha(if (a.isDefault) 0.45f else 1f))
