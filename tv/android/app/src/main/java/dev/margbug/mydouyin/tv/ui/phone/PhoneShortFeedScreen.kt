@@ -60,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -73,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -220,6 +222,13 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
         if (onTop && first != null) vm.startEmbeddedShortFeed(feedKey, cards, owner)
     }
     DisposableEffect(owner) { onDispose { vm.stopEmbeddedShortFeed(owner) } }
+    // With the header hidden by 界面显隐与防烧屏, the first back brings it back instead of leaving (#1032).
+    val overlay = vm.phoneOverlay
+    BackHandler(enabled = onTop && overlay.appearance.topBar != OverlayTopBar.SHOW && !overlay.topPeek) {
+        overlay.topPeek = true
+        vm.showToast("已临时显示顶部栏，可在设置中恢复默认")
+    }
+    DisposableEffect(overlay) { onDispose { overlay.topPeek = false } }
 
     var phase by remember(feedKey) { mutableStateOf(ShortPhase.FEED_PLAYING) }
     var drawerTab by remember(feedKey) { mutableStateOf(ShortDrawerTab.COMMENTS) }
@@ -390,8 +399,11 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         )
     }
 
+    val overlay = vm.phoneOverlay
+    val look = overlay.appearance
+    val stageBounds = remember { PlacedBounds() }
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black).then(slots.wheel { scrubMs != null })
+        Modifier.fillMaxSize().background(Color.Black).onPlaced { stageBounds.coords = it }.then(slots.wheel { scrubMs != null })
             .then(
                 if (!gestures) Modifier else Modifier.feedEdgeGestures(
                     onPinch = { out ->
@@ -468,13 +480,36 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             pb.togglePlayPause()
             userPaused = pausing
         }
+        fun likeAt(at: Offset) {
+            hearts += HeartBurst(System.nanoTime(), at, listOf(-14f, -6f, 6f, 14f).random())
+            val actions = pb.session?.actions
+            if (actions?.canLike == true && !actions.liked) vm.interact(InteractAction.LIKE)
+        }
+        // 四象限自定义手势 (#1032): what a bound double tap or hold runs.
+        val quadrantActions = QuadrantActions(
+            like = ::likeAt,
+            comments = { host.openDrawer(ShortDrawerTab.COMMENTS) },
+            collect = vm::collectFromPlayer,
+            share = host.openOptions,
+            creator = { openCreator?.invoke() ?: vm.showToast("这条内容没有作者主页") },
+            clean = { setClean(!clean) },
+            playPause = ::playPause,
+            step = host.step,
+        )
+        // A hold on the rail is a hold on the quadrant of the picture under it.
+        fun railHold(window: Offset) {
+            val at = stageBounds.fromWindow(window)
+            val action = at?.let { overlay.gestures.resolve(QuadrantGesture.LONG_PRESS, it, stageBounds.size) } ?: GestureAction.DEFAULT
+            if (!quadrantActions.run(action, at ?: Offset.Zero)) pb.boost(true)
+        }
         if (gestures) {
             StageGestures(
                 vm, live,
                 onPause = ::playPause,
                 tapTogglesControls = douyinLandscape,
                 onToggleControls = { if (douyinLandscape && !clean) landscapeInfo = !landscapeInfo else toggleControls() },
-                onHeart = { hearts += it },
+                onLike = ::likeAt,
+                quadrant = quadrantActions,
                 onSeek = ::seekTo,
                 onStep = host.step,
                 stepsFrom = { at -> at.y >= stepBandPx },
@@ -558,6 +593,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     scrubMs = target
                 },
                 onSeek = ::seekTo,
+                look = look,
+                onRailHold = ::railHold,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(
                     bottom = if (host.embedded && session.source == Mode.HONGGUO && !fullScreenButton) PhoneDockBottomClearance else 0.dp,
                 ),
@@ -583,7 +620,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         if (!host.embedded) {
             TouchPlayerHeader(
                 pb, "", (chrome || session == null || listening) && !inPip,
-                Modifier.align(Alignment.TopCenter),
+                // Its 返回 is the way out, so 界面显隐与防烧屏 fades it but never hides it (#1032).
+                Modifier.align(Alignment.TopCenter).alpha(look.topAlpha),
                 autoLandscape = session?.isDouyinShortVideo != true || vm.douyinAutoLandscape,
                 orientationPref = vm.touchOrientation,
                 onFullScreen = { setClean(true) },
@@ -687,9 +725,9 @@ private fun rememberShortProgress(pb: PlaybackController, sessionId: String?, re
 
 /**
  * Taps follow [shortFeedTap] (a single tap waits out the double-tap window, as iOS's 280ms debounce); a like
- * puts a heart where the finger was, a hold plays at 2× until release. Vertical swipes step the feed and a
- * horizontal drag seeks, or goes to [onSideways] above the bottom quarter, all in [TouchStageGestures], which
- * claims the first axis past slop.
+ * puts a heart where the finger was, a hold plays at 2× until release. With 四象限自定义手势 on, a double tap or
+ * hold runs what its quadrant is bound to instead (#1032). Vertical swipes step the feed and a horizontal drag seeks,
+ * or goes to [onSideways] above the bottom quarter, all in [TouchStageGestures], which claims the first axis past slop.
  */
 @Composable
 private fun StageGestures(
@@ -699,7 +737,8 @@ private fun StageGestures(
     /** Whether a single tap shows or hides the controls rather than pausing: Douyin in landscape (#1080). */
     tapTogglesControls: Boolean,
     onToggleControls: () -> Unit,
-    onHeart: (HeartBurst) -> Unit,
+    onLike: (Offset) -> Unit,
+    quadrant: QuadrantActions,
     onSeek: (Long) -> Unit,
     onStep: (Int) -> Unit,
     stepsFrom: (Offset) -> Boolean,
@@ -712,7 +751,9 @@ private fun StageGestures(
     val haptics = LocalHapticFeedback.current
     val pause by rememberUpdatedState(onPause)
     val toggleControls by rememberUpdatedState(onToggleControls)
-    val heart by rememberUpdatedState(onHeart)
+    val like by rememberUpdatedState(onLike)
+    val bound by rememberUpdatedState(quadrant)
+    val gestures by rememberUpdatedState(vm.phoneOverlay.gestures)
     val tapToPause by rememberUpdatedState(vm.settings.tapToPause)
     val singleTapToggles by rememberUpdatedState(tapTogglesControls)
     val sessionId = pb.session?.sessionId
@@ -720,15 +761,13 @@ private fun StageGestures(
         modifier.pointerInput(pb, sessionId, live) {
             var boosted = false
             fun tapped(double: Boolean, at: Offset) {
+                if (double && bound.run(gestures.resolve(QuadrantGesture.DOUBLE_TAP, at, size), at)) return
                 val actions = pb.session?.actions
                 val action = if (!double && singleTapToggles) StageTap.TOGGLE_CONTROLS else shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true)
                 when (action) {
                     StageTap.PLAY_PAUSE -> pause()
                     StageTap.TOGGLE_CONTROLS -> toggleControls()
-                    StageTap.LIKE -> {
-                        heart(HeartBurst(System.nanoTime(), at, listOf(-14f, -6f, 6f, 14f).random()))
-                        if (actions?.canLike == true && !actions.liked) vm.interact(InteractAction.LIKE)
-                    }
+                    StageTap.LIKE -> like(at)
                     StageTap.SEEK, StageTap.NONE -> Unit
                 }
             }
@@ -736,10 +775,12 @@ private fun StageGestures(
                 onTap = { at -> tapped(double = false, at) },
                 onDoubleTap = { at -> tapped(double = true, at) },
                 onLongPress = if (!live && sessionId != null) {
-                    {
-                        boosted = true
+                    { at ->
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        pb.boost(true)
+                        if (!bound.run(gestures.resolve(QuadrantGesture.LONG_PRESS, at, size), at)) {
+                            boosted = true
+                            pb.boost(true)
+                        }
                     }
                 } else null,
                 onPress = {
@@ -776,6 +817,10 @@ private fun ShortBottomChrome(
     scrubMs: Long?,
     onScrub: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
+    /** 界面显隐与防烧屏: whether and how strongly the rail and the author and caption show (#1032). */
+    look: OverlayAppearance,
+    /** A hold on the rail, with where it is in the window. */
+    onRailHold: (Offset) -> Unit,
     modifier: Modifier,
 ) {
     val drama = mode == ShortCellMode.DRAMA_BINGE || mode == ShortCellMode.DRAMA_RECOMMEND
@@ -816,17 +861,24 @@ private fun ShortBottomChrome(
                         if (turn != null) TurnPills(turn, vm.playback)
                     }
                 }
-                if (author.isNotBlank() && mode != ShortCellMode.LIVE) {
-                    PhoneText(
-                        if (drama) author else "@$author",
-                        Modifier.then(if (canOpenCreator) Modifier.clickable(onClick = vm::openCurrentPlayerCreator) else Modifier),
-                        style = onVideo(PhoneTypography.label.copy(fontSize = 16.sp)),
-                        maxLines = 1,
-                    )
-                }
-                ExpandableCaption(session.title.ifBlank { card?.title.orEmpty() })
-                if (session.description.isNotBlank()) {
-                    ShortDescriptionExpandable(vm, session.sessionId, session.description)
+                if (look.captionShown) {
+                    Column(
+                        Modifier.testTag(SHORT_CAPTION_TAG).alpha(look.captionAlpha),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (author.isNotBlank() && mode != ShortCellMode.LIVE) {
+                            PhoneText(
+                                if (drama) author else "@$author",
+                                Modifier.then(if (canOpenCreator) Modifier.clickable(onClick = vm::openCurrentPlayerCreator) else Modifier),
+                                style = onVideo(PhoneTypography.label.copy(fontSize = 16.sp)),
+                                maxLines = 1,
+                            )
+                        }
+                        ExpandableCaption(session.title.ifBlank { card?.title.orEmpty() })
+                        if (session.description.isNotBlank()) {
+                            ShortDescriptionExpandable(vm, session.sessionId, session.description)
+                        }
+                    }
                 }
                 if (drama) {
                     DramaBar(
@@ -838,7 +890,7 @@ private fun ShortBottomChrome(
                     )
                 }
             }
-            PhoneShortRail(
+            if (look.railShown) PhoneShortRail(
                 mode = mode,
                 session = session,
                 authorName = author,
@@ -852,12 +904,11 @@ private fun ShortBottomChrome(
                 onShare = host.openOptions,
                 onListen = if (card != null && listenTitleFor(card) != null) vm::startFeedListening else null,
                 // The rail is the side of the picture: a hold on it, on a button or between them, is 2× too (#1070).
-                modifier = Modifier.padding(bottom = 8.dp).holdOverButtons(
+                modifier = Modifier.padding(bottom = 8.dp).testTag(SHORT_RAIL_TAG).alpha(look.railAlpha).holdOverButtons(
                     enabled = !session.isLive,
-                    onHold = {
+                    onHold = { window ->
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        vm.playback.boost(true)
-                        true
+                        onRailHold(window)
                     },
                     onRelease = { vm.playback.boost(false) },
                 ),

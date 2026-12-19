@@ -1,28 +1,31 @@
 package dev.margbug.mydouyin.tv.ui.phone
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.layout.onPlaced
 
 /**
  * A hold over buttons that would otherwise take it (#1070): the short feed's right rail covers the side of the
  * picture, and its buttons are hit before the stage, so a hold there never reached the stage's 2×. Watched before
  * the buttons and taking nothing until the finger has stayed still past the long-press timeout, so their taps
- * still click; then [onHold] gets where it is and, when it returns true, the rest of the press is taken from them,
- * so the button under the finger never clicks. [onRelease] runs when that press lifts or is cancelled.
+ * still click; then [onHold] gets where it is in the window and the rest of the press is taken from them, so the
+ * button under the finger never clicks. [onRelease] runs when that press lifts or is cancelled.
  */
 @Composable
-internal fun Modifier.holdOverButtons(enabled: Boolean, onHold: (Offset) -> Boolean, onRelease: () -> Unit): Modifier {
+internal fun Modifier.holdOverButtons(enabled: Boolean, onHold: (window: Offset) -> Unit, onRelease: () -> Unit): Modifier {
     val hold by rememberUpdatedState(onHold)
     val release by rememberUpdatedState(onRelease)
+    val bounds = remember { PlacedBounds() }
     if (!enabled) return this
-    return pointerInput(Unit) {
+    return onPlaced { bounds.coords = it }.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val slop = viewConfiguration.touchSlop
@@ -35,7 +38,8 @@ internal fun Modifier.holdOverButtons(enabled: Boolean, onHold: (Offset) -> Bool
                 }
                 true
             }
-            if (endedEarly != null || !hold(down.position)) return@awaitEachGesture
+            if (endedEarly != null) return@awaitEachGesture
+            hold(bounds.toWindow(down.position))
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)

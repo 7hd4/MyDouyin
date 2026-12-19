@@ -132,6 +132,7 @@ import dev.margbug.mydouyin.tv.DeepLink
 import dev.margbug.mydouyin.tv.ui.phone.DouyinGridAspect
 import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
 import dev.margbug.mydouyin.tv.ui.phone.EpisodeSwitchCue
+import dev.margbug.mydouyin.tv.ui.phone.PhoneOverlayPrefs
 import dev.margbug.mydouyin.tv.ui.phone.offlineEpisodes
 import dev.margbug.mydouyin.tv.ui.phone.pendingEpisode
 import dev.margbug.mydouyin.tv.ui.phone.PhoneNavStack
@@ -2348,6 +2349,9 @@ class AppViewModel internal constructor(
 
     /** The episode switch under way, which the phone binge slides to at once, and 切集触感反馈 (#1069). */
     internal val episodeSwitch = EpisodeSwitchCue(modePreferences)
+
+    /** 界面显隐与防烧屏 and 四象限自定义手势 of the phone swipe feed (#1032). */
+    internal val phoneOverlay = PhoneOverlayPrefs(modePreferences)
 
     /** A touch tap (iOS `AppRouter.openCard`): anything playable plays at once; the detail page comes from collections or the long-press 「查看详情」. */
     internal fun openCardForPhone(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {

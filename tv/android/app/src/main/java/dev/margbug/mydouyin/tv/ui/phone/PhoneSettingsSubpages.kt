@@ -117,6 +117,8 @@ internal enum class SettingsSubpage(val title: String) {
     PLATFORMS("平台显隐与分组"),
     ACCOUNTS("平台账号与代理"),
     PLUGINS("插件市场"),
+    OVERLAY("界面显隐与防烧屏"),
+    GESTURES("四象限自定义手势"),
 }
 
 // ------------------------------------------------------------------ option pickers
@@ -544,7 +546,7 @@ internal fun SettingsSwitchRow(
 }
 
 @Composable
-private fun SettingsSliderRow(
+internal fun SettingsSliderRow(
     title: String,
     valueLabel: String,
     value: Float,
@@ -591,7 +593,7 @@ internal fun SettingsSubpageHeader(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SectionFooter(text: String) {
+internal fun SectionFooter(text: String) {
     PhoneText(
         text,
         style = PhoneTypography.meta,
@@ -602,7 +604,7 @@ private fun SectionFooter(text: String) {
 
 /** A pushed settings page: its bar, an optional [pinned] block that does not scroll, then the list. */
 @Composable
-private fun SubpageScaffold(
+internal fun SubpageScaffold(
     title: String,
     onBack: () -> Unit,
     pinned: (@Composable () -> Unit)? = null,
