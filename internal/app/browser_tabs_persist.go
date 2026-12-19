@@ -662,14 +662,14 @@ func (a *app) browserApplyRestoredContext(t *browserTab) {
 		case modeDouyin:
 			a.query = query
 			if canFetch && a.c != nil {
-				a.browserRunModeSearch(modeDouyin, query)
+				a.browserRunModeSearch(modeDouyin, query, false)
 			} else {
 				a.pages = append(a.pages, &page{title: "搜索：" + query, grid: true, query: query})
 			}
 		case modeTikTok:
 			a.query = query
 			if canFetch && a.tt != nil {
-				a.browserRunModeSearch(modeTikTok, query)
+				a.browserRunModeSearch(modeTikTok, query, false)
 			} else {
 				a.pages = append(a.pages, &page{title: "搜索：" + query, grid: true, query: query})
 			}
