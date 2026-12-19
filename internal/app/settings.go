@@ -236,8 +236,12 @@ type settings struct {
 	ModeSpeeds map[string]float64 `json:"modeSpeeds,omitempty"`
 
 	// PluginMarketURLs are custom remote Plugin Market index URLs added by the user.
-	PluginMarketURLs []string `json:"pluginMarketURLs,omitempty"`
-	PluginAutoUpdate bool     `json:"pluginAutoUpdate,omitempty"`
+	PluginMarketURLs     []string `json:"pluginMarketURLs,omitempty"`
+	PluginAutoUpdate     bool     `json:"pluginAutoUpdate,omitempty"`
+	BrowserMode          bool     `json:"browserMode,omitempty"`
+	BrowserTabLayout     string   `json:"browserTabLayout,omitempty"`
+	BrowserSideCollapsed bool     `json:"browserSideCollapsed,omitempty"`
+	BrowserSideAutoHide  *bool    `json:"browserSideAutoHide,omitempty"`
 }
 
 // biliAutoNext is B 站's 连播: 抖音's in a file from before it had its own.
@@ -453,6 +457,10 @@ func (s settings) equal(other settings) bool {
 		maps.Equal(s.KeyBindings, other.KeyBindings) &&
 		slices.Equal(s.MutedVideos, other.MutedVideos) &&
 		s.DMNotifications == other.DMNotifications &&
+		s.BrowserMode == other.BrowserMode &&
+		normalizeBrowserTabLayout(s.BrowserTabLayout) == normalizeBrowserTabLayout(other.BrowserTabLayout) &&
+		s.BrowserSideCollapsed == other.BrowserSideCollapsed &&
+		eqBoolPtr(s.BrowserSideAutoHide, other.BrowserSideAutoHide, true) &&
 		maps.EqualFunc(s.HiddenDMs, other.HiddenDMs, maps.Equal[map[string]int64, map[string]int64])
 }
 
@@ -717,6 +725,12 @@ func (a *app) loadSettings(file string) {
 	a.setDanmakuBlock(s.DanmakuBlock)
 	a.pluginMarketURLs = slices.Clone(s.PluginMarketURLs)
 	a.pluginAutoUpdate = s.PluginAutoUpdate
+	a.browser.layout = normalizeBrowserTabLayout(s.BrowserTabLayout)
+	a.browser.sideCollapsed = s.BrowserSideCollapsed
+	a.browser.sideAutoHide = s.BrowserSideAutoHide == nil || *s.BrowserSideAutoHide
+	if s.BrowserMode != a.browser.on {
+		a.setBrowserMode(s.BrowserMode)
+	}
 	reg := a.initPluginRegistryForSettingsFile(file, s.ProxyURL)
 	a.orbit.theme = s.Theme
 	a.mode = parseModeWith(s.Mode, reg)
@@ -1210,6 +1224,10 @@ func (a *app) current() settings {
 		FQTTS:                a.exportFQTTSSettings(),
 		PluginMarketURLs:     slices.Clone(a.pluginMarketURLs),
 		PluginAutoUpdate:     a.pluginAutoUpdate,
+		BrowserMode:          a.browser.on,
+		BrowserTabLayout:     onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
+		BrowserSideCollapsed: a.browser.sideCollapsed,
+		BrowserSideAutoHide:  onOff(a.browser.sideAutoHide, (*bool)(nil), new(false)),
 	}
 }
 

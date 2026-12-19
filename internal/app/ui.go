@@ -466,6 +466,9 @@ func (a *app) view(c *ui.Context) {
 	if a.dragTrack.on && (!a.split.on || a.split.detached) { // the drop zone goes over the picture, which would hide it
 		a.mainVideo.off = true
 	}
+	if a.browserActiveIsNewTab() {
+		a.mainVideo.off = true
+	}
 	a.syncClip() // as the slideshow moved on, or the mode changed
 	a.syncAwake()
 	a.syncNowPlaying()
@@ -509,10 +512,14 @@ func (a *app) view(c *ui.Context) {
 	otherInput := !pageSearch && (rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || pluginInputFocused)
 	textFocused := composerFocused || pageSearch || otherInput
 	if !modalOpen && !composerFocused && !otherInput {
-		groups := a.visibleModeGroups()
-		for idx := range min(9, len(groups)) {
-			i := idx
-			c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.triggerModeGroupKey(i) })
+		if a.browser.on {
+			a.browserTabKeys(c, textFocused)
+		} else {
+			groups := a.visibleModeGroups()
+			for idx := range min(9, len(groups)) {
+				i := idx
+				c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.triggerModeGroupKey(i) })
+			}
 		}
 	}
 	if !modalOpen && !textFocused {
@@ -618,11 +625,14 @@ func (a *app) view(c *ui.Context) {
 	if a.mode == modeLive && !modalOpen && !textFocused {
 		a.liveKeys(c)
 	}
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
-		if !c.ShortcutRepeated() {
-			a.toggleAlwaysOnTop()
-		}
-	})
+	a.browserWindowKeys(c, modalOpen, textFocused)
+	if !a.browser.on {
+		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
+			if !c.ShortcutRepeated() {
+				a.toggleAlwaysOnTop()
+			}
+		})
+	}
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1) })
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1) })
 	c.OnWindowShortcut(ui.Cmd, ui.KeyEqual, func() { a.stepZoom(1) })
@@ -634,23 +644,29 @@ func (a *app) view(c *ui.Context) {
 	a.dragTrack.watch(root)
 	root.ObserveInput(func(ev ui.InputEvent) { a.autoScrollInput(c, ev) })
 	shortVideoBlocked := modalOpen || textFocused
-	if toggle := a.playPause(modalOpen || textFocused, shortVideoBlocked); toggle != nil {
-		// 播放/暂停 works wherever the focus is, as in MySpotify: on the box
-		// around everything it comes before a button the pointer focused,
-		// which would take Space as a click; on the window, as nothing has
-		// the focus.
-		for _, k := range a.bound(actPlayPause).combos {
-			fn := toggle
-			if a.isShortVideo() && k.mods == 0 && k.key == ui.KeySpace {
-				fn = func() { a.pressSpacePlayPause(c) }
+	if !a.browserActiveIsNewTab() {
+		if toggle := a.playPause(modalOpen || textFocused, shortVideoBlocked); toggle != nil {
+			// 播放/暂停 works wherever the focus is, as in MySpotify: on the box
+			// around everything it comes before a button the pointer focused,
+			// which would take Space as a click; on the window, as nothing has
+			// the focus.
+			for _, k := range a.bound(actPlayPause).combos {
+				fn := toggle
+				if a.isShortVideo() && k.mods == 0 && k.key == ui.KeySpace {
+					fn = func() { a.pressSpacePlayPause(c) }
+				}
+				root.OnShortcut(k.mods, k.key, fn)
+				c.OnShortcut(k.mods, k.key, fn)
 			}
-			root.OnShortcut(k.mods, k.key, fn)
-			c.OnShortcut(k.mods, k.key, fn)
 		}
 	}
 	content := func() {
 		a.beginDockBackToTop()
 		defer a.finishDockBackToTop(c)
+		if a.browserActiveIsNewTab() {
+			a.browserNewTabView(c)
+			return
+		}
 		if a.mode == modeHongguo {
 			a.hgView(c)
 			return
@@ -833,11 +849,14 @@ func (a *app) view(c *ui.Context) {
 		if a.mode == modeLive && a.web.v != nil && !a.loginOpen && !a.liveAuthUsesDouyinWeb() {
 			ui.WebView(c.Key("live-dy-sign-web"), a.web.v).Absolute().Top(0).Left(0).Size(4, 4).Opacity(0).ZIndex(-3)
 		}
-		if a.split.on && !a.split.detached {
-			a.splitView(c, content)
-		} else {
-			content()
+		stage := func() {
+			if a.split.on && !a.split.detached {
+				a.splitView(c, content)
+			} else {
+				content()
+			}
 		}
+		a.browserWrapContent(c, stage)
 		a.autoScrollFrame(c, root)
 	})
 	if !modalOpen {
