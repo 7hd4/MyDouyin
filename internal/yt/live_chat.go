@@ -204,7 +204,7 @@ func (c *Client) liveChatPoll(ctx context.Context, s liveChatSession, token stri
 	if s.cookie != "" {
 		req.Header.Set("Cookie", s.cookie)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.doSensitive(req)
 	if err != nil {
 		return nil, ErrLiveChatRequest
 	}

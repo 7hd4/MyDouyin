@@ -183,6 +183,30 @@ func TestLiveWatchWebCookieRetryRemainsSeparateFromDeviceOAuth(t *testing.T) {
 	}
 }
 
+func TestLiveSessionRequestsDoNotFollowRedirects(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		calls := 0
+		c := liveOAuthClient(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.Path == "/redirected" {
+				t.Fatal("session request followed redirect")
+			}
+			res := liveAuthResponse(status, "")
+			res.Header.Set("Location", "/redirected")
+			return res, nil
+		})
+		if _, err := c.ensureAccessToken(t.Context(), true); err == nil {
+			t.Fatal("accepted redirected refresh")
+		}
+		if _, err := c.fetchPageAs(t.Context(), "/watch", "test=1"); err == nil {
+			t.Fatal("accepted redirected signed-in page")
+		}
+		if _, err := c.liveChatPoll(t.Context(), liveChatSession{cookie: "test=1"}, "page"); err == nil || calls != 3 {
+			t.Fatalf("status %d: calls=%d err=%v", status, calls, err)
+		}
+	}
+}
+
 func TestLiveWatchOAuthPlayerDoesNotFollowRedirect(t *testing.T) {
 	pages, api := 0, 0
 	c := liveOAuthClient(func(r *http.Request) (*http.Response, error) {

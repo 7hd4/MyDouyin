@@ -184,7 +184,7 @@ func (c *Client) postInnerTube(ctx context.Context, path string, body map[string
 	c.mu.RUnlock()
 	c.applyVisitorHeader(req)
 
-	resp, err := c.http.Do(req)
+	resp, err := c.doSensitive(req)
 	if err != nil {
 		return nil, err
 	}
@@ -493,6 +493,19 @@ func (c *Client) fetchPage(ctx context.Context, path string) (string, error) {
 	return c.fetchPageAs(ctx, path, "")
 }
 
+// doSensitive keeps cookies, authorization headers and replayable OAuth
+// bodies on the original request, including on 307 and 308 responses.
+func (c *Client) doSensitive(req *http.Request) (*http.Response, error) {
+	hc := *c.http
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
+	if err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		resp.Body.Close()
+		return nil, fmt.Errorf("yt: unexpected redirect (HTTP %d)", resp.StatusCode)
+	}
+	return resp, err
+}
+
 // fetchPageAs gets a page's HTML with cookie as its Cookie header, or as
 // the anonymous visitor when cookie is "".
 func (c *Client) fetchPageAs(ctx context.Context, path, cookie string) (string, error) {
@@ -502,12 +515,14 @@ func (c *Client) fetchPageAs(ctx context.Context, path, cookie string) (string, 
 	}
 	req.Header.Set("User-Agent", DefaultUA)
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7")
+	do := c.http.Do
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
+		do = c.doSensitive
 	} else {
 		c.applyVisitorHeader(req)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := do(req)
 	if err != nil {
 		return "", err
 	}
