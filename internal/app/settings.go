@@ -3112,6 +3112,40 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		})
 	})
 
+	s.group("浏览器标签页模式", func() {
+		s.row("启用浏览器标签页模式", "开启多标签工作区，支持顶部或侧边标签栏与快捷新标签页", func() {
+			on := a.browser.on
+			if ui.Switch(c.Key("browserMode"), &on).Label(tl("启用浏览器标签页模式开关")).Changed() {
+				a.setBrowserMode(on)
+			}
+		})
+		s.row("标签栏布局", "选择经典顶部水平标签栏，或 Arc 风格左侧竖向标签栏", func() {
+			cur := onOff(a.browserLayout() == browserTabsSide, "左侧竖向标签栏", "顶部水平标签栏")
+			s.seg("browserTabLayout", "标签栏布局选择", cur, []string{"顶部水平标签栏", "左侧竖向标签栏"}, func(v string) {
+				a.setBrowserTabLayout(onOff(v == "左侧竖向标签栏", browserTabsSide, browserTabsTop))
+			})
+		})
+		s.row("收起左侧竖向标签栏", "将左侧标签栏收起以获得更宽画面，鼠标移至左边缘自动滑出", func() {
+			collapsed := a.browser.sideCollapsed
+			if ui.Switch(c.Key("browserSideCollapsed"), &collapsed).Label(tl("收起左侧竖向标签栏开关")).Changed() {
+				a.browser.sideCollapsed = collapsed
+				if !collapsed {
+					a.browser.sidePeek = false
+				}
+				a.saveSettings()
+				a.redraw()
+			}
+		})
+		s.row("播放时自动收起左侧标签栏", "视频播放时自动隐藏左侧竖向标签栏，悬停屏幕左边缘可随时呼出", func() {
+			autoHide := a.browser.sideAutoHide
+			if ui.Switch(c.Key("browserSideAutoHide"), &autoHide).Label(tl("播放时自动收起左侧标签栏开关")).Changed() {
+				a.browser.sideAutoHide = autoHide
+				a.saveSettings()
+				a.redraw()
+			}
+		})
+	})
+
 	s.group("窗口行为", func() {
 		s.row("切走窗口时", "切到其他程序或最小化窗口时的播放行为（小窗仅抖音、TikTok、红果与 B 站支持）", func() {
 			labels, cur := make([]string, len(blurActions)), ""
