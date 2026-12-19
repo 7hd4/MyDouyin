@@ -1616,7 +1616,7 @@ func (a *app) keyNote(id keyActionID) string {
 
 func keyGroupScope(title string) string {
 	switch title {
-	case "窗口":
+	case "窗口", "浏览器标签页":
 		return "window"
 	case "播放":
 		return "player"
