@@ -19,6 +19,26 @@ func newLiveAccountEnv(t *testing.T, svc *stubYTService) *myLiveTestEnv {
 	return env
 }
 
+func TestMyLiveNarrowToolbarAccounts(t *testing.T) {
+	defer setUILang(langChinese)
+	for _, signedIn := range []bool{false, true} {
+		env := newLiveAccountEnv(t, &stubYTService{hasSession: signedIn})
+		env.tt.SetSize(minWinW, minWinH)
+		env.a.liveSetLayout(liveLayout1x2)
+		env.a.ml.setSplitRatios(0.6, 0.5)
+		env.a.ml.soloSlot = 1
+		for _, lang := range []string{langEnglish, langChinese} {
+			setUILang(lang)
+			env.settle()
+			pop, ok := env.tt.Find(tl("弹出副窗"))
+			side, found := env.tt.Find(tl("收起订阅栏"))
+			if !ok || !found || pop.X+pop.W > side.X || !env.tt.HasText(onOff(signedIn, "1/5", "0/5")) {
+				t.Fatalf("%s signedIn=%v popout=%v sidebar=%v texts=%q", lang, signedIn, pop, side, env.tt.Texts())
+			}
+		}
+	}
+}
+
 func TestMyLiveYouTubeAccountRailAndFocusedEntry(t *testing.T) {
 	env := newLiveAccountEnv(t, &stubYTService{})
 	a, l := env.a, env.a.ml

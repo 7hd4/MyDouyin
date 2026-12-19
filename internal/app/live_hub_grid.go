@@ -1819,6 +1819,9 @@ func (a *app) liveTopRight(c *ui.Context) {
 		Border(1, onOff(on || loggedCnt > 0, pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
 		ui.Icon(c, iconUser).Size(14, 14).TextColor(onOff(loggedCnt > 0, pal.accent, pal.text))
 		label := fmt.Sprintf("账号 %d/%d", loggedCnt, len(liveAccountPlatforms))
+		if w, _ := a.roomSize(c); w < 1100 {
+			label = fmt.Sprintf("%d/%d", loggedCnt, len(liveAccountPlatforms))
+		}
 		ui.Text(c, tl(label)).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
 	})
 	if btn.Clicked() {
