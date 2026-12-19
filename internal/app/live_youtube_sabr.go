@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 
+	"douyin/internal/live/youtube"
 	"douyin/internal/media"
 	"douyin/internal/yt"
 )
@@ -20,7 +21,7 @@ func (a *app) liveYouTubeSABROptions(ctx context.Context, svc yt.Service, ws *yt
 	if ws == nil || svc == nil || ws.ServerABRURL == "" {
 		return media.StreamOptions{}, errors.New("缺少 SABR 流地址")
 	}
-	formats := yt.LiveNativeFormats(ws.Formats)
+	formats := youtube.AdaptiveFormats(ws)
 	v, audio := yt.PickFormatsWithAudio(formats, 1080, "", true, false)
 	if qualityID != "" && qualityID != "auto" {
 		v = nil
@@ -102,7 +103,16 @@ func (a *app) liveYouTubeSABROptions(ctx context.Context, svc yt.Service, ws *yt
 		if err != nil {
 			return media.SABRReloadResult{}, err
 		}
-		if nws == nil || !nws.IsLive || nws.VideoID != ws.VideoID || nws.NeedSignIn || nws.PlayabilityErr != "" || nws.LiveTV != ws.LiveTV || nws.ClientVersion != ws.ClientVersion || nws.ServerABRURL == "" {
+		if nws == nil || nws.VideoID != ws.VideoID || nws.LiveTV != ws.LiveTV || nws.ClientVersion != ws.ClientVersion {
+			return media.SABRReloadResult{}, errors.New("直播播放来源已变化，请重试")
+		}
+		// The existing media plan keeps the original tracks across reloads.
+		var videoOK, audioOK bool
+		for _, f := range youtube.AdaptiveFormats(nws) {
+			videoOK = videoOK || f.IsVideo && f.Itag == v.Itag
+			audioOK = audioOK || f.IsAudio && f.Itag == audio.Itag && f.AudioTrackID == audio.AudioTrackID
+		}
+		if !videoOK || !audioOK {
 			return media.SABRReloadResult{}, errors.New("直播播放来源已变化，请重试")
 		}
 		nu, np, err := prep(rctx, svc, nws)

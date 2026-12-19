@@ -195,7 +195,7 @@ func (p *Provider) ResolveStream(ctx context.Context, req live.StreamRequest) (l
 		plan.HlsURL = sess.HLSManifestURL
 		plan.Lines = []live.Line{{ID: "hls", Label: "YouTube", Protocol: "hls", URL: plan.HlsURL, Active: true}}
 	}
-	if validAdaptive(sess) {
+	if len(AdaptiveFormats(sess)) > 0 {
 		plan.DesktopSource = sess
 	}
 	return plan, nil
@@ -203,12 +203,8 @@ func (p *Provider) ResolveStream(ctx context.Context, req live.StreamRequest) (l
 
 func playbackQualities(sess *yt.WatchSession, requested string) []live.Quality {
 	qualities := []live.Quality{{ID: "auto", Label: "自动", Active: true}}
-	if !validAdaptive(sess) {
-		return qualities
-	}
-	formats := yt.LiveNativeFormats(sess.Formats)
-	_, audio := yt.PickFormatsWithAudio(formats, 1080, "", true, false)
-	if audio == nil {
+	formats := AdaptiveFormats(sess)
+	if len(formats) == 0 {
 		return qualities
 	}
 	sort.SliceStable(formats, func(i, j int) bool {
@@ -247,8 +243,17 @@ func playbackQualities(sess *yt.WatchSession, requested string) []live.Quality {
 	return qualities
 }
 
-func validAdaptive(sess *yt.WatchSession) bool {
-	return sess != nil && sess.IsLive && live.IsYouTubeVideoID(sess.VideoID) && validManifest(sess.ServerABRURL) && len(sess.UstreamerConfig) != 0 && len(sess.Formats) > 0
+// AdaptiveFormats returns native tracks only for a complete, playable live source.
+func AdaptiveFormats(sess *yt.WatchSession) []yt.Format {
+	if sess == nil || !sess.IsLive || sess.NeedSignIn || sess.PlayabilityErr != "" || !live.IsYouTubeVideoID(sess.VideoID) || !validManifest(sess.ServerABRURL) || len(sess.UstreamerConfig) == 0 {
+		return nil
+	}
+	formats := yt.LiveNativeFormats(sess.Formats)
+	video, audio := yt.PickFormatsWithAudio(formats, 1080, "", true, false)
+	if video == nil || audio == nil {
+		return nil
+	}
+	return formats
 }
 
 // current uses the channel's live cards for polling. Only playback and a
@@ -315,7 +320,7 @@ func (p *Provider) current(ctx context.Context, id, pinned string, playback bool
 		candidate.State = live.StateLive
 		candidate.Title, candidate.Cover = cmp.Or(v.Title, candidate.Title), cmp.Or(v.Cover, candidate.Cover)
 		candidate.Anchor, candidate.Avatar = cmp.Or(v.Author, candidate.Anchor), cmp.Or(v.AuthorAvatar, candidate.Avatar)
-		if !playback || sess != nil && validManifest(sess.HLSManifestURL) || validAdaptive(sess) {
+		if !playback || sess != nil && validManifest(sess.HLSManifestURL) || len(AdaptiveFormats(sess)) > 0 {
 			return candidate, sess, nil
 		}
 		if fallback.State != live.StateLive {
@@ -331,7 +336,7 @@ func (p *Provider) current(ctx context.Context, id, pinned string, playback bool
 
 func validManifest(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != u.Hostname() {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())

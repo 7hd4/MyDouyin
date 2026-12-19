@@ -28,7 +28,7 @@ func (s *liveSABRTestService) LiveWatch(ctx context.Context, id string) (*yt.Wat
 
 func liveSABRTestSession(tv bool) *yt.WatchSession {
 	return &yt.WatchSession{VideoID: "live0000001", IsLive: true, LiveTV: tv,
-		ClientVersion: "test-version", ServerABRURL: "https://example.test/sabr?n=original&token=secret",
+		ClientVersion: "test-version", ServerABRURL: "https://rr1.googlevideo.com/sabr?n=original", UstreamerConfig: []byte{1},
 		Formats: []yt.Format{
 			{Itag: 137, IsVideo: true, MimeType: "video/mp4", Codecs: "avc1", Height: 1080},
 			{Itag: 136, IsVideo: true, MimeType: "video/mp4", Codecs: "avc1", Height: 720},
@@ -108,6 +108,20 @@ func TestMyLiveYouTubeSABROptionsAndReload(t *testing.T) {
 		cancel()
 		if _, err := s.OnReload(ctx, ""); !errors.Is(err, context.Canceled) {
 			t.Fatal("reload ignored cancellation")
+		}
+		for _, change := range []func(*yt.WatchSession){
+			func(s *yt.WatchSession) { s.ServerABRURL = "https://outside.example/sabr" },
+			func(s *yt.WatchSession) { s.ServerABRURL = "http://rr1.googlevideo.com/sabr" },
+			func(s *yt.WatchSession) { s.UstreamerConfig = nil },
+			func(s *yt.WatchSession) { s.Formats = s.Formats[1:] },
+			func(s *yt.WatchSession) { s.Formats = s.Formats[:3] },
+		} {
+			next := *ws
+			change(&next)
+			svc.ws = &next
+			if _, err := s.OnReload(t.Context(), ""); err == nil {
+				t.Fatal("accepted incompatible or untrusted reload")
+			}
 		}
 		replay := *ws
 		replay.IsLive = false

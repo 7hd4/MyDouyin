@@ -87,11 +87,17 @@ func (s *testService) Watch(_ context.Context, id string) (*yt.WatchSession, err
 		ws.PlayabilityErr = "unavailable https://private.test/signed"
 	case "noHLS000001":
 		ws.HLSManifestURL = ""
-	case "sabr0000001":
+	case "sabr0000001", "vp900000001", "mute0000001":
 		ws.HLSManifestURL = ""
 		ws.ServerABRURL = "https://rr1.googlevideo.com/videoplayback?token=private"
 		ws.UstreamerConfig = []byte{1, 2, 3}
-		ws.Formats = []yt.Format{{Itag: 136, IsVideo: true}}
+		ws.Formats = []yt.Format{{Itag: 136, IsVideo: true, Codecs: "avc1", Height: 720}, {Itag: 140, IsAudio: true, Codecs: "mp4a"}}
+		if id == "vp900000001" {
+			ws.Formats[0].Codecs = "vp9"
+		}
+		if id == "mute0000001" {
+			ws.Formats = ws.Formats[:1]
+		}
 	case "badURL00001":
 		ws.HLSManifestURL = "https://manifest.googlevideo.com.evil.test/"
 	case "other000001":
@@ -188,6 +194,19 @@ func TestAuthorizedAccountPlaybackVerificationIsNotReportedAsLoggedOut(t *testin
 	_, err := p.ResolveInput(t.Context(), live.ParsedInput{RoomID: "login000001"})
 	if !errors.Is(err, errLogin) {
 		t.Fatalf("unsigned account classification: %v", err)
+	}
+}
+
+func TestLiveSkipIncompatibleAdaptiveBroadcast(t *testing.T) {
+	for _, id := range []string{"vp900000001", "mute0000001"} {
+		p := New(&testService{items: []yt.Video{{ID: id, IsLive: true}, {ID: "live0000002", IsLive: true}}})
+		plan, err := p.ResolveStream(t.Context(), live.StreamRequest{RoomID: channel})
+		if err != nil || plan.RealRoomID != "live0000002" || plan.HlsURL == "" {
+			t.Fatalf("did not skip %s: %s %v", id, plan.RealRoomID, err)
+		}
+		if _, err := p.ResolveStream(t.Context(), live.StreamRequest{RoomID: channel, VideoID: id}); !errors.Is(err, live.ErrExternalPlayback) {
+			t.Fatalf("pinned %s: %v", id, err)
+		}
 	}
 }
 
