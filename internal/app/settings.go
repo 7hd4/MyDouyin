@@ -236,11 +236,17 @@ type settings struct {
 	ModeSpeeds map[string]float64 `json:"modeSpeeds,omitempty"`
 
 	// PluginMarketURLs are custom remote Plugin Market index URLs added by the user.
-	PluginMarketURLs     []string `json:"pluginMarketURLs,omitempty"`
-	PluginAutoUpdate     bool     `json:"pluginAutoUpdate,omitempty"`
-	BrowserMode          bool     `json:"browserMode,omitempty"`
-	BrowserTabLayout     string   `json:"browserTabLayout,omitempty"`
-	BrowserSideCollapsed bool     `json:"browserSideCollapsed,omitempty"`
+	PluginMarketURLs      []string            `json:"pluginMarketURLs,omitempty"`
+	PluginAutoUpdate      bool                `json:"pluginAutoUpdate,omitempty"`
+	BrowserMode           bool                `json:"browserMode,omitempty"`
+	BrowserTabLayout      string              `json:"browserTabLayout,omitempty"`
+	BrowserSideCollapsed  bool                `json:"browserSideCollapsed,omitempty"`
+	BrowserRestoreSession *bool               `json:"browserRestoreSession,omitempty"`
+	BrowserAutoPip        bool                `json:"browserAutoPip,omitempty"`
+	BrowserSleepMinutes   int                 `json:"browserSleepMinutes,omitempty"`
+	BrowserSavedTabs      []browserSavedTab   `json:"browserSavedTabs,omitempty"`
+	BrowserSavedGroups    []browserSavedGroup `json:"browserSavedGroups,omitempty"`
+	BrowserSavedActive    int                 `json:"browserSavedActive,omitempty"`
 }
 
 // biliAutoNext is B 站's 连播: 抖音's in a file from before it had its own.
@@ -459,6 +465,12 @@ func (s settings) equal(other settings) bool {
 		s.BrowserMode == other.BrowserMode &&
 		normalizeBrowserTabLayout(s.BrowserTabLayout) == normalizeBrowserTabLayout(other.BrowserTabLayout) &&
 		s.BrowserSideCollapsed == other.BrowserSideCollapsed &&
+		eqBoolPtr(s.BrowserRestoreSession, other.BrowserRestoreSession, true) &&
+		s.BrowserAutoPip == other.BrowserAutoPip &&
+		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
+		slices.Equal(s.BrowserSavedTabs, other.BrowserSavedTabs) &&
+		slices.Equal(s.BrowserSavedGroups, other.BrowserSavedGroups) &&
+		s.BrowserSavedActive == other.BrowserSavedActive &&
 		maps.EqualFunc(s.HiddenDMs, other.HiddenDMs, maps.Equal[map[string]int64, map[string]int64])
 }
 
@@ -725,9 +737,10 @@ func (a *app) loadSettings(file string) {
 	a.pluginAutoUpdate = s.PluginAutoUpdate
 	a.browser.layout = normalizeBrowserTabLayout(s.BrowserTabLayout)
 	a.browser.sideCollapsed = s.BrowserSideCollapsed
-	if s.BrowserMode != a.browser.on {
-		a.setBrowserMode(s.BrowserMode)
-	}
+	a.browser.restoreSession = s.BrowserRestoreSession == nil || *s.BrowserRestoreSession
+	a.browser.autoPip = s.BrowserAutoPip
+	a.browser.sleepMinutes = normalizeBrowserSleepMinutes(s.BrowserSleepMinutes)
+	a.browserClearPendingRestore()
 	reg := a.initPluginRegistryForSettingsFile(file, s.ProxyURL)
 	a.orbit.theme = s.Theme
 	a.mode = parseModeWith(s.Mode, reg)
@@ -737,6 +750,19 @@ func (a *app) loadSettings(file string) {
 		a.activePluginID = ""
 	}
 	a.recordGroupMode(a.mode)
+	if s.BrowserMode != a.browser.on {
+		a.setBrowserMode(s.BrowserMode)
+	}
+	if a.browser.on && a.browser.restoreSession && len(s.BrowserSavedTabs) > 0 {
+		if a.win == nil {
+			a.browser.pendingRestoreTabs = slices.Clone(s.BrowserSavedTabs)
+			a.browser.pendingRestoreGroups = slices.Clone(s.BrowserSavedGroups)
+			a.browser.pendingRestoreActive = s.BrowserSavedActive
+			a.browser.pendingRestoreReady = true
+		} else {
+			a.browserRestoreSavedSession(s.BrowserSavedTabs, s.BrowserSavedGroups, s.BrowserSavedActive)
+		}
+	}
 	if slices.ContainsFunc(launchPages, func(l struct{ value, label string }) bool { return l.value == s.StartPage }) {
 		a.launchPage = s.StartPage
 	}
@@ -1039,6 +1065,14 @@ func (a *app) current() settings {
 	if def := a.defaultSpeedOf(a.mode); def > 0 {
 		playbackSpeed = def
 	}
+	var (
+		browserSavedTabs   []browserSavedTab
+		browserSavedGroups []browserSavedGroup
+		browserSavedActive int
+	)
+	if a.browser.on && a.browser.restoreSession {
+		browserSavedTabs, browserSavedGroups, browserSavedActive = a.browserExportSavedSession()
+	}
 	return settings{
 		AutoNext:              a.autoNext,
 		BiliAutoNext:          new(a.biliAutoNext),
@@ -1219,11 +1253,17 @@ func (a *app) current() settings {
 		FQSidecarAllowRemote: a.fqSidecarAllowRemote,
 		FQSidecarChapterPath: strings.TrimSpace(a.fqSidecarChapterPath),
 		FQTTS:                a.exportFQTTSSettings(),
-		PluginMarketURLs:     slices.Clone(a.pluginMarketURLs),
-		PluginAutoUpdate:     a.pluginAutoUpdate,
-		BrowserMode:          a.browser.on,
-		BrowserTabLayout:     onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
-		BrowserSideCollapsed: a.browser.sideCollapsed,
+		PluginMarketURLs:      slices.Clone(a.pluginMarketURLs),
+		PluginAutoUpdate:      a.pluginAutoUpdate,
+		BrowserMode:           a.browser.on,
+		BrowserTabLayout:      onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
+		BrowserSideCollapsed:  a.browser.sideCollapsed,
+		BrowserRestoreSession: onOff(a.browser.restoreSession, (*bool)(nil), new(false)),
+		BrowserAutoPip:        a.browser.autoPip,
+		BrowserSleepMinutes:   normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
+		BrowserSavedTabs:      browserSavedTabs,
+		BrowserSavedGroups:    browserSavedGroups,
+		BrowserSavedActive:    browserSavedActive,
 	}
 }
 
@@ -1353,6 +1393,8 @@ func (a *app) saveSettings() {
 	s.KeyBindings = maps.Clone(s.KeyBindings)
 	s.MutedVideos = slices.Clone(s.MutedVideos)
 	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
+	s.BrowserSavedTabs = slices.Clone(s.BrowserSavedTabs)
+	s.BrowserSavedGroups = slices.Clone(s.BrowserSavedGroups)
 	a.saved = s
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -3192,6 +3234,30 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.saveSettings()
 				a.redraw()
 			}
+		})
+		s.row("启动时恢复上次的标签页", "重新打开 MyDouyin 时恢复上次未关闭的标签页与分组，后台标签将休眠以节省内存", func() {
+			on := a.browser.restoreSession
+			if ui.Switch(c.Key("browserRestoreSession"), &on).Label(tl("启动时恢复上次的标签页开关")).Changed() {
+				a.browser.restoreSession = on
+				a.saveSettings()
+				a.redraw()
+			}
+		})
+		s.row("切走播放标签时自动弹出小窗", "切换到其他标签页时，自动将当前正在播放的视频弹出为悬浮小窗", func() {
+			on := a.browser.autoPip
+			if ui.Switch(c.Key("browserAutoPip"), &on).Label(tl("切走播放标签时自动弹出小窗开关")).Changed() {
+				a.browser.autoPip = on
+				a.saveSettings()
+				a.redraw()
+			}
+		})
+		s.row("后台空闲标签自动休眠", "释放长时间未访问的后台标签解码器与内存，点击即可瞬间唤醒", func() {
+			cur := browserSleepMinutesLabel(a.browser.sleepMinutes)
+			s.seg("browserSleepMinutes", "后台空闲标签自动休眠选择", cur, []string{"关闭", "15 分钟", "30 分钟", "60 分钟"}, func(v string) {
+				a.browser.sleepMinutes = parseBrowserSleepMinutesLabel(v)
+				a.saveSettings()
+				a.redraw()
+			})
 		})
 	})
 }
