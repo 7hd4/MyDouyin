@@ -582,3 +582,285 @@ func TestBrowserTabsTopBarAlignmentAndSleepingTooltip(t *testing.T) {
 		t.Fatalf("sleeping tab tooltip = %q, want %q", got, "MyBili (休眠)")
 	}
 }
+
+func TestBrowserTabsGroupRenamePopover(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.setBrowserMode(true)
+	t2 := a.openModeBrowserTab(modeBili, true)
+	g := a.createBrowserTabGroup("追番组", "#3b82f6", t2.id)
+
+	tt := newTester(a)
+	tt.Frame()
+
+	// 1. Open rename popover via group pill context menu -> "重命名分组…".
+	if err := tt.RightClick("追番组"); err != nil {
+		t.Fatalf("right-click group pill: %v", err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem("重命名分组…"); err != nil {
+		t.Fatalf("choose 重命名分组…: %v", err)
+	}
+	tt.Frame()
+
+	if a.browser.groupRenameID != g.id {
+		t.Fatalf("groupRenameID = %d, want %d", a.browser.groupRenameID, g.id)
+	}
+	if !tt.HasText("重命名标签分组") {
+		t.Fatal("expected rename popover title 重命名标签分组")
+	}
+	if !tt.Focused("输入分组名称") {
+		t.Fatal("expected group rename input to be auto-focused")
+	}
+
+	// Recolor via swatch button inside the popover.
+	if err := tt.Click("粉色"); err != nil {
+		t.Fatalf("click 粉色 color swatch: %v", err)
+	}
+	tt.Frame()
+	if g.colorHex != "#ec4899" {
+		t.Fatalf("group colorHex = %q, want #ec4899", g.colorHex)
+	}
+
+	// Save renamed title via 保存 button.
+	a.browser.groupRenameText = "动画片单"
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatalf("click 保存: %v", err)
+	}
+	tt.Frame()
+	if a.browser.groupRenameID != 0 {
+		t.Fatalf("expected rename popover closed after save, got id=%d", a.browser.groupRenameID)
+	}
+	if g.name != "动画片单" {
+		t.Fatalf("group name after save = %q, want %q", g.name, "动画片单")
+	}
+
+	// 2. Open via openBrowserGroupRename, edit text, press Escape -> cancels cleanly.
+	a.openBrowserGroupRename(g.id)
+	tt.Frame()
+	if a.browser.groupRenameID != g.id {
+		t.Fatal("expected openBrowserGroupRename to open popover")
+	}
+	a.browser.groupRenameText = "不应保存"
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.browser.groupRenameID != 0 {
+		t.Fatalf("expected Escape to close rename popover, got id=%d", a.browser.groupRenameID)
+	}
+	if g.name != "动画片单" {
+		t.Fatalf("Escape should not save name, got %q", g.name)
+	}
+
+	// 3. Open again and click 取消 -> cancels cleanly.
+	a.openBrowserGroupRename(g.id)
+	tt.Frame()
+	a.browser.groupRenameText = "取消测试"
+	tt.Frame()
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if a.browser.groupRenameID != 0 || g.name != "动画片单" {
+		t.Fatalf("cancel failed: id=%d name=%q", a.browser.groupRenameID, g.name)
+	}
+
+	// 4. Submitting via Enter saves cleanly.
+	a.openBrowserGroupRename(g.id)
+	tt.Frame()
+	a.browser.groupRenameText = "周末合集"
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.browser.groupRenameID != 0 || g.name != "周末合集" {
+		t.Fatalf("Enter submit failed: id=%d name=%q", a.browser.groupRenameID, g.name)
+	}
+}
+
+func TestBrowserTabsVolumeTooltipAndNavButtons(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.setBrowserMode(true)
+	t1 := a.browser.tabs[0]
+	// Push a second page onto Douyin stack so Back is enabled.
+	sub := stub("作者主页", 1)
+	a.pages = append(a.pages, sub)
+
+	// Volume tooltip reflects active non-100% scale when unmuted.
+	if got := browserTabMuteTooltip(t1); got != "静音标签页" {
+		t.Fatalf("default volume tooltip = %q, want 静音标签页", got)
+	}
+	a.setBrowserTabVolumeScale(t1.id, 0.5)
+	if got := browserTabMuteTooltip(t1); got != "静音标签页 (50%)" {
+		t.Fatalf("50%% volume tooltip = %q, want 静音标签页 (50%%)", got)
+	}
+	t1.muted = true
+	if got := browserTabMuteTooltip(t1); got != "取消静音标签页" {
+		t.Fatalf("muted tooltip = %q, want 取消静音标签页", got)
+	}
+	a.setBrowserTabVolumeScale(t1.id, 0.75)
+	if t1.muted {
+		t.Fatal("setting volume scale should unmute tab")
+	}
+	if got := browserTabMuteTooltip(t1); got != "静音标签页 (75%)" {
+		t.Fatalf("75%% volume tooltip = %q, want 静音标签页 (75%%)", got)
+	}
+
+	tt := newTester(a)
+	tt.Frame()
+
+	// Top bar nav buttons render aligned vertically with top bar controls.
+	wantY := float32(24.0)
+	for _, label := range []string{"后退", "前进", "刷新"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("expected top bar nav button %q", label)
+		}
+		if diff := (r.Y + r.H/2) - wantY; diff < -0.1 || diff > 0.1 {
+			t.Fatalf("top bar nav button %q center Y = %v, want %v", label, r.Y+r.H/2, wantY)
+		}
+	}
+
+	// Click Back in top bar -> pops page and pushes to forward stack.
+	if err := tt.Click("后退"); err != nil {
+		t.Fatalf("click top bar 后退: %v", err)
+	}
+	tt.Frame()
+	if len(a.pages) != 1 || len(t1.forward) != 1 {
+		t.Fatalf("after top bar Back: pages=%d forward=%d, want 1/1", len(a.pages), len(t1.forward))
+	}
+
+	// Click Forward in top bar -> restores page.
+	if err := tt.Click("前进"); err != nil {
+		t.Fatalf("click top bar 前进: %v", err)
+	}
+	tt.Frame()
+	if len(a.pages) != 2 || len(t1.forward) != 0 {
+		t.Fatalf("after top bar Forward: pages=%d forward=%d, want 2/0", len(a.pages), len(t1.forward))
+	}
+
+	// Click Reload in top bar -> executes cleanly without panic.
+	if err := tt.Click("刷新"); err != nil {
+		t.Fatalf("click top bar 刷新: %v", err)
+	}
+	tt.Frame()
+
+	// Switch to vertical sidebar and verify Back / Forward / Reload there too.
+	a.setBrowserTabLayout(browserTabsSide)
+	tt.Frame()
+	for _, label := range []string{"后退", "前进", "刷新"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("expected sidebar nav button %q", label)
+		}
+	}
+	if err := tt.Click("后退"); err != nil {
+		t.Fatalf("click sidebar 后退: %v", err)
+	}
+	tt.Frame()
+	if len(a.pages) != 1 || len(t1.forward) != 1 {
+		t.Fatalf("after sidebar Back: pages=%d forward=%d, want 1/1", len(a.pages), len(t1.forward))
+	}
+	if err := tt.Click("前进"); err != nil {
+		t.Fatalf("click sidebar 前进: %v", err)
+	}
+	tt.Frame()
+	if len(a.pages) != 2 || len(t1.forward) != 0 {
+		t.Fatalf("after sidebar Forward: pages=%d forward=%d, want 2/0", len(a.pages), len(t1.forward))
+	}
+	if err := tt.Click("刷新"); err != nil {
+		t.Fatalf("click sidebar 刷新: %v", err)
+	}
+	tt.Frame()
+}
+
+func TestBrowserTabsCtrlTabFallbackAndPanelTabPriority(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.setBrowserMode(true)
+	t1 := a.browser.tabs[0]
+	t2 := a.openModeBrowserTab(modeBili, true)
+	t3 := a.openModeBrowserTab(modeYouTube, true)
+	// Order is [t1, t3, t2].
+
+	panelOpen := false
+	panelCur := "comments"
+	tt := ui.NewTester(func(c *ui.Context) {
+		testViewMu.Lock()
+		defer testViewMu.Unlock()
+		a.browserWrapContent(c, func() {
+			if panelOpen {
+				panelTabKeys(a, c, []string{"comments", "author", "related"}, panelCur, func(next string) {
+					panelCur = next
+				})
+			}
+			ui.Box(c).Fill()
+		})
+	}, 1000, 700)
+	tt.Frame()
+
+	// 1. No side panel open -> Ctrl+Tab / Ctrl+Shift+Tab cycles browser tabs.
+	if a.browser.panelTabsActive {
+		t.Fatal("expected panelTabsActive=false when no side panel is open")
+	}
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.Frame()
+	if a.browser.activeID != t3.id {
+		t.Fatalf("Ctrl+Tab activeID = %d, want %d", a.browser.activeID, t3.id)
+	}
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.Frame()
+	if a.browser.activeID != t2.id {
+		t.Fatalf("second Ctrl+Tab activeID = %d, want %d", a.browser.activeID, t2.id)
+	}
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyTab)
+	tt.Frame()
+	if a.browser.activeID != t3.id {
+		t.Fatalf("Ctrl+Shift+Tab activeID = %d, want %d", a.browser.activeID, t3.id)
+	}
+
+	// 2. Side panel with >=2 tabs open -> panelTabKeys keeps Ctrl+Tab and browser tab stays put.
+	panelOpen = true
+	tt.Frame()
+	if !a.browser.panelTabsActive {
+		t.Fatal("expected panelTabsActive=true when side panel with >=2 tabs is open")
+	}
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.Frame()
+	if panelCur != "author" {
+		t.Fatalf("Ctrl+Tab with panel open: panelCur = %q, want author", panelCur)
+	}
+	if a.browser.activeID != t3.id {
+		t.Fatalf("Ctrl+Tab with panel open switched browser tab to %d, want %d", a.browser.activeID, t3.id)
+	}
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyTab)
+	tt.Frame()
+	if panelCur != "comments" || a.browser.activeID != t3.id {
+		t.Fatalf("Ctrl+Shift+Tab with panel open: panelCur=%q activeID=%d, want comments/%d", panelCur, a.browser.activeID, t3.id)
+	}
+
+	// 3. Closing the side panel restores browser Ctrl+Tab fallback cleanly.
+	panelOpen = false
+	tt.Frame()
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyTab)
+	tt.Frame()
+	if a.browser.activeID != t1.id {
+		t.Fatalf("Ctrl+Shift+Tab after closing panel: activeID = %d, want %d", a.browser.activeID, t1.id)
+	}
+}
+
+func TestBrowserTabsShortcutsKeyGroupAndScope(t *testing.T) {
+	if got := keyGroupScope("浏览器标签页"); got != "window" {
+		t.Fatalf("keyGroupScope(浏览器标签页) = %q, want %q", got, "window")
+	}
+	found := false
+	for _, g := range keyGroups {
+		if g.title == "浏览器标签页" {
+			found = true
+			if len(g.fixed) < 11 {
+				t.Fatalf("浏览器标签页 keyGroup has %d fixed entries, want at least 11", len(g.fixed))
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatal("keyGroups missing 浏览器标签页 group")
+	}
+}

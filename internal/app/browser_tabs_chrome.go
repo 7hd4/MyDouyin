@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"time"
@@ -128,7 +129,7 @@ func (a *app) browserWindowKeys(c *ui.Context, modalOpen, textFocused bool) {
 			a.toggleBrowserMode()
 		}
 	})
-	if !a.browser.on || modalOpen {
+	if !a.browser.on || modalOpen || a.browser.groupRenameID != 0 {
 		return
 	}
 	c.OnWindowShortcut(ui.Cmd, ui.KeyT, func() {
@@ -171,7 +172,7 @@ func (a *app) browserWindowKeys(c *ui.Context, modalOpen, textFocused bool) {
 			a.toggleBrowserSideCollapsed()
 		}
 	})
-	inputFocused := textFocused || c.Focused(a.browser.switcherBox)
+	inputFocused := textFocused || c.Focused(a.browser.switcherBox) || c.Focused(a.browser.groupRenameBox)
 	if !inputFocused {
 		c.OnWindowShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
 			if !c.ShortcutRepeated() {
@@ -197,7 +198,7 @@ func (a *app) browserWindowKeys(c *ui.Context, modalOpen, textFocused bool) {
 }
 
 func (a *app) browserTabKeys(c *ui.Context, textFocused bool) {
-	if !a.browser.on {
+	if !a.browser.on || a.browser.groupRenameID != 0 {
 		return
 	}
 	for idx := range 9 {
@@ -218,7 +219,7 @@ func (a *app) browserTabKeys(c *ui.Context, textFocused bool) {
 			a.cycleBrowserTab(1)
 		}
 	})
-	if !textFocused && !c.Focused(a.browser.switcherBox) {
+	if !textFocused && !c.Focused(a.browser.switcherBox) && !c.Focused(a.browser.groupRenameBox) {
 		c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
 			if !c.ShortcutRepeated() {
 				a.browserTabGoBack()
@@ -300,6 +301,7 @@ func (a *app) browserUpdateEdgePeek(c *ui.Context, px, py float32, over, canTopP
 }
 
 func (a *app) browserWrapContent(c *ui.Context, inner func()) {
+	a.browser.panelTabsActive = false
 	if !a.browser.on {
 		inner()
 		return
@@ -367,7 +369,21 @@ func (a *app) browserWrapContent(c *ui.Context, inner func()) {
 
 		a.browserTabHoverPreviewOverlay(c)
 		a.browserTabSwitcherOverlay(c)
+		a.browserGroupRenameOverlay(c)
 	})
+
+	if a.browser.on && !a.browser.panelTabsActive && len(a.browser.tabs) > 1 && !a.browser.switcherOpen && a.browser.groupRenameID == 0 && !a.settingsOpen {
+		c.OnWindowShortcut(ui.Ctrl, ui.KeyTab, func() {
+			if !c.ShortcutRepeated() {
+				a.cycleBrowserTab(1)
+			}
+		})
+		c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyTab, func() {
+			if !c.ShortcutRepeated() {
+				a.cycleBrowserTab(-1)
+			}
+		})
+	}
 }
 
 func (a *app) browserTabIcon(c *ui.Context, t *browserTab, size float32, active bool) {
@@ -433,12 +449,162 @@ func (a *app) browserToggleGroupCollapsed(g *browserTabGroup) {
 	}
 }
 
+func (a *app) openBrowserGroupRename(groupID uint64) {
+	if !a.browser.on {
+		return
+	}
+	g := a.browserLookupGroup(groupID)
+	if g == nil {
+		return
+	}
+	a.browser.groupRenameID = g.id
+	a.browser.groupRenameText = g.name
+	a.browser.groupRenameFocus = true
+	a.browser.switcherOpen = false
+	a.browser.switcherQuery = ""
+	a.browser.switcherFocus = false
+	a.browser.hoverPreviewID = 0
+	a.browser.hoverPreviewSince = time.Time{}
+	a.browser.hoverPreviewRect = ui.Rect{}
+	a.redraw()
+}
+
+func (a *app) closeBrowserGroupRename() {
+	if a.browser.groupRenameID == 0 {
+		return
+	}
+	a.browser.groupRenameID = 0
+	a.browser.groupRenameText = ""
+	a.browser.groupRenameFocus = false
+	a.redraw()
+}
+
+func (a *app) submitBrowserGroupRename() {
+	if a.browser.groupRenameID == 0 {
+		return
+	}
+	id := a.browser.groupRenameID
+	name := strings.TrimSpace(a.browser.groupRenameText)
+	if name != "" {
+		a.renameBrowserTabGroup(id, name)
+	}
+	a.closeBrowserGroupRename()
+}
+
+func (a *app) browserGroupRenameOverlay(c *ui.Context) {
+	if !a.browser.on || a.browser.groupRenameID == 0 {
+		return
+	}
+	g := a.browserLookupGroup(a.browser.groupRenameID)
+	if g == nil {
+		a.closeBrowserGroupRename()
+		return
+	}
+	winW, _ := c.Size()
+	const popW float32 = 300
+	left := max(float32(8), (winW-popW)/2)
+
+	backdrop := ui.Box(c.Key("browser-group-rename-backdrop")).Absolute().Fill().ZIndex(95)
+	backdrop.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputPointerDown {
+			a.closeBrowserGroupRename()
+			return true
+		}
+		return false
+	})
+
+	panel := ui.Column(c.Key("browser-group-rename-panel")).Absolute().
+		Top(browserTopBarHeight+24).Left(left).Width(popW).ZIndex(96).
+		Padding(14, 14).Gap(12).
+		Background(pal.popover).Radius(12).Border(1, pal.hairline).
+		Shadow(0, 14, 34, -8, pal.cardShadow)
+
+	if panel.OverlayShortcut(0, ui.KeyEscape) {
+		a.closeBrowserGroupRename()
+		return
+	}
+
+	panel.Children(func() {
+		ui.Text(c, tl("重命名标签分组")).FontSize(13.5).FontWeight(600).TextColor(pal.strong).SingleLine()
+
+		focused := c.Focused(a.browser.groupRenameBox)
+		ui.Row(c.Key("browser-group-rename-input-row")).FillWidth().Height(34).
+			Padding(0, 10).Radius(9).AlignItems(ui.Center).
+			Background(onOff(focused, pal.searchFocus, pal.searchTint)).
+			Border(1, onOff(focused, pal.focusBorder, pal.searchBorder)).Children(func() {
+			in := ui.TextInputBase(c.Key("browser-group-rename-input"), &a.browser.groupRenameText).
+				Bind(&a.browser.groupRenameBox).
+				Grow(1).Shrink(1).MinWidth(0).FontSize(13).
+				TextColor(pal.text).PlaceholderColor(pal.faint).
+				Placeholder(tl("输入分组名称")).Label(tl("输入分组名称"))
+			if a.browser.groupRenameFocus {
+				a.browser.groupRenameFocus = false
+				in.Focus()
+			}
+			if in.Submitted() {
+				a.submitBrowserGroupRename()
+			}
+		})
+
+		ui.Row(c.Key("browser-group-rename-colors")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			for _, preset := range browserGroupColorPresets {
+				p := preset
+				dotColor := ui.Hex(p.hex)
+				selected := strings.EqualFold(strings.TrimSpace(g.colorHex), p.hex)
+				sw := ui.ButtonBase(c.Key("browser-group-color-"+p.hex)).Size(26, 26).Radius(13).Center().
+					FocusRing(false).Label(tl(p.label)).Tooltip(tl(p.label))
+				if selected {
+					sw.Border(2, dotColor)
+				} else if sw.Hovered() {
+					sw.Background(pal.hover)
+				}
+				sw.Children(func() {
+					ui.Box(c).Size(16, 16).Radius(8).Background(dotColor)
+				})
+				if sw.Clicked() {
+					a.recolorBrowserTabGroup(g.id, p.hex)
+				}
+			}
+		})
+
+		ui.Row(c.Key("browser-group-rename-actions")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Grow(1)
+			cancelBtn := ui.ButtonBase(c.Key("browser-group-rename-cancel")).Height(30).
+				Padding(0, 12).Radius(8).Center().FocusRing(false).
+				Label(tl("取消")).Border(1, pal.hairline)
+			cancelBtn.Background(onOff(cancelBtn.Hovered(), pal.hover, ui.Transparent))
+			cancelBtn.Children(func() {
+				ui.Text(c, tl("取消")).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
+			})
+			if cancelBtn.Clicked() {
+				a.closeBrowserGroupRename()
+			}
+
+			canSave := strings.TrimSpace(a.browser.groupRenameText) != ""
+			saveBtn := ui.ButtonBase(c.Key("browser-group-rename-save")).Height(30).
+				Padding(0, 14).Radius(8).Center().FocusRing(false).
+				Disabled(!canSave).Label(tl("保存")).
+				Background(onOff(canSave, pal.accent, pal.hover))
+			saveBtn.Children(func() {
+				ui.Text(c, tl("保存")).FontSize(12.5).FontWeight(600).
+					TextColor(onOff(canSave, white, pal.faint)).SingleLine()
+			})
+			if saveBtn.Clicked() {
+				a.submitBrowserGroupRename()
+			}
+		})
+	})
+}
+
 func (a *app) browserGroupContextMenu(m *ui.Menu, g *browserTabGroup) {
 	if g == nil {
 		return
 	}
 	if m.Item(tl(onOff(g.collapsed, "展开分组", "折叠分组"))).Chosen() {
 		a.browserToggleGroupCollapsed(g)
+	}
+	if m.Item(tl("重命名分组…")).Chosen() {
+		a.openBrowserGroupRename(g.id)
 	}
 	m.Separator()
 	for _, preset := range browserGroupColorPresets {
@@ -470,6 +636,16 @@ func (a *app) browserTabTooltip(t *browserTab, title string) string {
 	return title
 }
 
+func browserTabMuteTooltip(t *browserTab) string {
+	if t != nil && t.muted {
+		return tl("取消静音标签页")
+	}
+	if scale := browserTabVolumeScale(t); scale < 0.999 {
+		return fmt.Sprintf("%s (%d%%)", tl("静音标签页"), int(math.Round(scale*100)))
+	}
+	return tl("静音标签页")
+}
+
 func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab) {
 	if t == nil {
 		return
@@ -493,6 +669,17 @@ func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab) {
 	}
 	if m.Item(tl("静音其他标签页")).Disabled(len(a.browser.tabs) <= 1).Chosen() {
 		a.muteOtherBrowserTabs(t.id)
+	}
+	if t.kind == browserTabMode {
+		curScale := browserTabVolumeScale(t)
+		m.Submenu(tl("标签页音量"), func(sub *ui.Menu) {
+			for _, preset := range browserTabVolumePresets {
+				p := preset
+				if sub.Item(rawStr(p.label)).Radio(!t.muted && math.Abs(curScale-p.scale) < 0.05).Chosen() {
+					a.setBrowserTabVolumeScale(t.id, p.scale)
+				}
+			}
+		})
 	}
 	sleepDisabled := t.id == a.browser.activeID || t.kind == browserTabNew
 	if t.sleeping {
@@ -849,7 +1036,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 
 	winW, _ := c.Size()
 	const (
-		leadingDropW float32 = 34
+		leadingDropW float32 = 34 + 80 // '⌄' switcher button + Back/Forward/Reload nav group
 		plusBtnW     float32 = 38
 		trailingW    float32 = 70
 		flarePad     float32 = 9
@@ -890,6 +1077,35 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		if drop.Clicked() {
 			a.toggleBrowserTabSwitcher()
 		}
+
+		// 1b. Subtle Back / Forward / Reload navigation buttons
+		curTab := a.browserActiveTab()
+		canBack := a.browserTabCanGoBack(curTab)
+		canFwd := a.browserTabCanGoForward(curTab)
+		canReload := curTab != nil && curTab.kind == browserTabMode
+		ui.Row(c.Key("browser-top-nav")).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+			navBtn := func(key string, icon *ui.SVG, label string, enabled bool, onClick func()) {
+				b := ui.ButtonBase(c.Key(key)).Size(24, 24).Radius(8).Center().
+					Shrink(0).Disabled(!enabled).FocusRing(false).
+					Label(tl(label)).Tooltip(tl(label))
+				if enabled {
+					if b.Hovered() {
+						b.Background(cs.btnHover)
+					}
+				} else {
+					b.Opacity(0.35)
+				}
+				b.Children(func() {
+					ui.Icon(c, icon).Size(13, 13).TextColor(onOff(enabled && b.Hovered(), cs.iconStrong, cs.iconMuted))
+				})
+				if b.Clicked() && enabled {
+					onClick()
+				}
+			}
+			navBtn("browser-nav-back", iconBack, "后退", canBack, func() { a.browserTabGoBack() })
+			navBtn("browser-nav-fwd", iconNext, "前进", canFwd, func() { a.browserTabGoForward() })
+			navBtn("browser-nav-reload", iconRefresh, "刷新", canReload, func() { a.browserReloadActiveTab() })
+		})
 
 		// 2. Optional Pinned Tabs (compact Chrome pinned tabs, flush bottom when active)
 		if len(pinnedTabs) > 0 {
@@ -956,7 +1172,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 							muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
 							mb := ui.ButtonBase(c.Key(fmt.Sprintf("btab-pin-mute-%d", t.id))).Absolute().
 								Top(1).Right(1).Size(18, 18).Radius(9).Center().ZIndex(2).
-								FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel)).
+								FocusRing(false).Label(tl(muteLabel)).Tooltip(rawStr(browserTabMuteTooltip(t))).
 								Border(1, pal.hairline)
 							mb.Background(onOff(mb.Hovered(), cs.dropPillHov, pal.popover))
 							mb.Children(func() {
@@ -1097,7 +1313,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 					if playing || t.muted {
 						muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
 						mb := ui.ButtonBase(c.Key(fmt.Sprintf("btab-mute-%d", t.id))).Size(22, 22).Center().Radius(11).
-							Shrink(0).FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel))
+							Shrink(0).FocusRing(false).Label(tl(muteLabel)).Tooltip(rawStr(browserTabMuteTooltip(t)))
 						if mb.Hovered() {
 							mb.Background(cs.btnHover)
 						} else if playing && !t.muted {
@@ -1290,7 +1506,7 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 							muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
 							mb := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-pin-mute-%d", t.id))).Absolute().
 								Top(1).Right(1).Size(18, 18).Radius(9).Center().ZIndex(2).
-								FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel)).
+								FocusRing(false).Label(tl(muteLabel)).Tooltip(rawStr(browserTabMuteTooltip(t))).
 								Border(1, pal.hairline)
 							mb.Background(onOff(mb.Hovered(), pal.press, pal.popover))
 							mb.Children(func() {
@@ -1305,6 +1521,34 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 				}
 			})
 		}
+
+		curTab := a.browserActiveTab()
+		canBack := a.browserTabCanGoBack(curTab)
+		canFwd := a.browserTabCanGoForward(curTab)
+		canReload := curTab != nil && curTab.kind == browserTabMode
+		ui.Row(c.Key("browser-side-nav")).FillWidth().Height(26).Gap(4).AlignItems(ui.Center).Children(func() {
+			navBtn := func(key string, icon *ui.SVG, label string, enabled bool, onClick func()) {
+				b := ui.ButtonBase(c.Key(key)).Size(26, 26).Radius(7).Center().
+					Shrink(0).Disabled(!enabled).FocusRing(false).
+					Label(tl(label)).Tooltip(tl(label))
+				if enabled {
+					if b.Hovered() {
+						b.Background(pal.hover)
+					}
+				} else {
+					b.Opacity(0.35)
+				}
+				b.Children(func() {
+					ui.Icon(c, icon).Size(13, 13).TextColor(onOff(enabled && b.Hovered(), pal.strong, pal.muted))
+				})
+				if b.Clicked() && enabled {
+					onClick()
+				}
+			}
+			navBtn("browser-nav-back", iconBack, "后退", canBack, func() { a.browserTabGoBack() })
+			navBtn("browser-nav-fwd", iconNext, "前进", canFwd, func() { a.browserTabGoForward() })
+			navBtn("browser-nav-reload", iconRefresh, "刷新", canReload, func() { a.browserReloadActiveTab() })
+		})
 
 		newBtn := ui.ButtonBase(c.Key("browser-side-new")).Row().FillWidth().Height(34).
 			Padding(0, 10).Gap(7).Radius(10).AlignItems(ui.Center).
@@ -1429,7 +1673,7 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 						if playing || t.muted {
 							muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
 							mb := ui.ButtonBase(c.Key(fmt.Sprintf("bstab-mute-%d", t.id))).Size(22, 22).Center().Radius(11).
-								Shrink(0).FocusRing(false).Label(tl(muteLabel)).Tooltip(tl(muteLabel))
+								Shrink(0).FocusRing(false).Label(tl(muteLabel)).Tooltip(rawStr(browserTabMuteTooltip(t)))
 							if mb.Hovered() {
 								mb.Background(pal.press)
 							} else if playing && !t.muted {
