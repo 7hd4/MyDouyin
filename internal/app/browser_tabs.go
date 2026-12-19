@@ -44,17 +44,30 @@ type browserSavedGroup struct {
 	Collapsed bool   `json:"collapsed,omitempty"`
 }
 
+type browserVolumePreset struct {
+	label string
+	scale float64
+}
+
+var browserTabVolumePresets = []browserVolumePreset{
+	{label: "100%", scale: 1.0},
+	{label: "75%", scale: 0.75},
+	{label: "50%", scale: 0.50},
+	{label: "25%", scale: 0.25},
+}
+
 type browserSavedTab struct {
-	Kind        string `json:"kind,omitempty"`
-	Mode        string `json:"mode,omitempty"`
-	PluginID    string `json:"pluginId,omitempty"`
-	Pinned      bool   `json:"pinned,omitempty"`
-	Muted       bool   `json:"muted,omitempty"`
-	GroupID     uint64 `json:"groupId,omitempty"`
-	CustomTitle string `json:"customTitle,omitempty"`
-	Omnibox     string `json:"omnibox,omitempty"`
-	Query       string `json:"query,omitempty"`
-	TargetID    string `json:"targetId,omitempty"`
+	Kind        string  `json:"kind,omitempty"`
+	Mode        string  `json:"mode,omitempty"`
+	PluginID    string  `json:"pluginId,omitempty"`
+	Pinned      bool    `json:"pinned,omitempty"`
+	Muted       bool    `json:"muted,omitempty"`
+	VolumeScale float64 `json:"volumeScale,omitempty"`
+	GroupID     uint64  `json:"groupId,omitempty"`
+	CustomTitle string  `json:"customTitle,omitempty"`
+	Omnibox     string  `json:"omnibox,omitempty"`
+	Query       string  `json:"query,omitempty"`
+	TargetID    string  `json:"targetId,omitempty"`
 }
 
 type browserTabForwardEntry struct {
@@ -143,6 +156,7 @@ type browserTab struct {
 	pluginID    string
 	pinned       bool
 	muted        bool
+	volumeScale  float64
 	savedMuted   bool // legacy/classic restore tracking
 	sleeping     bool
 	lastActiveAt time.Time
@@ -191,6 +205,15 @@ type browserWorkspace struct {
 
 	groups      []*browserTabGroup
 	nextGroupID uint64
+
+	// Inline tab group rename popover state.
+	groupRenameID    uint64
+	groupRenameText  string
+	groupRenameBox   ui.Handle
+	groupRenameFocus bool
+
+	// Tracks whether a side panel with >=2 tabs claimed Ctrl+Tab this frame.
+	panelTabsActive bool
 
 	// Drag-to-reorder and tear-out transient pointer state.
 	dragTabID    uint64
@@ -272,4 +295,32 @@ func (a *app) browserActiveIndex() int {
 func (a *app) browserActiveIsNewTab() bool {
 	t := a.browserActiveTab()
 	return a.browser.on && t != nil && t.kind == browserTabNew
+}
+
+func browserTabVolumeScale(t *browserTab) float64 {
+	if t == nil || t.volumeScale <= 0 || t.volumeScale >= 0.999 {
+		return 1.0
+	}
+	if t.volumeScale < 0.1 {
+		return 0.1
+	}
+	return t.volumeScale
+}
+
+func (a *app) setBrowserTabVolumeScale(id uint64, scale float64) {
+	t := a.browserTabByID(id)
+	if t == nil {
+		return
+	}
+	if scale <= 0 || scale >= 0.999 {
+		t.volumeScale = 0
+	} else {
+		t.volumeScale = max(0.1, min(1.0, scale))
+	}
+	if t.muted {
+		t.muted = false
+	}
+	a.browserApplyTabVolume(t)
+	a.saveSettings()
+	a.redraw()
 }
