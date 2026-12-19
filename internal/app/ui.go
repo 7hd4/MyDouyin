@@ -403,11 +403,13 @@ func (a *app) view(c *ui.Context) {
 	defer a.syncWindowButtons()
 	defer a.refreshTrayMenu()
 	var p *page
-	if a.isShortVideo() {
+	if a.isShortVideo() && len(a.pages) > 0 {
 		p = a.cur()
-		a.syncLiveRoom(p)
+		if p != nil {
+			a.syncLiveRoom(p)
+		}
 	}
-	if m := a.collectFolders; m != nil && (a.mode != modeDouyin || !p.plays() || a.clear || p.idx >= len(p.list) || p.list[p.idx] != m.slot) {
+	if m := a.collectFolders; m != nil && (a.mode != modeDouyin || p == nil || !p.plays() || a.clear || p.idx >= len(p.list) || p.list[p.idx] != m.slot) {
 		a.collectFolders = nil
 	}
 	if s := a.shownVideo(); s == nil || s.v.Live != nil || s.v.IsAlbum() || len(s.v.Chapters) == 0 {
@@ -664,6 +666,7 @@ func (a *app) view(c *ui.Context) {
 		a.beginDockBackToTop()
 		defer a.finishDockBackToTop(c)
 		if a.browserActiveIsNewTab() {
+			a.mainVideo.off = true
 			a.browserNewTabView(c)
 			return
 		}
@@ -702,6 +705,17 @@ func (a *app) view(c *ui.Context) {
 		if a.mode.isPlugin() {
 			a.pluginView(c)
 			return
+		}
+		var curPage *page
+		if len(a.pages) > 0 {
+			curPage = a.cur()
+		}
+		if curPage == nil {
+			return
+		}
+		if curPage != p {
+			p = curPage
+			a.syncLiveRoom(p)
 		}
 		if chat := a.liveChat; chat != nil && chat.view != nil {
 			ui.WebView(c.Key("live-web"), chat.view).Absolute().Top(0).Left(0).Size(4, 4).ZIndex(-3)
@@ -859,6 +873,11 @@ func (a *app) view(c *ui.Context) {
 		a.browserWrapContent(c, stage)
 		a.autoScrollFrame(c, root)
 	})
+	if a.isShortVideo() && len(a.pages) > 0 {
+		p = a.cur()
+	} else {
+		p = nil
+	}
 	if !modalOpen {
 		a.searchKeys(c, textFocused || c.FocusTakesText())
 	}
@@ -909,7 +928,7 @@ func (a *app) view(c *ui.Context) {
 		a.commentShareDialog(c)
 		a.relationsDialog(c)
 		a.localDialogs(c)
-		if a.liveChat != nil && a.liveChat.gifts.open && p.idx < len(p.list) {
+		if a.liveChat != nil && a.liveChat.gifts.open && p != nil && p.idx < len(p.list) {
 			a.liveGiftDialog(c, a.liveChat, p.list[p.idx].v.Author)
 		}
 		a.loginPanel(c)

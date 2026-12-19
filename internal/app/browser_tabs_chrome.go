@@ -310,8 +310,21 @@ func (a *app) browserTabIcon(c *ui.Context, t *browserTab, size float32, active 
 	ui.Icon(c, iconCompass).Size(size, size).TextColor(onOff(active, pal.accent, pal.muted)).Shrink(0)
 }
 
-func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab, idx int) {
+func (a *app) browserTabIndex(id uint64) int {
+	for i, tab := range a.browser.tabs {
+		if tab != nil && tab.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab) {
 	if t == nil {
+		return
+	}
+	idx := a.browserTabIndex(t.id)
+	if idx < 0 {
 		return
 	}
 	if m.Item(tl("新建标签页")).Shortcut(ui.Cmd, ui.KeyT).Chosen() {
@@ -469,15 +482,15 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 	leftPad := brandBarLeft()
 	cs := a.browserChromeStripColors(floating)
 
-	var pinnedIdx, unpinnedIdx []int
-	for i, tab := range a.browser.tabs {
+	var pinnedTabs, unpinnedTabs []*browserTab
+	for _, tab := range a.browser.tabs {
 		if tab == nil {
 			continue
 		}
 		if tab.pinned {
-			pinnedIdx = append(pinnedIdx, i)
+			pinnedTabs = append(pinnedTabs, tab)
 		} else {
-			unpinnedIdx = append(unpinnedIdx, i)
+			unpinnedTabs = append(unpinnedTabs, tab)
 		}
 	}
 
@@ -488,14 +501,14 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		trailingW    float32 = 70
 		flarePad     float32 = 9
 	)
-	pinnedW := float32(len(pinnedIdx)) * 38
-	if len(pinnedIdx) > 0 && len(unpinnedIdx) > 0 {
+	pinnedW := float32(len(pinnedTabs)) * 38
+	if len(pinnedTabs) > 0 && len(unpinnedTabs) > 0 {
 		pinnedW += 10
 	}
 	availW := winW - leftPad - rightPad - leadingDropW - pinnedW - plusBtnW - trailingW - 2*flarePad - 12
 	tabW := float32(204)
-	if len(unpinnedIdx) > 0 {
-		tabW = max(124, min(216, availW/float32(len(unpinnedIdx))))
+	if len(unpinnedTabs) > 0 {
+		tabW = max(124, min(216, availW/float32(len(unpinnedTabs))))
 	}
 
 	prevHover := a.browser.hoveredTabID
@@ -516,7 +529,8 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		drop := ui.ButtonBase(c.Key("browser-all-tabs")).Size(28, 28).Radius(9).Center().
 			Shrink(0).FocusRing(false).Label(tl("全部标签页")).Tooltip(tl("全部标签页")).
 			Menu(func(m *ui.Menu) {
-				for _, tab := range a.browser.tabs {
+				tabsSnap := append([]*browserTab(nil), a.browser.tabs...)
+				for _, tab := range tabsSnap {
 					if tab == nil {
 						continue
 					}
@@ -546,12 +560,11 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		})
 
 		// 2. Optional Pinned Tabs (compact Chrome pinned tabs, flush bottom when active)
-		if len(pinnedIdx) > 0 {
+		if len(pinnedTabs) > 0 {
 			ui.Row(c.Key("browser-top-pinned")).Height(tabRowH).Padding(0, 2, 0, 4).Gap(2).
 				AlignItems(ui.Center).Shrink(0).Children(func() {
-				for _, idx := range pinnedIdx {
-					i := idx
-					t := a.browser.tabs[i]
+				for _, tab := range pinnedTabs {
+					t := tab
 					active := t.id == a.browser.activeID
 					playing := a.browserTabPlaying(t)
 					title := a.browserTabTitle(t)
@@ -571,7 +584,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 							p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 3, W: max(0, r.W-4), H: max(0, r.H-6)}, cs.hoverFill, 10)
 						}
 					})
-					pill.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t, i) })
+					pill.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
 					pill.Children(func() {
 						a.browserTabIcon(c, t, 16, active)
 						if playing || t.muted {
@@ -585,7 +598,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 					}
 				}
 			})
-			if len(unpinnedIdx) > 0 && a.browser.tabs[pinnedIdx[len(pinnedIdx)-1]].id != a.browser.activeID && a.browser.tabs[unpinnedIdx[0]].id != a.browser.activeID {
+			if len(unpinnedTabs) > 0 && pinnedTabs[len(pinnedTabs)-1].id != a.browser.activeID && unpinnedTabs[0].id != a.browser.activeID {
 				ui.Box(c).Width(2).Height(16).Radius(1).Background(cs.divider).Shrink(0)
 			}
 		}
@@ -593,16 +606,15 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		// 3. Unpinned Chrome Tab Strip + immediate '+' New Tab button right beside the last tab
 		ui.ScrollHorizontal(c.Key("browser-top-scroll")).Grow(1).Shrink(1).MinWidth(0).Height(tabRowH).
 			Padding(0, flarePad, 0, flarePad).Gap(0).AlignItems(ui.Center).Children(func() {
-			for pos, idx := range unpinnedIdx {
-				i := idx
-				t := a.browser.tabs[i]
+			for pos, tab := range unpinnedTabs {
+				t := tab
 				active := t.id == a.browser.activeID
 				playing := a.browserTabPlaying(t)
 				title := a.browserTabTitle(t)
 
 				showLeftDivider := false
 				if pos > 0 && !active {
-					prevTab := a.browser.tabs[unpinnedIdx[pos-1]]
+					prevTab := unpinnedTabs[pos-1]
 					if prevTab != nil && prevTab.id != a.browser.activeID && prevTab.id != prevHover && t.id != prevHover {
 						showLeftDivider = true
 					}
@@ -629,7 +641,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 
 				midClose := a.browserMiddleCloseHandler(t.id)
 				pill.HandleInput(midClose)
-				pill.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t, i) })
+				pill.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
 
 				pill.Children(func() {
 					act := ui.ButtonBase(c.Key(fmt.Sprintf("btab-act-%d", t.id))).Row().
@@ -726,15 +738,15 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 	topPad := onOff(runtime.GOOS == "darwin", float32(38), 10)
 
-	var pinnedIdx, unpinnedIdx []int
-	for i, tab := range a.browser.tabs {
+	var pinnedTabs, unpinnedTabs []*browserTab
+	for _, tab := range a.browser.tabs {
 		if tab == nil {
 			continue
 		}
 		if tab.pinned {
-			pinnedIdx = append(pinnedIdx, i)
+			pinnedTabs = append(pinnedTabs, tab)
 		} else {
-			unpinnedIdx = append(unpinnedIdx, i)
+			unpinnedTabs = append(unpinnedTabs, tab)
 		}
 	}
 
@@ -767,11 +779,10 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 			}
 		})
 
-		if len(pinnedIdx) > 0 {
+		if len(pinnedTabs) > 0 {
 			ui.Row(c.Key("browser-side-pinned")).Wrap().Gap(6).Children(func() {
-				for _, idx := range pinnedIdx {
-					i := idx
-					t := a.browser.tabs[i]
+				for _, tab := range pinnedTabs {
+					t := tab
 					active := t.id == a.browser.activeID
 					playing := a.browserTabPlaying(t)
 					title := a.browserTabTitle(t)
@@ -786,7 +797,7 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 					default:
 						tile.Background(pal.hover)
 					}
-					tile.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t, i) })
+					tile.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
 					tile.Children(func() {
 						a.browserTabIcon(c, t, 18, active)
 						if active {
@@ -823,9 +834,8 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 
 		ui.Scroll(c.Key("browser-side-list")).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
-				for _, idx := range unpinnedIdx {
-					i := idx
-					t := a.browser.tabs[i]
+				for _, tab := range unpinnedTabs {
+					t := tab
 					active := t.id == a.browser.activeID
 					playing := a.browserTabPlaying(t)
 					title := a.browserTabTitle(t)
@@ -844,7 +854,7 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 					}
 					midClose := a.browserMiddleCloseHandler(t.id)
 					row.HandleInput(midClose)
-					row.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t, i) })
+					row.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
 
 					row.Children(func() {
 						if active {

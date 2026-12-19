@@ -413,20 +413,10 @@ func (a *app) browserTargetTab(mode appMode, customTitle string, background bool
 		return t
 	}
 	if cur := a.browserActiveTab(); cur != nil && cur.kind == browserTabNew {
-		cur.kind = browserTabMode
-		cur.mode = mode
-		if mode.isPlugin() {
-			cur.pluginID = a.resolvePluginID(mode)
-		} else {
-			cur.pluginID = ""
-		}
-		if title != "" {
+		a.switchMainMode(mode)
+		if title != "" && cur.kind == browserTabMode {
 			cur.customTitle = title
 		}
-		a.browser.switching = true
-		a.changeMainMode(mode, false)
-		a.browser.switching = false
-		a.redraw()
 		return cur
 	}
 	if cur := a.browserActiveTab(); cur != nil && cur.mode == mode && (!mode.isPlugin() || cur.pluginID == a.resolvePluginID(mode)) {

@@ -368,3 +368,176 @@ func TestBrowserTabsChromeSettingsPanelControls(t *testing.T) {
 		t.Fatal("expected settings switch to enable sideAutoHide")
 	}
 }
+
+func TestBrowserTabsSwitchFromNonShortToDouyinAndCloseNonLastTab(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	// Start on a non-short-video mode (matches user starting in Hongguo/Bili).
+	a.mode = modeHongguo
+	a.ensureHG()
+	a.setBrowserMode(true)
+	tHG := a.browser.tabs[0]
+	tDY := a.openModeBrowserTab(modeDouyin, true)
+	tBili := a.openModeBrowserTab(modeBili, true)
+	// Order is [tHG (active), tBili, tDY].
+
+	tt := newTester(a)
+	tt.Frame()
+
+	// Clicking the Douyin tab in the top bar switches from modeHongguo (p == nil)
+	// to modeDouyin before content() runs in the same frame; must not nil-panic.
+	dyTitle := a.browserTabTitle(tDY)
+	if err := tt.Click(dyTitle); err != nil {
+		t.Fatalf("click Douyin tab (%q): %v", dyTitle, err)
+	}
+	tt.Frame()
+	if a.browser.activeID != tDY.id || a.mode != modeDouyin {
+		t.Fatalf("after clicking Douyin tab: active=%d mode=%v, want %d/%v", a.browser.activeID, a.mode, tDY.id, modeDouyin)
+	}
+
+	// Switch back to Hongguo, then middle-click the FIRST tab (tHG) while 3 tabs
+	// exist: mutating a.browser.tabs mid-loop must not panic with index out of range.
+	hgTitle := a.browserTabTitle(tHG)
+	if err := tt.Click(hgTitle); err != nil {
+		t.Fatalf("click Hongguo tab (%q): %v", hgTitle, err)
+	}
+	tt.Frame()
+	if a.browser.activeID != tHG.id || a.mode != modeHongguo {
+		t.Fatalf("after clicking Hongguo tab: active=%d mode=%v", a.browser.activeID, a.mode)
+	}
+
+	// Closing the middle tab (tBili) via close button while another tab follows it
+	// also shrinks a.browser.tabs mid-loop; must not panic in either layout.
+	biliTitle := a.browserTabTitle(tBili)
+	biliRect, ok := tt.Find(biliTitle)
+	if !ok {
+		t.Fatalf("expected Bili tab (%q) in top bar", biliTitle)
+	}
+	tt.PressButton(2, biliRect.X+biliRect.W/2, biliRect.Y+biliRect.H/2)
+	tt.ReleaseButton(2, biliRect.X+biliRect.W/2, biliRect.Y+biliRect.H/2)
+	tt.Frame()
+	if len(a.browser.tabs) != 2 {
+		t.Fatalf("after middle-closing middle tab: len=%d, want 2", len(a.browser.tabs))
+	}
+
+	// Now close active tHG (index 0) while tDY (index 1) is next: activates Douyin
+	// from modeHongguo in the same frame AND shrinks tabs mid-loop.
+	hgRect, ok := tt.Find(hgTitle)
+	if !ok {
+		t.Fatalf("expected Hongguo tab (%q) in top bar", hgTitle)
+	}
+	tt.PressButton(2, hgRect.X+hgRect.W/2, hgRect.Y+hgRect.H/2)
+	tt.ReleaseButton(2, hgRect.X+hgRect.W/2, hgRect.Y+hgRect.H/2)
+	tt.Frame()
+	if a.browser.activeID != tDY.id || a.mode != modeDouyin {
+		t.Fatalf("after closing Hongguo tab: active=%d mode=%v, want %d/%v", a.browser.activeID, a.mode, tDY.id, modeDouyin)
+	}
+
+	// Repeat close-non-last-tab and non-short -> Douyin switch in vertical sidebar.
+	a.setBrowserTabLayout(browserTabsSide)
+	tHG2 := a.openModeBrowserTab(modeHongguo, false)
+	_ = a.openModeBrowserTab(modeYouTube, true)
+	tt.Frame()
+	if err := tt.Click(a.browserTabTitle(tDY)); err != nil {
+		t.Fatalf("sidebar click Douyin tab: %v", err)
+	}
+	tt.Frame()
+	if a.browser.activeID != tDY.id || a.mode != modeDouyin {
+		t.Fatalf("sidebar switch to Douyin failed: active=%d mode=%v", a.browser.activeID, a.mode)
+	}
+	// Middle-close tHG2 (not the last tab in sidebar).
+	hg2Rect, ok := tt.Find(a.browserTabTitle(tHG2))
+	if !ok {
+		t.Fatalf("expected tHG2 in sidebar")
+	}
+	tt.PressButton(2, hg2Rect.X+hg2Rect.W/2, hg2Rect.Y+hg2Rect.H/2)
+	tt.ReleaseButton(2, hg2Rect.X+hg2Rect.W/2, hg2Rect.Y+hg2Rect.H/2)
+	tt.Frame()
+	if len(a.browser.tabs) != 2 {
+		t.Fatalf("sidebar after middle-close: len=%d, want 2", len(a.browser.tabs))
+	}
+}
+
+func TestBrowserTabsHongguoPlusNewTabLaunchDouyinAndCloseFirstViaButton(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.mode = modeHongguo
+	a.ensureHG()
+	a.setBrowserMode(true)
+	tHG := a.browser.tabs[0]
+
+	tt := newTester(a)
+	tt.Frame()
+
+	// Click '+' to add a new tab while on Hongguo.
+	if err := tt.Click("新建标签页"); err != nil {
+		t.Fatalf("click + new tab: %v", err)
+	}
+	tt.Frame()
+	if !a.browserActiveIsNewTab() || len(a.browser.tabs) != 2 {
+		t.Fatalf("after +: activeIsNew=%v len=%d", a.browserActiveIsNewTab(), len(a.browser.tabs))
+	}
+
+	// Launch Douyin inside the new tab via its quick-launch card.
+	if err := tt.Click(a.modeTitle(modeDouyin)); err != nil {
+		t.Fatalf("click %s card on new tab: %v", a.modeTitle(modeDouyin), err)
+	}
+	tt.Frame()
+	tDY := a.browserActiveTab()
+	if tDY == nil || tDY.mode != modeDouyin || a.mode != modeDouyin {
+		t.Fatalf("after clicking 抖音 card: tab=%+v mode=%v", tDY, a.mode)
+	}
+
+	// Switch back to Hongguo tab, then click '+' again, then switch directly to Douyin tab.
+	if err := tt.Click(a.browserTabTitle(tHG)); err != nil {
+		t.Fatalf("click Hongguo tab: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("新建标签页"); err != nil {
+		t.Fatalf("click + second new tab: %v", err)
+	}
+	tt.Frame()
+	if len(a.browser.tabs) != 3 {
+		t.Fatalf("expected 3 tabs, got %d", len(a.browser.tabs))
+	}
+	if err := tt.Click(a.browserTabTitle(tDY)); err != nil {
+		t.Fatalf("click Douyin tab from New Tab (a.mode=%v): %v", a.mode, err)
+	}
+	tt.Frame()
+	if a.browser.activeID != tDY.id || a.mode != modeDouyin {
+		t.Fatalf("expected active Douyin tab, got id=%d mode=%v", a.browser.activeID, a.mode)
+	}
+
+	// Click the first tab's '×' close button directly while 2 more tabs follow it.
+	closeRect, ok := tt.Find("关闭标签页")
+	if !ok {
+		t.Fatal("expected 关闭标签页 button in top bar")
+	}
+	tt.ClickAt(closeRect.X+closeRect.W/2, closeRect.Y+closeRect.H/2)
+	tt.Frame()
+	if len(a.browser.tabs) != 2 {
+		t.Fatalf("expected 2 tabs after clicking first × button, got %d", len(a.browser.tabs))
+	}
+}
+
+func TestBrowserTabsOmniboxFromNewTabIsolatesSiblingSession(t *testing.T) {
+	a := newBrowserChromeTestApp()
+	a.mode = modeBili
+	a.ensureBili()
+	a.setBrowserMode(true)
+	t1 := a.browser.tabs[0]
+	b1 := a.bili
+	if b1 == nil {
+		t.Fatal("expected initial bili instance")
+	}
+
+	a.openNewBrowserTab()
+	if !a.browserOpenOmnibox("b: golang", false) {
+		t.Fatal("expected omnibox b: prefix to succeed")
+	}
+	t2 := a.browserActiveTab()
+	if t2 == nil || t2.id == t1.id || t2.kind != browserTabMode || t2.mode != modeBili {
+		t.Fatalf("unexpected active tab after omnibox: %+v", t2)
+	}
+	if t2.bili == nil || t2.bili == b1 || t1.bili != b1 {
+		t.Fatalf("expected isolated bili session for new tab: t1.bili=%p t2.bili=%p b1=%p", t1.bili, t2.bili, b1)
+	}
+}
