@@ -8,12 +8,80 @@ import (
 )
 
 const (
-	browserTopBarHeight      float32 = 42
-	browserSideBarWidth      float32 = 220
-	browserMaxClosedTabs     int     = 20
-	browserEdgePeekZone      float32 = 14
-	browserEdgePeekLinger            = 260 * time.Millisecond
+	browserTopBarHeight       float32 = 42
+	browserSideBarWidth       float32 = 220
+	browserMaxClosedTabs      int     = 20
+	browserEdgePeekZone       float32 = 14
+	browserEdgePeekLinger             = 260 * time.Millisecond
+	browserHoverPreviewDelay          = 350 * time.Millisecond
+	browserBgTickInterval             = 250 * time.Millisecond
 )
+
+type browserGroupColorPreset struct {
+	label string
+	hex   string
+}
+
+var browserGroupColorPresets = []browserGroupColorPreset{
+	{label: "蓝色", hex: "#3b82f6"},
+	{label: "粉色", hex: "#ec4899"},
+	{label: "绿色", hex: "#22c55e"},
+	{label: "橙色", hex: "#f97316"},
+	{label: "紫色", hex: "#a855f7"},
+}
+
+type browserTabGroup struct {
+	id        uint64
+	name      string
+	colorHex  string
+	collapsed bool
+}
+
+type browserSavedGroup struct {
+	ID        uint64 `json:"id"`
+	Name      string `json:"name,omitempty"`
+	ColorHex  string `json:"colorHex,omitempty"`
+	Collapsed bool   `json:"collapsed,omitempty"`
+}
+
+type browserSavedTab struct {
+	Kind        string `json:"kind,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	PluginID    string `json:"pluginId,omitempty"`
+	Pinned      bool   `json:"pinned,omitempty"`
+	Muted       bool   `json:"muted,omitempty"`
+	GroupID     uint64 `json:"groupId,omitempty"`
+	CustomTitle string `json:"customTitle,omitempty"`
+	Omnibox     string `json:"omnibox,omitempty"`
+	Query       string `json:"query,omitempty"`
+	TargetID    string `json:"targetId,omitempty"`
+}
+
+type browserTabForwardEntry struct {
+	shortPage  *page
+	biliPage   *biliPage
+	ytPage     *ytPage
+	hgPage     *hgPage
+	fqPage     *fqPage
+	rrPage     *rrPage
+	tvPage     *tvPage
+	xmPage     *xmPage
+	pluginPage *pluginPage
+}
+
+type browserTabPreviewInfo struct {
+	title    string
+	platform string
+	status   string
+	playing  bool
+	muted    bool
+	sleeping bool
+	hasProg  bool
+	at       time.Duration
+	dur      time.Duration
+	coverURL string
+	coverImg *images
+}
 
 type browserTabLayout string
 
@@ -73,14 +141,18 @@ type browserTab struct {
 	kind        browserTabKind
 	mode        appMode
 	pluginID    string
-	pinned      bool
-	muted       bool
-	savedMuted  bool // previous global mute state before this muted tab mounted
-	customTitle string
-	omnibox     string
-	omniboxBox  ui.Handle
-	focusOmni   bool
-	stage       modeMemory
+	pinned       bool
+	muted        bool
+	savedMuted   bool // legacy/classic restore tracking
+	sleeping     bool
+	lastActiveAt time.Time
+	groupID      uint64
+	forward      []browserTabForwardEntry
+	customTitle  string
+	omnibox      string
+	omniboxBox   ui.Handle
+	focusOmni    bool
+	stage        modeMemory
 
 	short  *shortTabSession
 	bili   *biliApp
@@ -98,9 +170,12 @@ type browserTab struct {
 // false, the application runs in classic single-surface mode with zero
 // behavioral change.
 type browserWorkspace struct {
-	on            bool
-	layout        browserTabLayout
-	sideCollapsed bool
+	on             bool
+	layout         browserTabLayout
+	sideCollapsed  bool
+	restoreSession bool
+	autoPip        bool
+	sleepMinutes   int
 
 	topPeek    bool
 	topPeekAt  time.Time
@@ -113,6 +188,42 @@ type browserWorkspace struct {
 	nextID       uint64
 	closed       []*browserTab
 	switching    bool
+
+	groups      []*browserTabGroup
+	nextGroupID uint64
+
+	// Drag-to-reorder and tear-out transient pointer state.
+	dragTabID    uint64
+	dragStartX   float32
+	dragStartY   float32
+	dragCurX     float32
+	dragCurY     float32
+	dragActive   bool
+	dragVertical bool
+	dragBounds   map[uint64]ui.Rect
+
+	// Hover preview card transient state.
+	hoverPreviewID    uint64
+	hoverPreviewSince time.Time
+	hoverPreviewRect  ui.Rect
+
+	// Searchable All-Tabs Switcher popover state (Cmd+Shift+A / '⌄').
+	switcherOpen  bool
+	switcherQuery string
+	switcherBox   ui.Handle
+	switcherFocus bool
+
+	// Pending restored session applied once window/services are ready.
+	pendingRestoreTabs   []browserSavedTab
+	pendingRestoreGroups []browserSavedGroup
+	pendingRestoreActive int
+	pendingRestoreReady  bool
+
+	// Auto-PiP origin tab tracking.
+	autoPipTabID uint64
+
+	// Background tab ticker throttle.
+	lastBgTick time.Time
 
 	// Shared canonical mode instances whose backend Service, Store, and cover
 	// cache are reused across sibling tabs of the same platform.
