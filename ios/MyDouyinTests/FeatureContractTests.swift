@@ -276,6 +276,42 @@ final class FeatureContractTests: XCTestCase {
                      "nothing on disk and no core copy")
     }
 
+    // MARK: - Launch page (#1112)
+
+    @MainActor
+    func testLaunchPageSurvivesRelaunchAndOpensOnTheChosenTab() throws {
+        let suite = "MyDouyinTests.launch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let fresh = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        fresh.attachCore(state: .unavailable, client: nil, repository: nil)
+        XCTAssertEqual(fresh.activeMode, .douyin, "a fresh install opens on 抖音 as before")
+        XCTAssertEqual(fresh.activeChannelId(for: .douyin), "recommend", "on its first tab as before")
+        XCTAssertEqual(fresh.activeChannelId(for: .hongguo), "recommend")
+
+        fresh.setLaunchMode(.hongguo)
+        fresh.setLaunchChannel("theater", for: .hongguo)
+        fresh.setLaunchChannel("picks", for: .douyin)
+        XCTAssertEqual(fresh.settings.defaultMode, .hongguo, "the core's default mode follows")
+
+        let relaunched = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        relaunched.attachCore(state: .unavailable, client: nil, repository: nil)
+        XCTAssertEqual(relaunched.activeMode, .hongguo, "the chosen platform opens")
+        XCTAssertEqual(relaunched.activeChannelId(for: .hongguo), "theater")
+        let opened = try XCTUnwrap(relaunched.channels(for: .hongguo).first { $0.id == "theater" })
+        XCTAssertFalse(opened.kind.isImmersiveSwipe, "a browse tab: no swipe feed starts playing on open")
+        XCTAssertEqual(relaunched.activeChannelId(for: .douyin), "picks")
+
+        relaunched.selectChannel("recommend", for: .douyin)
+        XCTAssertEqual(relaunched.activeChannelId(for: .douyin), "recommend", "a tab picked this session wins")
+
+        relaunched.setLaunchChannel("gone", for: .tiktok)
+        XCTAssertEqual(relaunched.activeChannelId(for: .tiktok), "foryou", "a tab the mode no longer has falls back to its first")
+        relaunched.setLaunchChannel(nil, for: .hongguo)
+        XCTAssertEqual(AppStore(repository: MockMediaRepository.shared, defaults: defaults).launchChannels[.hongguo], nil)
+    }
+
     // MARK: - Helpers
 
     override func tearDown() {

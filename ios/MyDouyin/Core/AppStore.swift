@@ -100,7 +100,13 @@ final class AppStore {
         .readListen: .fanqie,
     ]
     private(set) var selectedChannelByMode: [ModeID: String] = [:]
-    private(set) var hongguoCompactList: Bool = UserDefaults.standard.bool(forKey: LocalSettingsKey.hongguoCompactList)
+    private(set) var hongguoCompactList: Bool
+    /// The mode the app opens on (#1112), kept on this device only.
+    private(set) var launchMode: ModeID
+    /// The tab each mode opens on until one is picked this session (#1112); a mode without one opens
+    /// on its first tab.
+    private(set) var launchChannels: [ModeID: String]
+    private let defaults: UserDefaults
 
     var settings = AppSettings() {
         didSet {
@@ -130,9 +136,16 @@ final class AppStore {
     /// Persistent background audio track (Ximalaya / audiobook) powering the floating mini bar.
     private(set) var activeAudio: AudioTrackState?
 
-    init(repository: MediaRepository) {
+    init(repository: MediaRepository, defaults: UserDefaults = .standard) {
         self.repository = repository
-        settings = Self.loadLocalSettings(over: AppSettings())
+        self.defaults = defaults
+        hongguoCompactList = defaults.bool(forKey: LocalSettingsKey.hongguoCompactList)
+        launchMode = defaults.string(forKey: LocalSettingsKey.launchMode).map(ModeID.init(rawValue:)) ?? .douyin
+        let savedChannels = defaults.dictionary(forKey: LocalSettingsKey.launchChannels) as? [String: String] ?? [:]
+        launchChannels = Dictionary(uniqueKeysWithValues: savedChannels.map { (ModeID(rawValue: $0.key), $0.value) })
+        settings = Self.loadLocalSettings(over: AppSettings(), defaults: defaults)
+        activeMode = launchMode
+        rememberedModes[launchMode.group] = launchMode
         if forcesMock {
             seedMockData()
         }
@@ -664,11 +677,12 @@ final class AppStore {
         static let readerFontSize = "MyDouyin.local.readerFontSize"
         static let readerAutoScrollWPM = "MyDouyin.local.readerAutoScrollWPM"
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
+        static let launchMode = "MyDouyin.local.launchMode"
+        static let launchChannels = "MyDouyin.local.launchChannels"
     }
 
     /// The settings only the iOS app has; the core knows nothing of them.
-    private static func loadLocalSettings(over base: AppSettings) -> AppSettings {
-        let defaults = UserDefaults.standard
+    private static func loadLocalSettings(over base: AppSettings, defaults: UserDefaults) -> AppSettings {
         var settings = base
         if let raw = defaults.string(forKey: LocalSettingsKey.appearance), let value = AppAppearanceMode(rawValue: raw) {
             settings.appearance = value
@@ -684,7 +698,6 @@ final class AppStore {
     }
 
     private func persistLocalSettings() {
-        let defaults = UserDefaults.standard
         defaults.set(settings.appearance.rawValue, forKey: LocalSettingsKey.appearance)
         defaults.set(settings.readerPaperTheme.rawValue, forKey: LocalSettingsKey.readerPaperTheme)
         defaults.set(Double(settings.readerFontSize), forKey: LocalSettingsKey.readerFontSize)
@@ -769,6 +782,9 @@ final class AppStore {
         if let saved = selectedChannelByMode[mode], tabs.isEmpty || tabs.contains(where: { $0.id == saved }) {
             return saved
         }
+        if let launch = launchChannels[mode], tabs.contains(where: { $0.id == launch }) {
+            return launch
+        }
         return tabs.first?.id ?? ""
     }
 
@@ -776,9 +792,26 @@ final class AppStore {
         selectedChannelByMode[mode] = channelId
     }
 
+    /// Sets the mode the app opens on, here and as the core's default mode.
+    func setLaunchMode(_ mode: ModeID) {
+        launchMode = mode
+        defaults.set(mode.rawValue, forKey: LocalSettingsKey.launchMode)
+        settings.defaultMode = mode
+    }
+
+    /// Sets the tab `mode` opens on; nil goes back to its first tab.
+    func setLaunchChannel(_ channelId: String?, for mode: ModeID) {
+        launchChannels[mode] = channelId
+        defaults.set(
+            Dictionary(uniqueKeysWithValues: launchChannels.map { ($0.key.rawValue, $0.value) }),
+            forKey: LocalSettingsKey.launchChannels
+        )
+        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    }
+
     func toggleHongguoLayout() {
         hongguoCompactList.toggle()
-        UserDefaults.standard.set(hongguoCompactList, forKey: LocalSettingsKey.hongguoCompactList)
+        defaults.set(hongguoCompactList, forKey: LocalSettingsKey.hongguoCompactList)
     }
 
     func cycleAppearance() {
