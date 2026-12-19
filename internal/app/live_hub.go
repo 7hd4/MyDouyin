@@ -2100,6 +2100,12 @@ func (a *app) liveDiscoverShelf(c *ui.Context, l *liveApp) {
 
 func (a *app) liveRoomMenu(room liveChanDrag) func(*ui.Menu) {
 	return func(m *ui.Menu) {
+		if a.browser.on && livepkg.IsLivePlatform(room.Platform) && strings.TrimSpace(room.RoomID) != "" {
+			a.browserAddTabMenuItems(m, func(bg bool) {
+				a.browserOpenLiveRoomTab(room, bg)
+			})
+			m.Separator()
+		}
 		if m.Item(tl("独立窗口打开")).Chosen() {
 			a.liveOpenVideoInWindow(room)
 		}
@@ -2145,11 +2151,13 @@ func (a *app) liveDiscoverRow(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) 
 	}
 
 	row.Children(func() {
+		openInTab := func(bg bool) { a.browserOpenLiveRoomTab(dragPayload, bg) }
 		openBtn := ui.ButtonBase(c.Key(key + ":open")).Row().Grow(1).MinWidth(0).Height(46).Gap(9).
 			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).
 			Label(rawStr(firstNonEmptyStr(rm.Anchor, rm.Title))).
 			Tooltip(tl("点击观看，或直接拖入右侧画面分区")).
 			Drag(dragPayload).ContextMenu(a.liveRoomMenu(dragPayload))
+		a.browserCardInput(openBtn, openInTab)
 		openBtn.Children(func() {
 			livePlatformIconTile(c, rm.Platform, isLive)
 
@@ -2173,7 +2181,7 @@ func (a *app) liveDiscoverRow(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) 
 				rawText(c, meta).FontSize(11).TextColor(pal.muted).SingleLine()
 			})
 		})
-		if openBtn.Clicked() {
+		if openBtn.Clicked() && !a.browserHandleCardClick(openBtn, openInTab) {
 			a.liveOpenVideoInSlot(l.targetPlaySlot(), dragPayload)
 		}
 
@@ -2272,11 +2280,13 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 	}
 
 	wrap.Children(func() {
+		openInTab := func(bg bool) { a.browserOpenLiveRoomTab(dragPayload, bg) }
 		mainBtn := ui.ButtonBase(c.Key("chan-open:" + ch.ID)).Row().Grow(1).MinWidth(0).Height(46).Gap(9).
 			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).
 			Label(rawStr(ch.Name)).
 			Tooltip(tl("点击切换，或拖动到右侧画面自动分屏")).
 			Drag(dragPayload).ContextMenu(a.liveRoomMenu(dragPayload))
+		a.browserCardInput(mainBtn, openInTab)
 		mainBtn.Children(func() {
 			livePlatformIconTile(c, ch.Platform, isLive)
 
@@ -2305,7 +2315,7 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 				})
 			})
 		})
-		if mainBtn.Clicked() {
+		if mainBtn.Clicked() && !a.browserHandleCardClick(mainBtn, openInTab) {
 			a.livePlayChannelInSlot(l.targetPlaySlot(), ch)
 		}
 

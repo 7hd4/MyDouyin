@@ -13,6 +13,11 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	livepkg "douyin/internal/live"
+	"douyin/internal/plugin"
+	"douyin/internal/rr"
+	"douyin/internal/tvbox"
+	"douyin/internal/xm"
 	"douyin/internal/yt"
 )
 
@@ -818,4 +823,394 @@ func TestBrowserTabsBackgroundOpenersPreserveActiveStateAndSetLastActiveAt(t *te
 	if a.query != "keep-me" {
 		t.Fatalf("background opener overwrote foreground query: got %q, want %q", a.query, "keep-me")
 	}
+}
+
+func newBrowserRemainingPlatformsTestApp(t *testing.T, browserOn bool) *app {
+	t.Helper()
+	dir := t.TempDir()
+	b := newBiliApp(bili.Config{})
+	y := newYTApp(yt.Config{})
+	y.svc = &stubYTService{}
+	h := newHGApp(hg.Config{})
+	f := newFQApp(fq.Config{Dir: dir})
+	x := newXMApp(xm.Config{}, nil)
+	r := newRRApp(rr.Config{})
+	tv := newTVApp(tvbox.Config{}, nil, nil)
+	tv.activeSiteKey = "site1"
+	tv.loaded = &tvbox.LoadedConfig{
+		Sites: []tvbox.Site{{Key: "site1", Name: "测试站", Type: tvbox.SiteCMSJSON, API: "http://cms/api", Searchable: 1}},
+	}
+	ml := newLiveApp()
+	ml.follows, _ = livepkg.NewFollowStore("")
+
+	manifest := plugin.Manifest{ID: "testplug", Name: "测试插件"}
+	internPluginManifest(manifest)
+	p := newPluginApp("testplug", manifest, nil, nil, "")
+
+	a := &app{
+		mode:           modeDouyin,
+		bili:           b,
+		yt:             y,
+		hg:             h,
+		fq:             f,
+		xm:             x,
+		rr:             r,
+		tv:             tv,
+		ml:             ml,
+		plugins:        map[string]*pluginApp{"testplug": p},
+		newBiliService: func(bili.Config) bili.Service { return nil },
+		newYTService:   func(yt.Config) yt.Service { return y.svc },
+		newHGService:   func(hg.Config) (hg.Service, error) { return nil, nil },
+		newFQService:   func(fq.Config) (*fq.Service, error) { return nil, nil },
+	}
+	if browserOn {
+		a.setBrowserMode(true)
+	}
+	return a
+}
+
+func TestBrowserTabsRemainingPlatformOpenersForegroundAndBackground(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 19, 15, 30, 0, 0, time.UTC)
+
+	type openerCase struct {
+		name      string
+		wantMode  appMode
+		wantTitle string
+		open      func(a *app, bg bool) *browserTab
+		verify    func(t *testing.T, tab *browserTab)
+	}
+
+	cases := []openerCase{
+		{
+			name:      "xm-album",
+			wantMode:  modeXimalaya,
+			wantTitle: "三体 广播剧",
+			open: func(a *app, bg bool) *browserTab {
+				return a.browserOpenXMAlbumTab(xm.Album{ID: "xm-101", Title: "  三体\n广播剧  "}, bg)
+			},
+			verify: func(t *testing.T, tab *browserTab) {
+				if tab.xm == nil || tab.xm.top() == nil || tab.xm.top().kind != xmPageDetail || tab.xm.top().detail == nil || tab.xm.top().detail.albumID != "xm-101" {
+					t.Fatalf("expected xm album detail xm-101, got %+v", tab.xm)
+				}
+			},
+		},
+		{
+			name:      "rr-drama",
+			wantMode:  modeRenren,
+			wantTitle: "权力的游戏",
+			open: func(a *app, bg bool) *browserTab {
+				return a.browserOpenRRDramaTab(rr.Drama{ID: "rr-202", Title: "权力的游戏"}, bg)
+			},
+			verify: func(t *testing.T, tab *browserTab) {
+				if tab.rr == nil || tab.rr.top() == nil || tab.rr.top().kind != rrPagePlayer || tab.rr.player == nil || tab.rr.player.drama.ID != "rr-202" {
+					t.Fatalf("expected rr drama player rr-202, got %+v", tab.rr)
+				}
+			},
+		},
+		{
+			name:      "tv-vod",
+			wantMode:  modeTVBox,
+			wantTitle: "星际穿越",
+			open: func(a *app, bg bool) *browserTab {
+				return a.browserOpenTVVodTab(tvbox.Vod{SiteKey: "site1", ID: "tv-303", Title: "星际穿越"}, bg)
+			},
+			verify: func(t *testing.T, tab *browserTab) {
+				if tab.tv == nil || tab.tv.top() == nil || tab.tv.top().kind != tvPagePlayer || tab.tv.player == nil || tab.tv.player.vod.ID != "tv-303" {
+					t.Fatalf("expected tv vod player tv-303, got %+v", tab.tv)
+				}
+			},
+		},
+		{
+			name:      "live-room",
+			wantMode:  modeLive,
+			wantTitle: "测试直播间",
+			open: func(a *app, bg bool) *browserTab {
+				return a.browserOpenLiveRoomTab(liveChanDrag{
+					Platform: livepkg.PlatformBili,
+					RoomID:   "22637261",
+					Name:     "测试主播",
+					Title:    "测试直播间",
+				}, bg)
+			},
+			verify: func(t *testing.T, tab *browserTab) {
+				if tab.ml == nil || len(tab.ml.cells) == 0 || tab.ml.cells[0] == nil {
+					t.Fatalf("expected live tab ml with slot 0, got %+v", tab.ml)
+				}
+				c0 := tab.ml.cells[0]
+				if c0.platform != livepkg.PlatformBili || c0.roomID != "22637261" || c0.title != "测试直播间" {
+					t.Fatalf("expected live slot 0 bili/22637261/测试直播间, got %v/%q/%q", c0.platform, c0.roomID, c0.title)
+				}
+			},
+		},
+		{
+			name:      "plugin-card",
+			wantMode:  pluginMode("testplug"),
+			wantTitle: "插件测试片",
+			open: func(a *app, bg bool) *browserTab {
+				return a.browserOpenPluginCardTab("testplug", plugin.CatalogCard{ID: "pl-404", Title: "插件测试片"}, bg)
+			},
+			verify: func(t *testing.T, tab *browserTab) {
+				if tab.pluginID != "testplug" {
+					t.Fatalf("expected pluginID=testplug, got %q", tab.pluginID)
+				}
+				if tab.plugin == nil || tab.plugin.top() == nil || tab.plugin.top().kind != pluginPagePlayer || tab.plugin.player == nil || tab.plugin.player.card.ID != "pl-404" {
+					t.Fatalf("expected plugin player pl-404, got %+v", tab.plugin)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("bg/"+tc.name, func(t *testing.T) {
+			a := newBrowserRemainingPlatformsTestApp(t, true)
+			a.now = func() time.Time { return fixedNow }
+			rootPage := stub("推荐", 2)
+			a.pages = []*page{rootPage}
+			a.query = "stay-put"
+			a.theater = true
+			fg := a.browserActiveTab()
+			tail := a.openModeBrowserTab(modeBili, true)
+
+			tab := tc.open(a, true)
+			if tab == nil {
+				t.Fatal("expected non-nil tab")
+			}
+			if tab.mode != tc.wantMode {
+				t.Fatalf("mode = %v, want %v", tab.mode, tc.wantMode)
+			}
+			if tab.customTitle != tc.wantTitle {
+				t.Fatalf("customTitle = %q, want %q", tab.customTitle, tc.wantTitle)
+			}
+			if tab.lastActiveAt.IsZero() || !tab.lastActiveAt.Equal(fixedNow) {
+				t.Fatalf("lastActiveAt = %v, want %v", tab.lastActiveAt, fixedNow)
+			}
+			// Foreground tab must remain active and completely undisturbed.
+			if a.browser.activeID != fg.id || a.mode != modeDouyin {
+				t.Fatalf("background open stole focus: activeID=%d (want %d) mode=%v", a.browser.activeID, fg.id, a.mode)
+			}
+			if len(a.browser.tabs) != 3 || a.browser.tabs[1] != tab || a.browser.tabs[2] != tail {
+				t.Fatalf("background tab not inserted right after active tab: %+v", a.browser.tabs)
+			}
+			if len(a.pages) != 1 || a.pages[0] != rootPage || a.query != "stay-put" || !a.theater {
+				t.Fatalf("foreground state disturbed: pages=%d query=%q theater=%v", len(a.pages), a.query, a.theater)
+			}
+			tc.verify(t, tab)
+		})
+
+		t.Run("fg/"+tc.name, func(t *testing.T) {
+			a := newBrowserRemainingPlatformsTestApp(t, true)
+			a.now = func() time.Time { return fixedNow }
+			fg := a.browserActiveTab()
+
+			tab := tc.open(a, false)
+			if tab == nil {
+				t.Fatal("expected non-nil tab")
+			}
+			if a.browser.activeID != tab.id || a.browser.activeID == fg.id {
+				t.Fatalf("foreground open did not activate new tab: activeID=%d want=%d (prev=%d)", a.browser.activeID, tab.id, fg.id)
+			}
+			if a.mode != tc.wantMode || tab.mode != tc.wantMode {
+				t.Fatalf("mode = %v / tab.mode = %v, want %v", a.mode, tab.mode, tc.wantMode)
+			}
+			if tab.customTitle != tc.wantTitle {
+				t.Fatalf("customTitle = %q, want %q", tab.customTitle, tc.wantTitle)
+			}
+			if tab.lastActiveAt.IsZero() {
+				t.Fatal("expected non-zero lastActiveAt")
+			}
+			tc.verify(t, tab)
+		})
+	}
+
+	t.Run("invalid-inputs-return-nil", func(t *testing.T) {
+		a := newBrowserRemainingPlatformsTestApp(t, true)
+		if a.browserOpenXMAlbumTab(xm.Album{}, true) != nil {
+			t.Fatal("empty xm album should return nil")
+		}
+		if a.browserOpenRRDramaTab(rr.Drama{}, true) != nil {
+			t.Fatal("empty rr drama should return nil")
+		}
+		if a.browserOpenTVVodTab(tvbox.Vod{}, true) != nil {
+			t.Fatal("empty tv vod should return nil")
+		}
+		if a.browserOpenLiveRoomTab(liveChanDrag{Platform: livepkg.PlatformBili, RoomID: ""}, true) != nil {
+			t.Fatal("empty live roomID should return nil")
+		}
+		if a.browserOpenLiveRoomTab(liveChanDrag{Platform: "unknown", RoomID: "123"}, true) != nil {
+			t.Fatal("invalid live platform should return nil")
+		}
+		if a.browserOpenPluginCardTab("", plugin.CatalogCard{ID: "x"}, true) != nil {
+			t.Fatal("empty pluginID should return nil")
+		}
+		if a.browserOpenPluginCardTab("testplug", plugin.CatalogCard{}, true) != nil {
+			t.Fatal("empty plugin card ID should return nil")
+		}
+		if len(a.browser.tabs) != 1 {
+			t.Fatalf("invalid openers spawned tabs: got %d", len(a.browser.tabs))
+		}
+	})
+}
+
+func TestBrowserTabsRemainingPlatformCardsGesturesAndClassicMode(t *testing.T) {
+	t.Run("classic-mode-unaffected", func(t *testing.T) {
+		a := newBrowserRemainingPlatformsTestApp(t, false)
+		a.mode = modeLive
+		ch := livepkg.Channel{ID: "ch-1", Platform: livepkg.PlatformBili, RoomID: "998877", Name: "经典主播"}
+		v := tvbox.Vod{SiteKey: "site1", ID: "tv-1", Title: "经典电影", CoverURL: "https://example.com/poster.jpg"}
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			testViewMu.Lock()
+			defer testViewMu.Unlock()
+			ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
+				ui.Box(c).Width(280).Children(func() {
+					a.liveChannelRow(c, a.ml, ch)
+				})
+				ui.Box(c).Width(180).Children(func() {
+					a.tvVodCard(c.Key("tv-classic"), a.tv, v, false)
+				})
+			})
+		}, 800, 640)
+		tt.Frame()
+
+		// Live card context menu in classic mode has ONLY 独立窗口打开 (no browser tab items).
+		liveRect, ok := tt.Find("经典主播")
+		if !ok {
+			t.Fatal("could not find 经典主播")
+		}
+		tt.RightClickAt(liveRect.X+liveRect.W/2, liveRect.Y+liveRect.H/2)
+		liveMenu := tt.Menu()
+		if !slices.Contains(liveMenu, "独立窗口打开") {
+			t.Fatalf("classic live menu missing 独立窗口打开: %v", liveMenu)
+		}
+		if slices.Contains(liveMenu, "在后台新标签页打开") || slices.Contains(liveMenu, "在新标签页打开") {
+			t.Fatalf("classic live menu should not show browser tab items: %v", liveMenu)
+		}
+
+		// TVBox card context menu in classic mode has 搜索同名影片 & 下载封面 (no browser tab items).
+		tvRect, ok := tt.Find("经典电影")
+		if !ok {
+			t.Fatal("could not find 经典电影")
+		}
+		tt.RightClickAt(tvRect.X+tvRect.W/2, tvRect.Y+tvRect.H/2)
+		tvMenu := tt.Menu()
+		if !slices.Contains(tvMenu, "搜索同名影片") || !slices.Contains(tvMenu, "下载封面") {
+			t.Fatalf("classic tv menu missing original items: %v", tvMenu)
+		}
+		if slices.Contains(tvMenu, "在后台新标签页打开") || slices.Contains(tvMenu, "在新标签页打开") {
+			t.Fatalf("classic tv menu should not show browser tab items: %v", tvMenu)
+		}
+
+		// Left-click in classic mode opens in place without enabling browser mode.
+		if err := tt.Click("经典电影"); err != nil {
+			t.Fatalf("click classic tv card: %v", err)
+		}
+		tt.Frame()
+		if a.browser.on || len(a.browser.tabs) != 0 {
+			t.Fatalf("classic mode click affected browser mode: on=%v tabs=%d", a.browser.on, len(a.browser.tabs))
+		}
+		if a.tv.player == nil || a.tv.player.vod.ID != "tv-1" {
+			t.Fatalf("classic mode tv click did not open vod in place: %+v", a.tv.player)
+		}
+	})
+
+	t.Run("browser-mode-cards-middle-click-and-menus", func(t *testing.T) {
+		a := newBrowserRemainingPlatformsTestApp(t, true)
+		fg := a.browserActiveTab()
+
+		al := xm.Album{ID: "xm-1", Title: "喜马专辑卡"}
+		dr := rr.Drama{ID: "rr-1", Title: "人人剧集卡"}
+		vod := tvbox.Vod{SiteKey: "site1", ID: "tv-1", Title: "影视点播卡", CoverURL: "https://example.com/c.jpg"}
+		ch := livepkg.Channel{ID: "ch-1", Platform: livepkg.PlatformBili, RoomID: "123456", Name: "直播主播卡"}
+		hit := hub.Item{Source: hub.Bili, ID: "BV1xx411c7mD", Title: "跨平台记录卡"}
+		pcard := plugin.CatalogCard{ID: "pl-1", Title: "插件内容卡"}
+		a.hubUI.open = true
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			testViewMu.Lock()
+			defer testViewMu.Unlock()
+			ui.Column(c).Fill().Padding(12).Gap(10).Children(func() {
+				ui.Row(c).Gap(12).Children(func() {
+					ui.Box(c).Width(150).Children(func() { a.xmAlbumCard(c.Key("xm-c"), a.xm, al, 0) })
+					ui.Box(c).Width(150).Children(func() { a.rrDramaCard(c.Key("rr-c"), a.rr, dr, nil) })
+					ui.Box(c).Width(150).Children(func() { a.tvVodCard(c.Key("tv-c"), a.tv, vod, false) })
+					ui.Box(c).Width(150).Children(func() {
+						a.pluginPosterCard(c, a.plugins["testplug"], "pl-c", pcard, 140, "", func(plugin.CatalogCard) {}, nil)
+					})
+				})
+				ui.Row(c).Gap(12).Children(func() {
+					ui.Box(c).Width(260).Children(func() { a.liveChannelRow(c, a.ml, ch) })
+					ui.Box(c).Width(360).Children(func() { a.hubRow(c, "hub-c", hit, "10:00", nil) })
+				})
+			})
+		}, 980, 720)
+		tt.Frame()
+
+		// Middle-click each platform card spawns a background tab without switching focus.
+		wantLabels := []struct {
+			label string
+			mode  appMode
+		}{
+			{"喜马专辑卡", modeXimalaya},
+			{"人人剧集卡", modeRenren},
+			{"影视点播卡", modeTVBox},
+			{"插件内容卡", pluginMode("testplug")},
+			{"直播主播卡", modeLive},
+			{"跨平台记录卡", modeBili},
+		}
+		for i, wl := range wantLabels {
+			rect, ok := tt.Find(wl.label)
+			if !ok {
+				t.Fatalf("could not find rendered card %q", wl.label)
+			}
+			cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
+			tt.PressButton(2, cx, cy)
+			tt.ReleaseButton(2, cx, cy)
+			tt.Frame()
+
+			if a.browser.activeID != fg.id {
+				t.Fatalf("middle-click %q changed activeID to %d, want %d", wl.label, a.browser.activeID, fg.id)
+			}
+			if len(a.browser.tabs) != i+2 {
+				t.Fatalf("after middle-click %q expected %d tabs, got %d", wl.label, i+2, len(a.browser.tabs))
+			}
+			bg := a.browser.tabs[a.browserActiveIndex()+1]
+			if bg.mode != wl.mode {
+				t.Fatalf("middle-click %q opened mode=%v, want %v", wl.label, bg.mode, wl.mode)
+			}
+		}
+		// Middle-clicking a Hub row in background must keep the Hub overlay open.
+		if !a.hubUI.open {
+			t.Fatal("background hub tab open should keep hubUI.open=true")
+		}
+
+		// Live card context menu merges browser tab items WITH 独立窗口打开.
+		liveRect, _ := tt.Find("直播主播卡")
+		tt.RightClickAt(liveRect.X+liveRect.W/2, liveRect.Y+liveRect.H/2)
+		liveMenu := tt.Menu()
+		if !slices.Contains(liveMenu, "在后台新标签页打开") || !slices.Contains(liveMenu, "在新标签页打开") || !slices.Contains(liveMenu, "独立窗口打开") {
+			t.Fatalf("browser mode live menu missing expected items: %v", liveMenu)
+		}
+
+		// TVBox card context menu merges browser tab items WITH 搜索同名影片.
+		tvRect, _ := tt.Find("影视点播卡")
+		tt.RightClickAt(tvRect.X+tvRect.W/2, tvRect.Y+tvRect.H/2)
+		tvMenu := tt.Menu()
+		if !slices.Contains(tvMenu, "在后台新标签页打开") || !slices.Contains(tvMenu, "在新标签页打开") || !slices.Contains(tvMenu, "搜索同名影片") {
+			t.Fatalf("browser mode tv menu missing expected items: %v", tvMenu)
+		}
+
+		// Choosing 新标签页打开 on Hub row closes hubUI.open and activates the new tab.
+		hubRect, _ := tt.Find("跨平台记录卡")
+		tt.RightClickAt(hubRect.X+hubRect.W/2, hubRect.Y+hubRect.H/2)
+		if err := tt.ChooseMenuItem("在新标签页打开"); err != nil {
+			t.Fatalf("ChooseMenuItem on hub row failed: %v", err)
+		}
+		tt.Frame()
+		if a.hubUI.open {
+			t.Fatal("foreground hub tab open should close hubUI.open")
+		}
+		if a.browser.activeID == fg.id {
+			t.Fatal("foreground hub tab open should activate the newly opened tab")
+		}
+	})
 }

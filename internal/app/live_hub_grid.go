@@ -3017,14 +3017,17 @@ func (a *app) liveEmptyCellStage(c *ui.Context, l *liveApp, slotIdx int) {
 				for _, qch := range quick {
 					ch := qch
 					pCol := livePlatformColor(ch.Platform)
+					room := l.channelDrag(ch)
+					openInTab := func(bg bool) { a.browserOpenLiveRoomTab(room, bg) }
 					b := ui.ButtonBase(c.Key(fmt.Sprintf("empty-quick-%d-%s", slotIdx, ch.ID))).
 						Row().Height(24).PaddingX(9).Gap(4).Radius(12).AlignItems(ui.Center).FocusRing(false).
 						Background(pCol.Alpha(0.14)).Border(1, pCol.Alpha(0.45)).Label(rawStr(ch.Name))
+					a.browserCardGesture(b, openInTab)
 					b.Children(func() {
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(ui.Hex("#10b981"))
 						rawText(c, ch.Name).FontSize(11.5).FontWeight(600).TextColor(pal.text).SingleLine()
 					})
-					if b.Clicked() {
+					if b.Clicked() && !a.browserHandleCardClick(b, openInTab) {
 						a.livePlayChannelInSlot(slotIdx, ch)
 					}
 				}
