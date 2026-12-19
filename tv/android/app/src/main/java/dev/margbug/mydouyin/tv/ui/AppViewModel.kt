@@ -163,6 +163,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
@@ -343,6 +344,30 @@ private const val PREF_DOUYIN_RECOMMEND_GRID = "douyinRecommendGrid"
 private const val PREF_DOUYIN_GRID_ASPECT = "douyinGridAspect"
 private const val PREF_COMMENT_SWIPE_GESTURES = "commentSwipeGestures"
 private const val PREF_DOUYIN_RECOMMEND_HIDES_LIVE = "douyinRecommendHidesLive"
+private const val PREF_DOUYIN_RECOMMEND_ORIENT = "douyinRecommendOrient"
+
+/** 推荐 fetches past pages its filters leave empty until this many cards in a row are left out (the desktop's 连续过滤暂停上限, #1101). */
+internal const val DOUYIN_FILTERED_RUN_CAP = 30
+
+/** 推荐画幅 (#1101, the phone's #1037): which shape of video Douyin 推荐 keeps. */
+internal enum class DouyinRecommendOrient(val key: String, val label: String) {
+    ALL("all", "不限"),
+    PORTRAIT("portrait", "仅竖屏"),
+    LANDSCAPE("landscape", "仅横屏"),
+    ;
+
+    /** A video's shape is its own width and height; a live room, a video of no known size and a square one always stay. */
+    fun rejects(card: MediaCard): Boolean {
+        if (this == ALL || card.isLive) return false
+        val w = card.extra["videoWidth"]?.jsonPrimitive?.intOrNull ?: return false
+        val h = card.extra["videoHeight"]?.jsonPrimitive?.intOrNull ?: return false
+        return if (this == PORTRAIT) w > h else h > w
+    }
+
+    companion object {
+        fun of(key: String?): DouyinRecommendOrient = entries.firstOrNull { it.key == key } ?: ALL
+    }
+}
 private const val PREF_DOUYIN_AUTO_LANDSCAPE = "douyinAutoLandscape"
 private const val PREF_DOUYIN_LANDSCAPE_HIDES_INFO = "douyinLandscapeHidesInfo"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
@@ -1174,6 +1199,9 @@ class AppViewModel internal constructor(
     fun updateDouyinRecommendHidesLive(on: Boolean) {
         douyinRecommendHidesLive = on
         modePreferences.edit().putBoolean(PREF_DOUYIN_RECOMMEND_HIDES_LIVE, on).apply()
+        val key = feedKey(Mode.DOUYIN, "recommend")
+        filteredRun.remove(key)
+        feeds[key]?.load?.valueOrNull?.let { fetchPastFilteredPage(key, it.items) }
     }
 
     /**
@@ -1200,9 +1228,48 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_DOUYIN_LANDSCAPE_HIDES_INFO, on).apply()
     }
 
-    /** What feed [key] shows of [cards]: Douyin 推荐 without its live rooms while 推荐过滤直播 is on (#989). */
-    internal fun shownCards(key: String?, cards: List<MediaCard>): List<MediaCard> =
-        if (douyinRecommendHidesLive && key == feedKey(Mode.DOUYIN, "recommend")) cards.filterNot { it.isLive } else cards
+    /** 推荐画幅 (#1101): Douyin 推荐 keeps every video, the portrait ones or the landscape ones. Kept across launches. */
+    internal var douyinRecommendOrient by mutableStateOf(DouyinRecommendOrient.of(modePreferences.getString(PREF_DOUYIN_RECOMMEND_ORIENT, null)))
+        private set
+
+    internal fun updateDouyinRecommendOrient(orient: DouyinRecommendOrient) {
+        douyinRecommendOrient = orient
+        modePreferences.edit().putString(PREF_DOUYIN_RECOMMEND_ORIENT, orient.key).apply()
+        val key = feedKey(Mode.DOUYIN, "recommend")
+        filteredRun.remove(key)
+        feeds[key]?.load?.valueOrNull?.let { fetchPastFilteredPage(key, it.items) }
+    }
+
+    /**
+     * What feed [key] shows of [cards]: Douyin 推荐 without its live rooms while 推荐过滤直播 is on (#989),
+     * and without the videos of the shape 推荐画幅 leaves out (#1101).
+     */
+    internal fun shownCards(key: String?, cards: List<MediaCard>): List<MediaCard> {
+        if (key != feedKey(Mode.DOUYIN, "recommend")) return cards
+        val orient = douyinRecommendOrient
+        if (!douyinRecommendHidesLive && orient == DouyinRecommendOrient.ALL) return cards
+        return cards.filterNot { (douyinRecommendHidesLive && it.isLive) || orient.rejects(it) }
+    }
+
+    /** Cards in a row the filters of feed key left out, toward [DOUYIN_FILTERED_RUN_CAP]. */
+    private val filteredRun = HashMap<String, Int>()
+
+    /**
+     * After [page] of 推荐 lands: a page the filters leave empty brings nothing to show or swipe to, so the
+     * next one is fetched (#989, #1101), until [DOUYIN_FILTERED_RUN_CAP] cards in a row were left out.
+     */
+    private fun fetchPastFilteredPage(key: String, page: List<MediaCard>) {
+        if (page.isEmpty()) return
+        if (shownCards(key, page).isNotEmpty()) {
+            filteredRun.remove(key)
+            return
+        }
+        val run = (filteredRun[key] ?: 0) + page.size
+        filteredRun[key] = run
+        if (run >= DOUYIN_FILTERED_RUN_CAP) return showToast("连续 $run 条都被过滤，已暂停自动加载")
+        val (m, ch) = key.split('/', limit = 2)
+        Mode.fromId(m)?.let { loadMore(it, ch) }
+    }
 
     /** True when [channelId] of the current mode is Douyin 推荐 shown as a grid (#936). */
     internal fun showsDouyinRecommendGrid(channelId: String?): Boolean =
@@ -2077,6 +2144,10 @@ class AppViewModel internal constructor(
                     now.copy(refreshing = false)
                 },
             )
+            r.getOrNull()?.let {
+                filteredRun.remove(key)
+                fetchPastFilteredPage(key, it.items)
+            }
         }
     }
 
@@ -2129,6 +2200,10 @@ class AppViewModel internal constructor(
             val r = runCatching { c.feed(m, channel, "", filter) }
             if (feeds[key] === pending) {
                 feeds[key] = r.fold({ pending.ready(key, it) }, { pending.copy(load = Load.Failed(errorOf(it))) })
+                r.getOrNull()?.let {
+                    filteredRun.remove(key)
+                    fetchPastFilteredPage(key, it.items)
+                }
             }
         }
     }
@@ -2197,12 +2272,8 @@ class AppViewModel internal constructor(
             )
             feeds[key] = st.copy(load = Load.Ready(merged))
             val shown = shownCards(key, additions)
-            playbackQueue?.let { q ->
-                if (q.feedKey != key) return@let
-                if (shown.isNotEmpty()) playbackQueue = q.append(shown)
-                // A page of live rooms only, all filtered out, brings nothing to swipe to: fetch on (#989).
-                else if (additions.isNotEmpty()) loadMoreNearEnd(q)
-            }
+            playbackQueue?.let { q -> if (q.feedKey == key && shown.isNotEmpty()) playbackQueue = q.append(shown) }
+            if (next != null) fetchPastFilteredPage(key, additions)
         }
     }
 
