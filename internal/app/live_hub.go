@@ -354,6 +354,8 @@ type liveApp struct {
 	// Drag-to-partition state
 	drag liveChanDragTrack
 
+	drawer liveDrawer // 快速换台 in 全屏 (live_hub_drawer.go)
+
 	// Live status polling
 	statuses      map[string]livepkg.RoomStatus
 	account       liveAccountFollows // live_account_follows.go
