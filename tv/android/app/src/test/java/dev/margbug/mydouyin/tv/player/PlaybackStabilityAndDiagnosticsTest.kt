@@ -633,6 +633,40 @@ class PlaybackStabilityAndDiagnosticsTest {
         assertFalse("decoder_size_unsupported" in pb.diagnostics.report(RuntimeEnvironment.getApplication()))
     }
 
+    /**
+     * The rk3128 box's `OMX.rk.video_decoder.avc` (#1150) declares only landscape sizes, so
+     * isSizeSupported(720, 1280) says no, yet it decodes portrait 720P and 1080P whole, as 0.4.3 did.
+     */
+    @Test fun portraitOnADecoderDeclaringOnlyLandscapeSizesPlaysOnInHardware() {
+        val rk = "OMX.rk.video_decoder.avc"
+        addVideoDecoder(rk, maxWidth = 1920, maxHeight = 1080)
+        assertEquals(false, decoderTakesSize(rk, MimeTypes.VIDEO_H264, 720, 1280))
+        assertEquals(false, decoderTakesSize(rk, MimeTypes.VIDEO_H264, 1080, 1920))
+        vm.play(PlayRequest(Mode.DOUYIN, "dy-1", quality = "1080P"), live = false)
+        val pb = vm.playback
+        waitFor { pb.session?.sessionId == "sid-dy-1-1080P" }
+        val player = pb.player
+        for (format in listOf(avc(1080, 1920), avc(720, 1280), avc(480, 852))) decodeOn(rk, format)
+        ShadowLooper.idleMainLooper()
+        assertEquals("sid-dy-1-1080P", pb.session?.sessionId)
+        assertSame("no software rebuild", player, pb.player)
+        assertEquals(listOf("1080P"), requestedQualities.toList())
+        assertFalse("decoder_size_unsupported" in pb.diagnostics.report(RuntimeEnvironment.getApplication()))
+    }
+
+    @Test fun portraitBeyondADecoderOnEitherSideStillDecodesInSoftware() {
+        val rk = "OMX.rk.video_decoder.avc"
+        addVideoDecoder(rk, maxWidth = 1280, maxHeight = 720)
+        vm.play(PlayRequest(Mode.DOUYIN, "dy1080-1"), live = false)
+        val pb = vm.playback
+        waitFor { pb.session?.sessionId == "sid-dy1080-1-智能" }
+        val hardware = checkNotNull(pb.player)
+        decodeOn(rk, avc(1080, 1920))
+        waitFor { pb.player != null && pb.player !== hardware }
+        val report = pb.diagnostics.report(RuntimeEnvironment.getApplication())
+        assertTrue(report, "decoder_size_unsupported $rk 1080×1920 (isSizeSupported=false)" in report)
+    }
+
     @Test fun portrait1080pWithNoLowerQualityFallsBackToSoftwareDecodingOnce() {
         addVideoDecoder("OMX.MTK.VIDEO.DECODER.AVC")
         vm.play(PlayRequest(Mode.DOUYIN, "dy1080-1"), live = false)
