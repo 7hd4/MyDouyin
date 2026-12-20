@@ -3911,31 +3911,13 @@ func (a *app) escape() {
 		return
 	}
 	if a.mode == modeTVBox {
-		before := 0
-		if a.tv != nil {
-			before = len(a.tv.stack)
-		}
-		a.tvEscape()
-		after := 0
-		if a.tv != nil {
-			after = len(a.tv.stack)
-		}
-		if after == before {
+		if !a.tvEscape() {
 			a.refreshAtEscapeRoot()
 		}
 		return
 	}
 	if a.mode == modeFanqie {
-		before := 0
-		if a.fq != nil {
-			before = len(a.fq.stack)
-		}
-		a.fqEscape()
-		after := 0
-		if a.fq != nil {
-			after = len(a.fq.stack)
-		}
-		if after == before {
+		if !a.fqEscape() {
 			a.refreshAtEscapeRoot()
 		}
 		return
@@ -3947,31 +3929,13 @@ func (a *app) escape() {
 		return
 	}
 	if a.mode == modeXimalaya {
-		before := 0
-		if a.xm != nil {
-			before = len(a.xm.stack)
-		}
-		a.xmEscape()
-		after := 0
-		if a.xm != nil {
-			after = len(a.xm.stack)
-		}
-		if after == before {
+		if !a.xmEscape() {
 			a.refreshAtEscapeRoot()
 		}
 		return
 	}
 	if a.mode.isPlugin() {
-		before := 0
-		if p := a.activePlugin(); p != nil {
-			before = len(p.stack)
-		}
-		a.pluginEscape()
-		after := 0
-		if p := a.activePlugin(); p != nil {
-			after = len(p.stack)
-		}
-		if after == before {
+		if !a.pluginEscape() {
 			a.refreshAtEscapeRoot()
 		}
 		return
@@ -4025,7 +3989,12 @@ func (a *app) escape() {
 		if a.sheet.tab != sheetTabComments {
 			a.pickSheetTab(a.sheet, sheetTabComments)
 		} else {
+			before := len(a.pages)
+			wasGridPlaying := before > 0 && a.cur().grid && a.cur().playing
 			a.back()
+			if !wasGridPlaying && len(a.pages) == before {
+				a.refreshAtEscapeRoot()
+			}
 		}
 		return
 	}
@@ -4038,8 +4007,9 @@ func (a *app) escape() {
 		return
 	}
 	before := len(a.pages)
+	wasGridPlaying := before > 0 && a.cur().grid && a.cur().playing
 	a.back()
-	if len(a.pages) == before {
+	if !wasGridPlaying && len(a.pages) == before {
 		a.refreshAtEscapeRoot()
 	}
 }

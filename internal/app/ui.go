@@ -2232,7 +2232,7 @@ func (a *app) pressSpacePlayPause(c *ui.Context) {
 		return
 	}
 	held := c.KeyDown(ui.KeySpace)
-	if a.doubleSpaceLikeConfigured && !a.doubleSpaceLike {
+	if !a.doubleSpaceLikeEnabled() {
 		a.toggle()
 		a.spaceTap = spaceTap{held: held}
 		return

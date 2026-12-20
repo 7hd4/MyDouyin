@@ -91,11 +91,11 @@ func (a *app) restoreRefreshSnapshot(p *page, snapshot pageRefreshSnapshot) {
 }
 
 func (a *app) refreshHistoryPage() *page {
-	if len(a.pages) == 0 {
+	if !a.isShortVideo() || len(a.pages) == 0 {
 		return nil
 	}
 	p := a.cur()
-	if p == nil || len(p.refreshBack) == 0 {
+	if p == nil || (p.grid && p.playing) || len(p.refreshBack) == 0 {
 		return nil
 	}
 	return p
@@ -120,11 +120,11 @@ func (a *app) refreshHistoryGoBack() bool {
 }
 
 func (a *app) refreshHistoryGoForward() bool {
-	if len(a.pages) == 0 {
+	if !a.isShortVideo() || len(a.pages) == 0 {
 		return false
 	}
 	p := a.cur()
-	if p == nil || len(p.refreshForward) == 0 {
+	if p == nil || (p.grid && p.playing) || len(p.refreshForward) == 0 {
 		return false
 	}
 	current := a.captureRefreshSnapshot(p)
@@ -191,6 +191,17 @@ func (a *app) clearRefreshHistories() {
 	for _, t := range a.browser.tabs {
 		if t == nil {
 			continue
+		}
+		if t.short != nil {
+			for _, p := range t.short.pages {
+				clear(p)
+			}
+			for root, stack := range t.short.stacks {
+				clear(root)
+				for _, p := range stack {
+					clear(p)
+				}
+			}
 		}
 		clearBili(t.bili)
 		clearYT(t.yt)

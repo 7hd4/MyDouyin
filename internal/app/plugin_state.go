@@ -1068,28 +1068,31 @@ func (a *app) pluginPop() bool {
 	return a.pluginPopFor(a.activePlugin())
 }
 
-func (a *app) pluginEscape() {
+func (a *app) pluginEscape() bool {
 	p := a.activePlugin()
 	if p != nil && p.webLogin != nil {
 		a.pluginDismissLogin(p)
-		return
+		return true
 	}
 	if p != nil && p.authOpen {
 		p.authOpen = false
-		return
+		return true
 	}
 	if a.theater || a.fullScreen() {
 		a.setFullScreen(false)
-		return
+		return true
 	}
 	if a.fqHosted() {
-		a.fqEscape() // its drawers and popovers first, then out of the book
-		return
+		return a.fqEscape() // its drawers and popovers first, then out of the book
 	}
 	if a.pluginPlayerEscape(p) {
-		return
+		return true
 	}
-	a.pluginPopFor(p)
+	if p != nil && len(p.stack) > 0 {
+		a.pluginPopFor(p)
+		return true
+	}
+	return false
 }
 
 func (a *app) pluginSelectRootFor(p *pluginApp, root pluginRootKind) {

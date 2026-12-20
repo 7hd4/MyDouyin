@@ -188,3 +188,65 @@ func TestDefaultVideoPanel1185MapsAndSkips(t *testing.T) {
 		t.Fatal("live video opened a default side panel")
 	}
 }
+
+func TestRefreshHistoryAndEscapeGridAndCrossModeGuards(t *testing.T) {
+	// 1. Esc while playing a Douyin grid video must exit playback without refreshing the grid.
+	refreshes := 0
+	p := stub("推荐", 2)
+	p.grid, p.playing, p.idx = true, true, 1
+	p.restart = func() dy.Pager[dy.Video] {
+		refreshes++
+		return func() ([]dy.Video, error) { return nil, nil }
+	}
+	a := withRoots(&app{pages: []*page{p}, mode: modeDouyin, escapeRefresh: true, refreshSavesProgress: true})
+	a.escape()
+	if p.playing || refreshes != 0 {
+		t.Fatalf("first Esc on grid video: playing=%v refreshes=%d; want false, 0", p.playing, refreshes)
+	}
+	a.escape()
+	if refreshes != 1 {
+		t.Fatalf("second Esc at exhausted grid root: refreshes=%d; want 1", refreshes)
+	}
+
+	// 2. Back while playing a grid video exits the video first before restoring a refresh snapshot;
+	// and Back in Bilibili must never hijack Douyin's refresh history.
+	p2 := stub("推荐", 2)
+	p2.grid = true
+	p2.refreshBack = []pageRefreshSnapshot{{list: stub("旧", 1).list, idx: 0}}
+	p2.playing, p2.idx = true, 1
+	a2 := withRoots(&app{
+		pages:                []*page{p2},
+		mode:                 modeDouyin,
+		refreshSavesProgress: true,
+		bili:                 &biliApp{stack: []*biliPage{{kind: biliPageSearch}}},
+	})
+	if !a2.navigationGoBack() || p2.playing || len(p2.refreshBack) != 1 {
+		t.Fatalf("Back on playing grid video should exit video first: playing=%v refreshBack=%d", p2.playing, len(p2.refreshBack))
+	}
+	a2.mode = modeBili
+	if !a2.navigationGoBack() || len(a2.bili.stack) != 0 || len(p2.refreshBack) != 1 {
+		t.Fatalf("Back in Bili should pop Bili stack without touching Douyin refreshBack: biliStack=%d dyBack=%d", len(a2.bili.stack), len(p2.refreshBack))
+	}
+	if a2.navigationGoBack() || len(p2.refreshBack) != 1 {
+		t.Fatalf("Back at Bili root must not hijack Douyin refreshBack: dyBack=%d", len(p2.refreshBack))
+	}
+
+	// 3. In three-column mode on a root feed (comments kept open), Esc at root still refreshes (#1182).
+	threeRefreshes := 0
+	p3 := stub("推荐", 1)
+	p3.restart = func() dy.Pager[dy.Video] {
+		threeRefreshes++
+		return func() ([]dy.Video, error) { return nil, nil }
+	}
+	a3 := withRoots(&app{
+		pages:         []*page{p3},
+		mode:          modeDouyin,
+		escapeRefresh: true,
+		threeColOn:    true,
+		sheet:         &sheet{tab: sheetTabComments},
+	})
+	a3.escape()
+	if threeRefreshes != 1 {
+		t.Fatalf("Esc at three-column feed root: refreshes=%d; want 1", threeRefreshes)
+	}
+}

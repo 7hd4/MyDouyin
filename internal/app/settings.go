@@ -31,6 +31,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *app) doubleSpaceLikeEnabled() bool {
+	return !a.doubleSpaceLikeConfigured || a.doubleSpaceLike
+}
+
 func normalizeDefaultVideoPanel(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "comments", "author", "related":
@@ -1165,13 +1169,7 @@ func (a *app) current() settings {
 			return &off
 		}(),
 		DouyinDoubleClick: a.douyinDoubleClick,
-		DoubleSpaceLike: func() *bool {
-			if a.doubleSpaceLike {
-				return nil
-			}
-			off := false
-			return &off
-		}(),
+		DoubleSpaceLike: onOff(a.doubleSpaceLikeEnabled(), (*bool)(nil), new(false)),
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
@@ -3000,8 +2998,10 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			}
 		})
 		s.row("双击空格点赞", "关闭后连按空格只播放 / 暂停，单按立即响应且不会点赞", func() {
-			if ui.Switch(c.Key("doubleSpaceLike"), &a.doubleSpaceLike).Label(tl("双击空格点赞开关")).Changed() {
+			on := a.doubleSpaceLikeEnabled()
+			if ui.Switch(c.Key("doubleSpaceLike"), &on).Label(tl("双击空格点赞开关")).Changed() {
 				a.doubleSpaceLikeConfigured = true
+				a.doubleSpaceLike = on
 			}
 		})
 		s.row("打开视频后默认展开右侧面板", "打开新视频时自动展开评论区、TA 的作品或相关推荐，清屏和直播不受影响", func() {
