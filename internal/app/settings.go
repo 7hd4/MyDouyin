@@ -31,6 +31,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func normalizeDefaultVideoPanel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "comments", "author", "related":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return ""
+	}
+}
+
 // settings are what the app keeps between launches: the choices of the
 // settings dialog, and of the bar under the video that are the same ones
 // (连播, the bullet comments, the definition, the volume). They live beside
@@ -65,6 +74,7 @@ type settings struct {
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
 	SystemMediaControls   *bool         `json:"systemMediaControls,omitempty"` // nil or true reports playback to SMTC / Now Playing / MPRIS (#1106)
 	DouyinDoubleClick     dyDoubleClick `json:"douyinDoubleClick,omitempty"`
+	DoubleSpaceLike       *bool         `json:"doubleSpaceLike,omitempty"`    // nil or true keeps double-tapping Space as like (#1179)
 	DouyinDefaultSpeed    float64       `json:"douyinDefaultSpeed,omitempty"` // 抖音全局默认倍速 (#576); 0 = 记住上次
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
@@ -168,6 +178,9 @@ type settings struct {
 	WheelZoom             bool          `json:"wheelZoom,omitempty"`             // 允许 Ctrl + 鼠标滚轮缩放界面 (#965)
 	Incognito             bool          `json:"incognito,omitempty"`             // 无痕模式: no watch record, and 观看记录 hides what it has (#1151)
 	RefreshOnEnter        bool          `json:"refreshOnEnter,omitempty"`        // 进入时刷新: 抖音, TikTok and 红果 load anew each time one is switched to (#1154)
+	RefreshSavesProgress  bool          `json:"refreshSavesProgress,omitempty"`  // 刷新时保留列表与位置，供侧键后退恢复 (#1181)
+	EscapeRefresh         bool          `json:"escapeRefresh,omitempty"`         // 根页 Esc 无可退时刷新 (#1182)
+	DefaultVideoPanel     string        `json:"defaultVideoPanel,omitempty"`     // "", "comments", "author" or "related" (#1185)
 	MouseGestures         bool          `json:"mouseGestures,omitempty"`         // 鼠标手势: the right button held and dragged goes back, forward, to the top or refreshes (#1130)
 	MouseSideNavigation   *bool         `json:"mouseSideNavigation,omitempty"`   // 鼠标侧键作为浏览器前进 / 后退, absent means on (#1180)
 	WheelZoomStep         int           `json:"wheelZoomStep,omitempty"`         // its step in percent, 0 for 10
@@ -336,6 +349,7 @@ func (s settings) equal(other settings) bool {
 		s.PlaybackSpeed == other.PlaybackSpeed &&
 		eqBoolPtr(s.SystemMediaControls, other.SystemMediaControls, true) &&
 		s.DouyinDoubleClick == other.DouyinDoubleClick &&
+		eqBoolPtr(s.DoubleSpaceLike, other.DoubleSpaceLike, true) &&
 		s.DouyinDefaultSpeed == other.DouyinDefaultSpeed &&
 		s.BiliDefaultSpeed == other.BiliDefaultSpeed &&
 		s.BiliAudioQuality == other.BiliAudioQuality &&
@@ -437,6 +451,9 @@ func (s settings) equal(other settings) bool {
 		s.WheelZoom == other.WheelZoom &&
 		s.Incognito == other.Incognito &&
 		s.RefreshOnEnter == other.RefreshOnEnter &&
+		s.RefreshSavesProgress == other.RefreshSavesProgress &&
+		s.EscapeRefresh == other.EscapeRefresh &&
+		normalizeDefaultVideoPanel(s.DefaultVideoPanel) == normalizeDefaultVideoPanel(other.DefaultVideoPanel) &&
 		s.MouseGestures == other.MouseGestures &&
 		eqBoolPtr(s.MouseSideNavigation, other.MouseSideNavigation, true) &&
 		pickPct(s.WheelZoomStep, wheelZoomSteps, wheelZoomStepDefault) == pickPct(other.WheelZoomStep, wheelZoomSteps, wheelZoomStepDefault) &&
@@ -890,6 +907,11 @@ func (a *app) loadSettings(file string) {
 	if a.douyinDoubleClick < doubleLike || a.douyinDoubleClick > doubleNone {
 		a.douyinDoubleClick = doubleLike
 	}
+	a.doubleSpaceLike = s.DoubleSpaceLike == nil || *s.DoubleSpaceLike
+	a.doubleSpaceLikeConfigured = true
+	a.refreshSavesProgress = s.RefreshSavesProgress
+	a.escapeRefresh = s.EscapeRefresh
+	a.defaultVideoPanel = normalizeDefaultVideoPanel(s.DefaultVideoPanel)
 	a.defaultSpeeds = [modeCount]float64{}
 	if s.DouyinDefaultSpeed > 0 && !math.IsNaN(s.DouyinDefaultSpeed) && !math.IsInf(s.DouyinDefaultSpeed, 0) {
 		a.defaultSpeeds[modeDouyin] = clampSpeed(s.DouyinDefaultSpeed)
@@ -1142,7 +1164,14 @@ func (a *app) current() settings {
 			off := false
 			return &off
 		}(),
-		DouyinDoubleClick:     a.douyinDoubleClick,
+		DouyinDoubleClick: a.douyinDoubleClick,
+		DoubleSpaceLike: func() *bool {
+			if a.doubleSpaceLike {
+				return nil
+			}
+			off := false
+			return &off
+		}(),
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
@@ -1250,6 +1279,9 @@ func (a *app) current() settings {
 		WheelZoom:             a.wheelZoom,
 		Incognito:             a.incognito,
 		RefreshOnEnter:        a.refreshOnEnter,
+		RefreshSavesProgress:  a.refreshSavesProgress,
+		EscapeRefresh:         a.escapeRefresh,
+		DefaultVideoPanel:     normalizeDefaultVideoPanel(a.defaultVideoPanel),
 		MouseGestures:         a.mouseGestures,
 		MouseSideNavigation:   onOff(a.sideNavigationEnabled(), (*bool)(nil), new(false)),
 		WheelZoomStep:         a.wheelZoomStep,
@@ -2841,6 +2873,11 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		s.row("进入时刷新新内容", "开启后每次切到抖音、TikTok 或红果短剧都刷新推荐，从新内容开始播放；关闭则接着上次看到的位置", func() {
 			ui.Switch(c.Key("refreshOnEnter"), &a.refreshOnEnter).Label(tl("进入时刷新新内容开关"))
 		})
+		s.row("刷新时保存之前浏览进度", "刷新前保存当前列表和位置，按后退侧键可恢复，最多保留最近 5 次", func() {
+			if ui.Switch(c.Key("refreshSavesProgress"), &a.refreshSavesProgress).Label(tl("刷新时保存之前浏览进度开关")).Changed() && !a.refreshSavesProgress {
+				a.clearRefreshHistories()
+			}
+		})
 		s.row("播完自动连播", "抖音、TikTok 等短视频与 B 站分 P、合集、播放列表各自开关", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tl("抖音")).FontSize(13).TextColor(pal.muted)
@@ -2962,6 +2999,21 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				a.setLiveChatHidden(!on)
 			}
 		})
+		s.row("双击空格点赞", "关闭后连按空格只播放 / 暂停，单按立即响应且不会点赞", func() {
+			if ui.Switch(c.Key("doubleSpaceLike"), &a.doubleSpaceLike).Label(tl("双击空格点赞开关")).Changed() {
+				a.doubleSpaceLikeConfigured = true
+			}
+		})
+		s.row("打开视频后默认展开右侧面板", "打开新视频时自动展开评论区、TA 的作品或相关推荐，清屏和直播不受影响", func() {
+			labels := []string{"关闭", "评论区", "TA 的作品", "相关推荐"}
+			values := []string{"", "comments", "author", "related"}
+			cur := labels[slices.Index(values, normalizeDefaultVideoPanel(a.defaultVideoPanel))]
+			s.seg("defaultVideoPanel", "打开视频后默认展开右侧面板选择", cur, labels, func(v string) {
+				if i := slices.Index(labels, v); i >= 0 {
+					a.defaultVideoPanel = values[i]
+				}
+			})
+		})
 		s.row("屏蔽直播礼物消息", "直播互动栏不再显示「送出礼物」消息，普通弹幕照常显示；与直播间互动栏顶部的「屏蔽礼物」同步", func() {
 			ui.Switch(c.Key("liveHideGifts"), &a.liveHideGifts).Label(tl("屏蔽直播礼物消息开关"))
 		})
@@ -2979,6 +3031,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		})
 		s.row("播放画面鼠标右键单击", "在播放画面上单击右键进入或退出全屏 / 网页全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准", func() {
 			s.pictureActionSeg("rightClickAction", "鼠标右键动作选择", "鼠标右键切换全屏开关", a.pictureButtonAction(1), a.setRightClick)
+		})
+		s.row("主界面按 Esc 退无可退时自动刷新", "关闭弹窗、面板和子页后，在模式主界面根页再次按 Esc 刷新当前列表", func() {
+			ui.Switch(c.Key("escapeRefresh"), &a.escapeRefresh).Label(tl("主界面 Esc 自动刷新开关"))
 		})
 		s.row("启用鼠标手势", "按住右键拖动后松开：← 返回上一层，→ 前进 / 下一个，↑ 回到顶部 / 上一个，↓ 刷新；浏览器标签页里返回、前进、刷新作用于当前标签页。拖动不足 36 像素仍是普通右键单击，拖回起点或按 Esc 取消", func() {
 			ui.Switch(c.Key("mouseGestures"), &a.mouseGestures).Label(tl("鼠标手势开关"))

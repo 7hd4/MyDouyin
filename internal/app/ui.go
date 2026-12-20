@@ -2232,6 +2232,11 @@ func (a *app) pressSpacePlayPause(c *ui.Context) {
 		return
 	}
 	held := c.KeyDown(ui.KeySpace)
+	if a.doubleSpaceLikeConfigured && !a.doubleSpaceLike {
+		a.toggle()
+		a.spaceTap = spaceTap{held: held}
+		return
+	}
 	s := a.shownVideo()
 	if s == nil || s.v.Live != nil {
 		a.toggle()
