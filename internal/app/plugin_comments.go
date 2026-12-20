@@ -150,6 +150,7 @@ func (a *app) pluginPostComment(p *pluginApp, cm *pluginComments) {
 	cm.sending = true
 	cm.postErr = ""
 	target := cm.replyTo
+	replyName := cm.replyName
 	go func() {
 		item, err := poster.PostComment(context.Background(), plugin.CommentPostInput{
 			WorkID:          cm.workID,
@@ -166,11 +167,34 @@ func (a *app) pluginPostComment(p *pluginApp, cm *pluginComments) {
 			cm.replyTo = ""
 			cm.replyName = ""
 			cm.emojiOpen = false
+			if p != nil && p.wf.notes != nil {
+				if st := p.wf.notes[cm.workID]; st != nil {
+					st.social.Comments++
+				}
+			}
 			if target == "" {
 				cm.items = append([]plugin.CommentItem{item}, cm.items...)
 			} else {
-				// refresh that thread lazily: drop cached replies so expand refetches
-				delete(cm.expanded, target)
+				var prevReplies int64
+				for i := range cm.items {
+					if cm.items[i].ID == target {
+						prevReplies = cm.items[i].ReplyCount
+						cm.items[i].ReplyCount++
+						break
+					}
+				}
+				if cm.expanded == nil {
+					cm.expanded = map[string]*pluginReplyState{}
+				}
+				rep := plugin.CommentReplyItem{CommentItem: item, ReplyTo: replyName}
+				if rs := cm.expanded[target]; rs != nil {
+					rs.items = append(rs.items, rep)
+				} else {
+					cm.expanded[target] = &pluginReplyState{
+						items:   []plugin.CommentReplyItem{rep},
+						hasMore: prevReplies > 0,
+					}
+				}
 			}
 		})
 	}()

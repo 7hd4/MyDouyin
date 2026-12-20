@@ -564,6 +564,7 @@ func init() {
 	enText["帖子"] = "Posts"
 	enText["赞过"] = "Liked"
 	enText["添加评论…"] = "Add a comment…"
+	enText["登录后参与评论…"] = "Sign in to comment…"
 	enText["%s次赞"] = "%s likes"
 	enText["查看全部 %s 条评论"] = "View all %s comments"
 	enText["刚刚"] = "Just now"

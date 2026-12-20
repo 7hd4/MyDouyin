@@ -1329,3 +1329,268 @@ func TestInsCoverCacheKeyNormalizesRotatingSignatures(t *testing.T) {
 		t.Fatalf("non-Instagram URL mutated: got %q, want %q", got, nonIG)
 	}
 }
+
+type fakeInsWaterfallPlugin struct {
+	emptyPluginInstance
+	mu         sync.Mutex
+	queries    []plugin.BrowseQuery
+	posted     []plugin.CommentPostInput
+	batch      int
+	signedIn   bool
+	commentSeq int
+}
+
+func (f *fakeInsWaterfallPlugin) AuthStatus(context.Context) (plugin.AuthInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return plugin.AuthInfo{SignedIn: f.signedIn, UserID: "9001", Nickname: "ig_tester"}, nil
+}
+
+func (f *fakeInsWaterfallPlugin) Channels(context.Context) ([]plugin.ChannelSpec, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]plugin.ChannelSpec(nil), f.M.Channels...), nil
+}
+
+func (f *fakeInsWaterfallPlugin) BrowseCatalog(_ context.Context, q plugin.BrowseQuery) (plugin.BrowsePage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	copied := q
+	if q.Filters != nil {
+		copied.Filters = map[string]string{}
+		for k, v := range q.Filters {
+			copied.Filters[k] = v
+		}
+	}
+	f.queries = append(f.queries, copied)
+	if q.Filters["refresh"] == "1" {
+		f.batch++
+	}
+	b := f.batch
+	cards := []plugin.CatalogCard{
+		{
+			ID:           fmt.Sprintf("ins:b%d_tall", b),
+			Title:        fmt.Sprintf("Batch%dTall", b),
+			Description:  fmt.Sprintf("Batch%dTall caption over mountains", b),
+			Actors:       []string{"natgeo"},
+			AuthorID:     "1001",
+			Area:         "Zermatt",
+			Score:        "5",
+			HeatValue:    1200,
+			ReadAt:       time.Now().Add(-2 * time.Hour).UnixMilli(),
+			PosterURL:    fmt.Sprintf("https://scontent.cdninstagram.com/p/b%d-tall.jpg", b),
+			PosterAspect: 0.75,
+			ContentKind:  plugin.ContentKindGallery,
+		},
+		{
+			ID:           fmt.Sprintf("ins:b%d_wide", b),
+			Title:        fmt.Sprintf("Batch%dWide", b),
+			Description:  fmt.Sprintf("Batch%dWide landscape view", b),
+			Actors:       []string{"natgeo"},
+			AuthorID:     "1001",
+			Area:         "Kyoto",
+			Score:        "2",
+			HeatValue:    840,
+			ReadAt:       time.Now().Add(-3 * time.Hour).UnixMilli(),
+			PosterURL:    fmt.Sprintf("https://scontent.cdninstagram.com/p/b%d-wide.jpg", b),
+			PosterAspect: 1.33,
+			ContentKind:  plugin.ContentKindGallery,
+		},
+	}
+	return plugin.BrowsePage{Cards: cards, Page: q.Page, HasMore: false}, nil
+}
+
+func (f *fakeInsWaterfallPlugin) Detail(_ context.Context, id string) (plugin.WorkDetail, error) {
+	return plugin.WorkDetail{
+		Card: plugin.CatalogCard{
+			ID:          id,
+			Title:       "Opened post " + id,
+			Description: "Detailed post body for " + id,
+			ContentKind: plugin.ContentKindGallery,
+		},
+		Description: "Detailed post body for " + id,
+		Images:      []plugin.GalleryImage{{URL: "https://scontent.cdninstagram.com/p/detail.jpg", Width: 1080, Height: 1440}},
+		Social: &plugin.NoteSocial{
+			AuthorID:   "1001",
+			AuthorName: "natgeo",
+			Likes:      1200,
+			Comments:   5,
+			TimeText:   "2小时",
+			Location:   "Zermatt",
+		},
+	}, nil
+}
+
+func (f *fakeInsWaterfallPlugin) Comments(context.Context, string, string, string, string) (plugin.CommentsPage, error) {
+	return plugin.CommentsPage{
+		Comments: []plugin.CommentItem{
+			{ID: "c1", Author: "alice", Text: "First comment", TimeText: "1小时", LikeCount: 3},
+		},
+		HasMore: false,
+	}, nil
+}
+
+func (f *fakeInsWaterfallPlugin) PostComment(_ context.Context, in plugin.CommentPostInput) (plugin.CommentItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.posted = append(f.posted, in)
+	f.commentSeq++
+	return plugin.CommentItem{
+		ID:       fmt.Sprintf("posted_%d", f.commentSeq),
+		Author:   "ig_tester",
+		Text:     in.Text,
+		TimeText: "刚刚",
+	}, nil
+}
+
+func TestPluginInsWaterfallMasonryRefreshAndPostComment(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	b, ok := plugin.BuiltinBundle("ins")
+	if !ok {
+		t.Fatal("missing builtin ins bundle")
+	}
+	var m plugin.Manifest
+	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeInsWaterfallPlugin{signedIn: true}
+
+	env := newPluginTestEnv(t)
+	a, tt := env.a, env.tt
+	t.Cleanup(a.pluginsClose)
+	tt.SetSize(1440, 960)
+
+	reg := a.ensurePluginRegistry()
+	reg.RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+
+	a.setBrowserMode(true)
+	a.switchMode(pluginMode("ins"))
+	p := a.activePlugin()
+	if p == nil {
+		t.Fatal("activePlugin returned nil for ins")
+	}
+
+	env.wait(t, "initial batch 0 loaded", func() bool {
+		return tt.HasText("Batch0Tall caption over mountains") && tt.HasText("Batch0Wide landscape view")
+	})
+
+	fake.mu.Lock()
+	if len(fake.queries) == 0 || fake.queries[0].Filters["refresh"] != "" {
+		t.Fatalf("initial BrowseCatalog must not set refresh filter, got %+v", fake.queries)
+	}
+	fake.mu.Unlock()
+
+	tall, okTall := tt.Find("Batch0Tall")
+	wide, okWide := tt.Find("Batch0Wide")
+	tabRect, okTab := tt.Find("为你推荐")
+	if !okTall || !okWide || !okTab {
+		t.Fatalf("could not find masonry elements tall=%v wide=%v tab=%v; texts=%q", okTall, okWide, okTab, tt.Texts())
+	}
+	if tall.W != wide.W || tall.H <= wide.H+tall.W*0.4 {
+		t.Fatalf("masonry did not preserve aspect ratio at desktop width: tall=%+v wide=%+v", tall, wide)
+	}
+	if !(tall.X+tall.W <= wide.X || wide.X+wide.W <= tall.X) || tall.Y < tabRect.Y+tabRect.H {
+		t.Fatalf("desktop masonry columns overlapped or covered tabs: tall=%+v wide=%+v tab=%+v", tall, wide, tabRect)
+	}
+
+	tt.SetSize(820, 900)
+	tt.Frame()
+	ntall, nokTall := tt.Find("Batch0Tall")
+	nwide, nokWide := tt.Find("Batch0Wide")
+	ntab, nokTab := tt.Find("为你推荐")
+	if !nokTall || !nokWide || !nokTab || ntall.W <= 0 || nwide.W <= 0 {
+		t.Fatalf("narrow width render missing cards: tall=%+v wide=%+v", ntall, nwide)
+	}
+	if !(ntall.X+ntall.W <= nwide.X || nwide.X+nwide.W <= ntall.X) || ntall.Y < ntab.Y+ntab.H {
+		t.Fatalf("narrow masonry columns overlapped or covered tabs: tall=%+v wide=%+v tab=%+v", ntall, nwide, ntab)
+	}
+	tt.SetSize(1440, 960)
+	tt.Frame()
+
+	assertRefresh := func(step string, wantBatch int, trigger func()) {
+		t.Helper()
+		fake.mu.Lock()
+		prevQueries := len(fake.queries)
+		fake.mu.Unlock()
+
+		trigger()
+		wantTall := fmt.Sprintf("Batch%dTall caption over mountains", wantBatch)
+		oldTall := fmt.Sprintf("Batch%dTall caption over mountains", wantBatch-1)
+		env.wait(t, step, func() bool {
+			return tt.HasText(wantTall) && !tt.HasText(oldTall)
+		})
+
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if len(fake.queries) <= prevQueries {
+			t.Fatalf("%s: expected new BrowseCatalog query", step)
+		}
+		last := fake.queries[len(fake.queries)-1]
+		if last.Filters["refresh"] != "1" {
+			t.Fatalf("%s: expected Filters[refresh]=1, got %+v", step, last.Filters)
+		}
+	}
+
+	assertRefresh("dock 首页 click refresh", 1, func() {
+		if err := tt.Click("首页"); err != nil {
+			t.Fatalf("click 首页: %v", err)
+		}
+	})
+
+	assertRefresh("toolbar 刷新 button", 2, func() {
+		if err := tt.Click("刷新"); err != nil {
+			t.Fatalf("click 刷新: %v", err)
+		}
+	})
+
+	assertRefresh("browserReloadActiveTab", 3, func() {
+		if !a.browserReloadActiveTab() {
+			t.Fatal("browserReloadActiveTab returned false")
+		}
+	})
+
+	assertRefresh("refreshFunc (F5/Cmd+R)", 4, func() {
+		fn := a.refreshFunc()
+		if fn == nil {
+			t.Fatal("refreshFunc returned nil")
+		}
+		fn()
+	})
+
+	if err := tt.Click("查看全部 5 条评论"); err != nil {
+		t.Fatalf("click 查看全部 5 条评论: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "post modal opened", func() bool {
+		top := p.top()
+		return top != nil && top.kind == pluginPageGallery && top.gallery != nil &&
+			top.gallery.detail != nil && top.gallery.comments != nil && top.gallery.comments.loaded &&
+			tt.HasText("First comment")
+	})
+
+	if err := tt.Click("评论输入框"); err != nil {
+		t.Fatalf("click 评论输入框: %v", err)
+	}
+	tt.Type("Awesome alpine shot")
+	tt.Frame()
+	if err := tt.Click("发布"); err != nil {
+		t.Fatalf("click 发布: %v; texts=%q", err, tt.Texts())
+	}
+
+	env.wait(t, "posted comment rendered and count incremented", func() bool {
+		return tt.HasText("Awesome alpine shot") && tt.HasText("共 6 条评论")
+	})
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.posted) != 1 || fake.posted[0].Text != "Awesome alpine shot" || fake.posted[0].WorkID != "ins:b4_tall" {
+		t.Fatalf("unexpected PostComment calls: %+v", fake.posted)
+	}
+	if st := p.wf.notes["ins:b4_tall"]; st == nil || st.social.Comments != 6 {
+		t.Fatalf("expected note state comments=6, got %+v", st)
+	}
+}

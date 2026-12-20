@@ -3,10 +3,9 @@ import {
   InsApiError,
   K_HOME_EMPTY,
   K_HOME_EMPTY_AT,
+  K_HOME_FORYOU_IDS,
   K_SSR_HOME_AT,
   K_SSR_HOME_CONN,
-  K_TOPICAL_EXPLORE_P1,
-  K_TOPICAL_EXPLORE_P1_AT,
   NormalizedComment,
   NormalizedMedia,
   apiAuthStatus,
@@ -878,6 +877,7 @@ async function fetchCuratedCategoryMedias(
   category: string,
   page: number,
   videoOnly = false,
+  isRefresh = false,
 ): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
   const handles = CURATED_ACCOUNTS[category] || CURATED_ACCOUNTS.recommend;
   const step = videoOnly ? 2 : 1;
@@ -886,12 +886,22 @@ async function fetchCuratedCategoryMedias(
     return { medias: [], hasMore: false };
   }
 
+  const rotKey = `ins_cat_rot:${category}`;
+  let rot = toInt(kvGet(rotKey));
+  if (page === 1 && isRefresh && handles.length > 0) {
+    rot = (rot + step) % handles.length;
+    kvSet(rotKey, String(rot));
+  }
+
   let lastErr: unknown = null;
   const collected: NormalizedMedia[] = [];
   const seen = new Set<string>();
 
   const endIdx = Math.min(handles.length, startIdx + step);
-  const slice = handles.slice(startIdx, endIdx);
+  const slice: string[] = [];
+  for (let i = startIdx; i < endIdx; i++) {
+    slice.push(handles[(i + rot) % handles.length]);
+  }
   const results = await Promise.all(
     slice.map(async (handle) => {
       try {
@@ -978,7 +988,6 @@ function nextCursorOf(data: any): { cursor: string; hasMore: boolean } {
 
 const SSR_HOME_CONN_TTL_MS = 90_000;
 const HOME_EMPTY_TTL_MS = 30 * 60 * 1000;
-const TOPICAL_EXPLORE_P1_TTL_MS = 45_000;
 
 function isHomeTimelineKnownEmpty(): boolean {
   const kvAt = toNum(kvGet(K_HOME_EMPTY_AT));
@@ -994,15 +1003,150 @@ function isHomeTimelineKnownEmpty(): boolean {
   return false;
 }
 
+async function fetchTopicalExploreCursorPage(
+  cursorSpec: string,
+  nonPersonalized: boolean,
+): Promise<{ medias: NormalizedMedia[]; nextCursor: string; hasMore: boolean }> {
+  const sep = cursorSpec.indexOf("|");
+  const maxId = sep >= 0 ? cursorSpec.slice(0, sep) : cursorSpec;
+  const pagingToken = sep >= 0 ? cursorSpec.slice(sep + 1) : "";
+
+  const data = await igRequestJSON("/api/v1/discover/topical_explore/", {
+    query: {
+      is_nonpersonalized_explore: nonPersonalized ? "true" : undefined,
+      is_prefetch: "false",
+      omit_cover_media: "false",
+      module: "explore_popular",
+      use_sectional_payload: "true",
+      include_fixed_destinations: "true",
+      max_id: maxId || undefined,
+      session_paging_token: pagingToken || undefined,
+    },
+  });
+
+  const more =
+    data?.more_available === true ||
+    data?.paging_info?.more_available === true ||
+    data?.has_more === true;
+
+  const rawCandidates = [
+    data?.next_max_id,
+    data?.paging_info?.next_max_id,
+    data?.paging_info?.max_id,
+    data?.max_id,
+  ];
+  let s = "";
+  for (const cand of rawCandidates) {
+    const nz = nonZeroCursor(cand);
+    if (nz) {
+      s = nz;
+      break;
+    }
+  }
+  if (!s) {
+    for (const cand of rawCandidates) {
+      if (cand !== null && cand !== undefined) {
+        const t = typeof cand === "number" ? String(cand) : trimStr(cand);
+        if (t) {
+          s = t;
+          break;
+        }
+      }
+    }
+  }
+
+  let nextMax = "";
+  if (more) {
+    if (s === "0" && maxId === "") {
+      nextMax = "1";
+    } else if (s && isDigits(s) && s === maxId) {
+      nextMax = String(parseInt(s, 10) + 1);
+    } else {
+      nextMax = s;
+    }
+  }
+
+  const tok = trimStr(data?.session_paging_token ?? data?.paging_info?.session_paging_token);
+  const nextCursor = nextMax ? (tok ? `${nextMax}|${tok}` : nextMax) : "";
+  return {
+    medias: extractMediasFromPayload(data),
+    nextCursor,
+    hasMore: Boolean(nextCursor) && more,
+  };
+}
+
 async function loadTimelineMedias(
   cursorKey: (p: number) => string,
   page: number,
   variant: "home" | "following" = "home",
+  isRefresh = false,
 ): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
   const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
   if (page > 1 && !cursor) return { medias: [], hasMore: false };
 
-  if (page === 1 && variant === "home") {
+  const refreshCursorKey = cursorKey(0) + ":refresh";
+  const savePage1Cursors = (next: { cursor: string; hasMore: boolean }, hasMedias: boolean) => {
+    if (next.cursor) kvSet(cursorKey(2), next.cursor);
+    if (hasMedias && next.hasMore && next.cursor) {
+      kvSet(refreshCursorKey, next.cursor);
+    } else {
+      kvSet(refreshCursorKey, null);
+    }
+  };
+
+  const timelineVars = (afterCursor: string | null) => ({
+    after: afterCursor,
+    before: null,
+    first: 12,
+    last: null,
+    variant,
+    data: {
+      device_id: getCookie("ig_did") || "",
+      is_async_ads_double_request: "0",
+      is_async_ads_in_headload_enabled: "0",
+      is_async_ads_rti: "0",
+      rti_delivery_backend: "0",
+    },
+    __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisLegalReportEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider: false,
+  });
+
+  if (isRefresh) {
+    kvSet(K_SSR_HOME_CONN, null);
+    kvSet(K_SSR_HOME_AT, null);
+  }
+
+  if (page === 1 && isRefresh) {
+    const savedRefresh = kvGet(refreshCursorKey);
+    if (savedRefresh) {
+      try {
+        const data = await igRelayQuery(
+          "41037008622611514",
+          "PolarisFeedRootPaginationCachedQuery_subscribe",
+          timelineVars(savedRefresh),
+        );
+        const medias = extractMediasFromPayload(data);
+        const next = nextCursorOf(data);
+        if (medias.length > 0) {
+          savePage1Cursors(next, true);
+          return { medias, hasMore: next.hasMore };
+        }
+      } catch (e) {
+        if (e instanceof InsApiError && e.loginRequired) throw e;
+      }
+      kvSet(refreshCursorKey, null);
+    }
+  }
+
+  if (page === 1 && variant === "home" && !isRefresh) {
     const ssrRaw = kvGet(K_SSR_HOME_CONN);
     const ssrAt = toNum(kvGet(K_SSR_HOME_AT));
     if (ssrRaw && ssrAt > 0 && Date.now() - ssrAt < SSR_HOME_CONN_TTL_MS) {
@@ -1011,10 +1155,11 @@ async function loadTimelineMedias(
         if (conn && typeof conn === "object") {
           const medias = extractMediasFromPayload(conn);
           const next = nextCursorOf(conn);
-          if (next.cursor) kvSet(cursorKey(2), next.cursor);
           if (medias.length > 0) {
+            savePage1Cursors(next, true);
             return { medias, hasMore: next.hasMore };
           }
+          if (next.cursor) kvSet(cursorKey(2), next.cursor);
           if (Array.isArray(conn.edges) && conn.edges.length === 0) {
             return { medias: [], hasMore: false };
           }
@@ -1032,33 +1177,14 @@ async function loadTimelineMedias(
     const friendly = cursor
       ? "PolarisFeedRootPaginationCachedQuery_subscribe"
       : "PolarisFeedTimelineRootV2Query";
-    const data = await igRelayQuery(docId, friendly, {
-      after: cursor || null,
-      before: null,
-      first: 12,
-      last: null,
-      variant,
-      data: {
-        device_id: getCookie("ig_did") || "",
-        is_async_ads_double_request: "0",
-        is_async_ads_in_headload_enabled: "0",
-        is_async_ads_rti: "0",
-        rti_delivery_backend: "0",
-      },
-      __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisLegalReportEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider: false,
-      __relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider: false,
-    });
+    const data = await igRelayQuery(docId, friendly, timelineVars(cursor || null));
     const medias = extractMediasFromPayload(data);
     const next = nextCursorOf(data);
-    if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+    if (page === 1) {
+      savePage1Cursors(next, medias.length > 0);
+    } else if (next.cursor) {
+      kvSet(cursorKey(page + 1), next.cursor);
+    }
     if (data?.data !== undefined) {
       if (variant === "home" && page === 1) {
         if (medias.length === 0) {
@@ -1088,10 +1214,11 @@ async function loadTimelineMedias(
       if (conn) {
         const medias = extractMediasFromPayload(conn);
         const next = nextCursorOf(conn);
-        if (next.cursor) kvSet(cursorKey(2), next.cursor);
         if (medias.length > 0) {
+          savePage1Cursors(next, true);
           return { medias, hasMore: next.hasMore };
         }
+        if (next.cursor) kvSet(cursorKey(2), next.cursor);
         sawCleanEmpty = true;
       }
     } catch (e) {
@@ -1115,7 +1242,11 @@ async function loadTimelineMedias(
     const data = await igRequestJSON("/api/v1/feed/timeline/", { method: "POST", form });
     const medias = extractMediasFromPayload(data);
     const next = nextCursorOf(data);
-    if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+    if (page === 1) {
+      savePage1Cursors(next, medias.length > 0);
+    } else if (next.cursor) {
+      kvSet(cursorKey(page + 1), next.cursor);
+    }
     if (medias.length > 0) {
       return { medias, hasMore: next.hasMore };
     }
@@ -1129,32 +1260,121 @@ async function loadTimelineMedias(
   }
 }
 
-async function loadReelsMedias(page: number): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
-  const cursorKey = (p: number) => `ins_reels_cursor:${p}`;
-  const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
+async function loadHomeForYouFallback(
+  page: number,
+  isRefresh = false,
+): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
+  const cursorKey = (p: number) => `ins_home_fy_cursor:${p}`;
+  const refreshKey = "ins_home_fy_refresh_cursor";
 
   if (hasSessionCookie()) {
+    if (page === 1) {
+      const savedRefresh = isRefresh ? kvGet(refreshKey) : "";
+      if (savedRefresh) {
+        try {
+          const res = await fetchTopicalExploreCursorPage(savedRefresh, false);
+          if (res.medias.length > 0) {
+            kvSet(cursorKey(2), res.nextCursor || null);
+            kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
+            kvSet(K_HOME_FORYOU_IDS, JSON.stringify(res.medias.map((m) => m.canonicalId)));
+            return { medias: res.medias, hasMore: res.hasMore };
+          }
+        } catch {
+        }
+        kvSet(refreshKey, null);
+      }
+
+      try {
+        const res = await fetchTopicalExploreCursorPage("", false);
+        if (res.medias.length > 0) {
+          kvSet(cursorKey(2), res.nextCursor || null);
+          kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
+          kvSet(K_HOME_FORYOU_IDS, JSON.stringify(res.medias.map((m) => m.canonicalId)));
+          return { medias: res.medias, hasMore: res.hasMore };
+        }
+      } catch {
+      }
+    } else {
+      const cursor = kvGet(cursorKey(page));
+      if (cursor) {
+        try {
+          const res = await fetchTopicalExploreCursorPage(cursor, false);
+          kvSet(cursorKey(page + 1), res.nextCursor || null);
+          return { medias: res.medias, hasMore: res.hasMore };
+        } catch {
+        }
+      }
+    }
+  }
+
+  const curated = await fetchCuratedCategoryMedias("recommend", page, false, isRefresh);
+  if (page === 1 && curated.medias.length > 0) {
+    kvSet(K_HOME_FORYOU_IDS, JSON.stringify(curated.medias.map((m) => m.canonicalId)));
+  }
+  return curated;
+}
+
+async function loadReelsMedias(
+  page: number,
+  isRefresh = false,
+): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
+  const cursorKey = (p: number) => `ins_reels_cursor:${p}`;
+  const refreshKey = "ins_reels_refresh_cursor";
+  const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
+
+  const clipsVars = (afterCursor: string | null) => ({
+    after: afterCursor,
+    before: null,
+    data: { container_module: "clips_tab_desktop_page" },
+    first: 10,
+    last: null,
+    __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
+    __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
+  });
+
+  if (hasSessionCookie()) {
+    if (page === 1 && isRefresh) {
+      const savedRefresh = kvGet(refreshKey);
+      if (savedRefresh) {
+        try {
+          const data = await igRelayQuery(
+            "28847797918230734",
+            "PolarisClipsTabRootPaginationQuery",
+            clipsVars(savedRefresh),
+          );
+          const medias = extractMediasFromPayload(data).filter((m) => m.hasVideo);
+          const next = nextCursorOf(data);
+          if (medias.length > 0) {
+            kvSet(cursorKey(2), next.cursor || null);
+            kvSet(refreshKey, next.hasMore && next.cursor ? next.cursor : null);
+            return { medias, hasMore: next.hasMore };
+          }
+        } catch {
+        }
+        kvSet(refreshKey, null);
+      }
+    }
+
     if (page === 1 || cursor) {
       try {
         const data = await igRelayQuery(
           page > 1 ? "28847797918230734" : "30141411642117599",
           page > 1 ? "PolarisClipsTabRootPaginationQuery" : "PolarisClipsHomeRootQuery",
-          {
-            after: cursor || null,
-            before: null,
-            data: { container_module: "clips_tab_desktop_page" },
-            first: 10,
-            last: null,
-            __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
-            __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
-            __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
-            __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
-            __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
-          },
+          clipsVars(cursor || null),
         );
         const medias = extractMediasFromPayload(data).filter((m) => m.hasVideo);
         const next = nextCursorOf(data);
-        if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+        if (page === 1) {
+          if (medias.length > 0) {
+            kvSet(cursorKey(2), next.cursor || null);
+            kvSet(refreshKey, next.hasMore && next.cursor ? next.cursor : null);
+          }
+        } else if (next.cursor) {
+          kvSet(cursorKey(page + 1), next.cursor);
+        }
         if (medias.length > 0 || page > 1) {
           return { medias, hasMore: next.hasMore };
         }
@@ -1186,8 +1406,9 @@ async function loadReelsMedias(page: number): Promise<{ medias: NormalizedMedia[
         if (conn) {
           const medias = extractMediasFromPayload(conn).filter((m) => m.hasVideo);
           const next = nextCursorOf(conn);
-          if (next.cursor) kvSet(cursorKey(2), next.cursor);
           if (medias.length > 0) {
+            kvSet(cursorKey(2), next.cursor || null);
+            kvSet(refreshKey, next.hasMore && next.cursor ? next.cursor : null);
             return { medias, hasMore: next.hasMore };
           }
         }
@@ -1196,7 +1417,7 @@ async function loadReelsMedias(page: number): Promise<{ medias: NormalizedMedia[
     }
 
     try {
-      const timeline = await loadTimelineMedias((p) => `ins_reels_tl_cursor:${p}`, 1);
+      const timeline = await loadTimelineMedias((p) => `ins_reels_tl_cursor:${p}`, 1, "home", isRefresh);
       const medias = timeline.medias.filter((m) => m.hasVideo);
       if (medias.length > 0) {
         return { medias, hasMore: false };
@@ -1205,59 +1426,96 @@ async function loadReelsMedias(page: number): Promise<{ medias: NormalizedMedia[
     }
   }
 
-  return fetchCuratedCategoryMedias("reels", page, true);
+  return fetchCuratedCategoryMedias("reels", page, true, isRefresh);
 }
 
-async function loadExploreMedias(category: string, page: number): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
+async function loadExploreMedias(
+  category: string,
+  page: number,
+  isRefresh = false,
+): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
   const cat = category || "recommend";
 
   if (cat === "following") {
     if (!hasSessionCookie()) {
       throw new Error("ins: 请先导入 Instagram Cookie 登录以查看关注动态");
     }
-    return loadTimelineMedias((p) => `ins_following_cursor:${p}`, page, "following");
+    return loadTimelineMedias((p) => `ins_following_cursor:${p}`, page, "following", isRefresh);
   }
 
   if (hasSessionCookie()) {
     const cursorKey = (p: number) => `ins_explore_cursor:${cat}:${p}`;
+    const refreshKey = "ins_explore_rec_refresh_cursor";
     const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
 
     if (cat === "recommend") {
+      const homeIds = new Set<string>();
+      const rawHomeIds = kvGet(K_HOME_FORYOU_IDS);
+      if (rawHomeIds) {
+        try {
+          const parsed = JSON.parse(rawHomeIds);
+          if (Array.isArray(parsed)) {
+            for (const id of parsed) {
+              if (typeof id === "string" && id) homeIds.add(id);
+            }
+          }
+        } catch {
+        }
+      }
+
+      const excludeHomeOverlap = (medias: NormalizedMedia[]): NormalizedMedia[] => {
+        if (homeIds.size === 0) return medias;
+        const filtered = medias.filter((m) => !homeIds.has(m.canonicalId));
+        return filtered.length >= 4 ? filtered : medias;
+      };
+
       if (page === 1) {
-        const memoRaw = kvGet(K_TOPICAL_EXPLORE_P1);
-        const memoAt = toNum(kvGet(K_TOPICAL_EXPLORE_P1_AT));
-        if (memoRaw && memoAt > 0 && Date.now() - memoAt < TOPICAL_EXPLORE_P1_TTL_MS) {
+        const nonPers = homeIds.size > 0;
+        const savedRefresh = isRefresh ? kvGet(refreshKey) : "";
+        if (savedRefresh) {
           try {
-            const parsed = JSON.parse(memoRaw);
-            if (Array.isArray(parsed?.medias) && parsed.medias.length > 0) {
-              if (parsed.nextCursor) kvSet(cursorKey(2), String(parsed.nextCursor));
-              return { medias: parsed.medias as NormalizedMedia[], hasMore: Boolean(parsed.hasMore) };
+            const res = await fetchTopicalExploreCursorPage(savedRefresh, nonPers);
+            if (res.medias.length > 0) {
+              kvSet(cursorKey(2), res.nextCursor || null);
+              kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
+              return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
+            }
+          } catch {
+          }
+          kvSet(refreshKey, null);
+        }
+
+        if (homeIds.size > 0) {
+          try {
+            const res = await fetchTopicalExploreCursorPage("1", true);
+            if (res.medias.length > 0) {
+              kvSet(cursorKey(2), res.nextCursor || null);
+              kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
+              return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
             }
           } catch {
           }
         }
-      }
 
-      if (page === 1 || cursor) {
         try {
-          const data = await igRequestJSON("/api/v1/discover/topical_explore/", {
-            query: {
-              is_prefetch: "false",
-              omit_cover_media: "false",
-              use_sectional_payload: "true",
-              include_fixed_destinations: "true",
-              max_id: cursor || undefined,
-            },
-          });
-          const medias = extractMediasFromPayload(data);
-          const next = nextCursorOf(data);
-          if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
-          if (medias.length > 0 || page > 1) {
-            return { medias, hasMore: next.hasMore };
+          const res = await fetchTopicalExploreCursorPage("", false);
+          if (res.medias.length > 0) {
+            kvSet(cursorKey(2), res.nextCursor || null);
+            kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
+            return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
           }
         } catch {
         }
+      } else if (cursor) {
+        try {
+          const res = await fetchTopicalExploreCursorPage(cursor, homeIds.size > 0);
+          if (res.nextCursor) kvSet(cursorKey(page + 1), res.nextCursor);
+          return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
+        } catch {
+        }
+      }
 
+      if (page === 1 || cursor) {
         try {
           const data = await igRequestJSON("/api/v1/discover/web/explore_grid/", {
             query: {
@@ -1274,7 +1532,7 @@ async function loadExploreMedias(category: string, page: number): Promise<{ medi
           const next = nextCursorOf(data);
           if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
           if (medias.length > 0 || page > 1) {
-            return { medias, hasMore: next.hasMore };
+            return { medias: excludeHomeOverlap(medias), hasMore: next.hasMore };
           }
         } catch {
         }
@@ -1282,14 +1540,14 @@ async function loadExploreMedias(category: string, page: number): Promise<{ medi
 
       if (!isHomeTimelineKnownEmpty()) {
         try {
-          const tl = await loadTimelineMedias(cursorKey, page);
+          const tl = await loadTimelineMedias(cursorKey, page, "home", isRefresh);
           if (tl.medias.length > 0) return tl;
         } catch {
         }
       }
     } else {
       try {
-        const curated = await fetchCuratedCategoryMedias(cat, page, false);
+        const curated = await fetchCuratedCategoryMedias(cat, page, false, isRefresh);
         if (curated.medias.length > 0) {
           return curated;
         }
@@ -1325,7 +1583,7 @@ async function loadExploreMedias(category: string, page: number): Promise<{ medi
     }
   }
 
-  return fetchCuratedCategoryMedias(cat, page, false);
+  return fetchCuratedCategoryMedias(cat, page, false, isRefresh);
 }
 
 async function userPostsPage(list: string, page: number, mediaType: string): Promise<BrowsePage> {
@@ -1745,6 +2003,7 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
   const query = trimStr(q?.query);
   const list = trimStr(q?.filters?.list);
   const mediaType = trimStr(q?.filters?.media_type);
+  const isRefresh = trimStr(q?.filters?.refresh) === "1";
 
   if (!query && list.startsWith("user:")) {
     return userPostsPage(list, page, mediaType);
@@ -1755,7 +2014,7 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
       if (!hasSessionCookie()) {
         throw new Error("ins: 请先登录 Instagram 以查看已关注动态");
       }
-      const res = await loadTimelineMedias((p) => `ins_home_following_cursor:${p}`, page, "following");
+      const res = await loadTimelineMedias((p) => `ins_home_following_cursor:${p}`, page, "following", isRefresh);
       const filtered = filterMediasByMediaType(res.medias, mediaType);
       return {
         cards: cacheAndMapCards(filtered),
@@ -1767,9 +2026,12 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
     const skipTimeline = isHomeTimelineKnownEmpty();
     if (hasSessionCookie() && !skipTimeline && !(page > 1 && kvGet(fallbackKey) === "1")) {
       try {
-        const res = await loadTimelineMedias((p) => `ins_home_foryou_cursor:${p}`, page, "home");
+        const res = await loadTimelineMedias((p) => `ins_home_foryou_cursor:${p}`, page, "home", isRefresh);
         if (res.medias.length > 0) {
-          if (page === 1) kvSet(fallbackKey, null);
+          if (page === 1) {
+            kvSet(fallbackKey, null);
+            kvSet(K_HOME_FORYOU_IDS, null);
+          }
           const filtered = filterMediasByMediaType(res.medias, mediaType);
           return {
             cards: cacheAndMapCards(filtered),
@@ -1784,18 +2046,7 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
     } else if (skipTimeline && page === 1) {
       kvSet(fallbackKey, "1");
     }
-    const fallback = await loadExploreMedias("recommend", page);
-    if (page === 1 && hasSessionCookie() && fallback.medias.length > 0) {
-      kvSet(
-        K_TOPICAL_EXPLORE_P1,
-        JSON.stringify({
-          medias: fallback.medias,
-          hasMore: fallback.hasMore,
-          nextCursor: kvGet("ins_explore_cursor:recommend:2"),
-        }),
-      );
-      kvSet(K_TOPICAL_EXPLORE_P1_AT, String(Date.now()));
-    }
+    const fallback = await loadHomeForYouFallback(page, isRefresh);
     const filtered = filterMediasByMediaType(fallback.medias, mediaType);
     return {
       cards: cacheAndMapCards(filtered),
@@ -1807,7 +2058,7 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
     return mePage(trimStr(q?.filters?.tab), page, mediaType);
   }
   if (!query && q?.kind === "video") {
-    const res = await loadReelsMedias(page);
+    const res = await loadReelsMedias(page, isRefresh);
     return {
       cards: cacheAndMapCards(res.medias),
       page,
@@ -1834,7 +2085,7 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
   }
 
   const category = trimStr(q?.filters?.category) || "recommend";
-  const res = await loadExploreMedias(category, page);
+  const res = await loadExploreMedias(category, page, isRefresh);
   const filtered = filterMediasByMediaType(res.medias, mediaType);
   return {
     cards: cacheAndMapCards(filtered),
@@ -2272,13 +2523,95 @@ export async function postComment(
   if (!commentText) {
     throw new Error("ins: 评论内容不能为空");
   }
-  const { pk } = parseWorkID(workID);
+  const { shortcode, pk } = parseWorkID(workID);
   if (!pk) {
     throw new Error("ins: 无效的帖子 ID");
   }
 
-  const form: Record<string, string> = { comment_text: commentText };
+  const cached = getCachedMedia(shortcode, pk, false);
+  const trackingToken = cached?.trackingToken;
   const replyTo = trimStr(targetCommentID);
+  const isReply = Boolean(replyTo);
+  const connId =
+    "client:POLARIS_" +
+    pk +
+    ':__PolarisPostComments__comments_connection(input:{"sort_order":"popular"})';
+  const dataPayload: Record<string, unknown> = {
+    comment_text: commentText,
+    media_id: pk,
+  };
+  if (isReply) {
+    dataPayload.replied_to_comment_fbid = replyTo;
+  }
+  if (trackingToken) {
+    dataPayload.tracking_token = trackingToken;
+  }
+
+  const mapCommentCreateError = (code: string): Error => {
+    if (code.includes("COMMENTS_DISABLED")) {
+      return new Error("ins: 该帖子已关闭评论");
+    }
+    if (code.includes("COMMENT_RATE_LIMIT")) {
+      return new Error("ins: 评论过于频繁，请稍后再试");
+    }
+    if (code.includes("DUPLICATE")) {
+      return new Error("ins: 请勿发送重复评论");
+    }
+    if (code.includes("NOT_IN_COMMENT_AUDIENCE")) {
+      return new Error("ins: 仅作者允许的用户可评论");
+    }
+    if (code.includes("NON_MENTIONABLE_USERS")) {
+      return new Error("ins: 评论中包含不可提及的用户");
+    }
+    return new Error("ins: 评论发送被拦截，请检查账号验证状态或稍后再试");
+  };
+
+  let relayResult: CommentItem | null = null;
+  let relayError: Error | null = null;
+  try {
+    const res = await igRelayQuery("39617891021192323", "usePolarisCommentCreateMutation", {
+      data: dataPayload,
+      root_connections: isReply ? [] : [connId],
+    });
+    if (res && typeof res === "object" && res.data && "xig_comment_create" in res.data) {
+      const created = res.data.xig_comment_create?.comment;
+      if (created && typeof created === "object") {
+        const mapped = mapRawRestComment(created);
+        if (mapped) {
+          if (!mapped.time_text) mapped.time_text = "刚刚";
+          const hasAuthor = Boolean(
+            trimStr(
+              created?.user?.full_name ||
+                created?.user?.username ||
+                created?.from?.username ||
+                created?.owner?.username,
+            ),
+          );
+          if (!mapped.author || !hasAuthor) {
+            mapped.author = kvGet("ins_auth_nickname") || "我";
+          }
+          clearMediaCache();
+          relayResult = mapped;
+        }
+      }
+      if (!relayResult) {
+        const code = trimStr(res?.errors?.[0]?.extensions?.code || res?.errors?.[0]?.message);
+        relayError = mapCommentCreateError(code);
+      }
+    }
+  } catch (e) {
+    if (e instanceof InsApiError) {
+      if (e.loginRequired || e.challengeRequired || e.rateLimited) throw e;
+      if (e.status === 0) {
+        relayError = mapCommentCreateError(e.message);
+      }
+    }
+  }
+
+  if (relayResult) return relayResult;
+  if (relayError) throw relayError;
+
+  const form: Record<string, string> = { comment_text: commentText };
   if (replyTo) {
     form.replied_to_comment_id = replyTo;
   }
@@ -2378,13 +2711,26 @@ export async function interact(workID: string, action: string, on: boolean): Pro
       if (!authorPk || !isDigits(authorPk)) {
         throw new Error("ins: 找不到作者 ID");
       }
-      await igRequestJSON(`/api/v1/friendships/${on ? "create" : "destroy"}/${authorPk}/`, {
-        method: "POST",
-        form: {
-          container_module: "profile",
-          user_id: authorPk,
-        },
-      });
+      try {
+        await igRequestJSON(`/api/v1/friendships/${on ? "create" : "destroy"}/${authorPk}/`, {
+          method: "POST",
+          form: {
+            container_module: "profile",
+            user_id: authorPk,
+          },
+        });
+      } catch (e) {
+        if (e instanceof InsApiError && e.loginRequired) throw e;
+        await igRelayQuery(
+          on ? "26508036048874888" : "27789106940691111",
+          on ? "usePolarisFollowMutation" : "usePolarisUnfollowMutation",
+          {
+            container_module: "profile",
+            nav_chain: "",
+            target_user_id: authorPk,
+          },
+        );
+      }
       break;
     }
     default:
@@ -2402,10 +2748,25 @@ export async function authStatus(): Promise<AuthInfo> {
   };
 }
 
+function clearRefreshCursors(): void {
+  for (const k of [
+    "ins_home_fy_refresh_cursor",
+    "ins_explore_rec_refresh_cursor",
+    "ins_reels_refresh_cursor",
+    "ins_home_foryou_cursor:0:refresh",
+    "ins_home_following_cursor:0:refresh",
+    "ins_following_cursor:0:refresh",
+  ]) {
+    kvSet(k, null);
+  }
+}
+
 export function importCookie(raw: string): void {
   apiImportCookie(raw);
+  clearRefreshCursors();
 }
 
 export function logout(): void {
   apiLogout();
+  clearRefreshCursors();
 }

@@ -157,8 +157,15 @@ func (a *app) pluginWaterfallLoadChannels(p *pluginApp, st int8) {
 }
 
 func (a *app) pluginWaterfallLoad(p *pluginApp, ch plugin.ChannelSpec, more bool) {
+	a.pluginWaterfallLoadWith(p, ch, more, false)
+}
+
+func (a *app) pluginWaterfallLoadWith(p *pluginApp, ch plugin.ChannelSpec, more, refresh bool) {
+	if p == nil || p.inst == nil {
+		return
+	}
 	l := p.waterfallList(ch)
-	if l.loading || p.inst == nil {
+	if !refresh && l.loading {
 		return
 	}
 	reqPage := 1
@@ -176,6 +183,12 @@ func (a *app) pluginWaterfallLoad(p *pluginApp, ch plugin.ChannelSpec, more bool
 	q := plugin.BrowseQuery{Kind: ch.ID, Page: reqPage, Limit: pluginCatalogPageLimit}
 	if key, _ := waterfallTabs(ch); key != "" {
 		q.Filters = map[string]string{key: p.waterfallTab(ch)}
+	}
+	if refresh {
+		if q.Filters == nil {
+			q.Filters = map[string]string{}
+		}
+		q.Filters["refresh"] = "1"
 	}
 	inst := p.inst
 	go func() {
@@ -199,13 +212,12 @@ func (a *app) pluginWaterfallLoad(p *pluginApp, ch plugin.ChannelSpec, more bool
 	}()
 }
 
-// pluginWaterfallSelect shows a channel, from the sidebar.
-// Pressed again on the channel showing, it is refreshed, as the other modes'
-// docks are.
 func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
 	root := onOff(pluginIsTimeline(p), pluginRootTimeline, pluginRootWaterfall)
-	if len(p.stack) == 0 && p.root == root {
+	if len(p.stack) == 0 && (p.root == root || pluginIsSocialFeed(p)) {
 		if cur, ok := p.waterfallChannel(); ok && cur.ID == id {
+			p.root = root
+			p.wf.chanID = id
 			a.pluginWaterfallRefresh(p, cur)
 			return
 		}
@@ -218,11 +230,46 @@ func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
 	a.pluginEnsureLoadedFor(p)
 }
 
-// pluginWaterfallRefresh loads the channel's tab showing afresh from its
-// first page, a new batch on a feed like 推荐, back at the top.
 func (a *app) pluginWaterfallRefresh(p *pluginApp, ch plugin.ChannelSpec) {
-	p.wf.scrollOwner = "" // the view starts its scroll over
-	a.pluginWaterfallLoad(p, ch, false)
+	p.wf.scrollOwner = ""
+	p.wf.scroll = ui.ScrollState{}
+	if isInsPlugin(p) && ch.ID == "me" && p.wf.insMeProf != nil {
+		a.pluginLoadUserProfile(p, p.wf.insMeProf)
+	}
+	a.pluginWaterfallLoadWith(p, ch, false, true)
+}
+
+func (a *app) pluginActiveRefreshFunc() func() {
+	if fn := a.pluginReadingRefreshKey(); fn != nil {
+		return fn
+	}
+	if !a.mode.isPlugin() {
+		return nil
+	}
+	p := a.activePlugin()
+	if p == nil || p.inst == nil {
+		return nil
+	}
+	if top := p.top(); top != nil {
+		if top.kind == pluginPageSearch && top.search != nil {
+			return func() {
+				a.pluginLoadSearchPage(p, top, false)
+				if top.user != nil {
+					a.pluginLoadUserProfile(p, top.user)
+				}
+			}
+		}
+		if top.kind == pluginPageGallery && top.gallery != nil {
+			return func() { a.pluginLoadGallery(p, top) }
+		}
+		return nil
+	}
+	if pluginIsSocialFeed(p) {
+		if ch, ok := p.waterfallChannel(); ok {
+			return func() { a.pluginWaterfallRefresh(p, ch) }
+		}
+	}
+	return nil
 }
 
 // pluginWaterfallDockIcon picks a sidebar icon for a channel by its id.

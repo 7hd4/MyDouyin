@@ -4530,7 +4530,7 @@ func (a *app) refreshFunc() func() {
 	case modeYouTube:
 		return a.ytRefreshKey
 	}
-	return a.pluginReadingRefreshKey()
+	return a.pluginActiveRefreshFunc()
 }
 
 // videoInput is what the pointer does over a long video's picture (#194): a

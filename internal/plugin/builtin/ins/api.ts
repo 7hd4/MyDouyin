@@ -36,8 +36,7 @@ export const K_SSR_HOME_CONN = "ins_ssr_home_conn";
 export const K_SSR_HOME_AT = "ins_ssr_home_at";
 export const K_HOME_EMPTY = "ins_home_empty";
 export const K_HOME_EMPTY_AT = "ins_home_empty_at";
-export const K_TOPICAL_EXPLORE_P1 = "ins_topical_explore_p1";
-export const K_TOPICAL_EXPLORE_P1_AT = "ins_topical_explore_p1_at";
+export const K_HOME_FORYOU_IDS = "ins_home_foryou_ids";
 
 const MEDIA_CACHE_TTL_MS = 5 * 60 * 1000;
 const AUTH_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -122,6 +121,7 @@ export interface NormalizedMedia {
   hasVideo: boolean;
   cover?: ImageCandidate;
   durationSec?: number;
+  trackingToken?: string;
   previewComments: NormalizedComment[];
   previewCommentsCursor?: string;
   previewCommentsHasMore?: boolean;
@@ -449,8 +449,7 @@ function cacheEpoch(): string {
 
 export function clearMediaCache(): void {
   kvSet(K_CACHE_EPOCH, host.randomHex(8));
-  kvSet(K_TOPICAL_EXPLORE_P1, null);
-  kvSet(K_TOPICAL_EXPLORE_P1_AT, null);
+  kvSet(K_HOME_FORYOU_IDS, null);
   if (host.cacheSet) host.cacheSet("", "");
 }
 
@@ -602,7 +601,12 @@ export async function igRequestJSON(path: string, opts: FetchJSONOptions = {}): 
   if (parsed.require_login === true || msg === "login_required" || resp.status === 401) {
     throw new InsApiError("ins: 请先导入 Instagram Cookie 登录", resp.status || 401, { loginRequired: true });
   }
-  if (msg === "challenge_required" || parsed.checkpoint_url || parsed.challenge) {
+  if (
+    msg === "challenge_required" ||
+    msg === "checkpoint_required" ||
+    parsed.checkpoint_url ||
+    parsed.challenge
+  ) {
     throw new InsApiError(
       "ins: 账号触发安全验证，请在浏览器完成验证后重新导入 Cookie",
       resp.status || 400,
@@ -1170,6 +1174,7 @@ export function normalizeMedia(input: any): NormalizedMedia | null {
     hasVideo,
     cover,
     durationSec,
+    trackingToken: trimStr(raw.organic_tracking_token || raw.logging_info_token) || undefined,
     previewComments,
     previewCommentsCursor: trimStr(gqlParent?.page_info?.end_cursor) || undefined,
     previewCommentsHasMore: gqlParent?.page_info?.has_next_page === true || undefined,
@@ -1755,8 +1760,7 @@ export function apiImportCookie(raw: string): void {
     K_SSR_HOME_AT,
     K_HOME_EMPTY,
     K_HOME_EMPTY_AT,
-    K_TOPICAL_EXPLORE_P1,
-    K_TOPICAL_EXPLORE_P1_AT,
+    K_HOME_FORYOU_IDS,
   ]) {
     kvSet(k, null);
   }
@@ -1777,8 +1781,7 @@ export function apiLogout(): void {
     K_SSR_HOME_AT,
     K_HOME_EMPTY,
     K_HOME_EMPTY_AT,
-    K_TOPICAL_EXPLORE_P1,
-    K_TOPICAL_EXPLORE_P1_AT,
+    K_HOME_FORYOU_IDS,
   ]) {
     kvSet(k, null);
   }

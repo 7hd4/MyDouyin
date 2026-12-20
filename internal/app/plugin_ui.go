@@ -1384,6 +1384,9 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				ui.Text(c, tl(foundMsg)).FontSize(12.5).TextColor(pal.muted)
 			}
 			ui.Box(c).Grow(1)
+			if isInsPlugin(p) {
+				a.pluginRefreshBtn(c, prefix+"-ins-search-refresh", l.loading, func() { a.pluginLoadSearchPage(p, pg, false) })
+			}
 			if hasAI {
 				aiBtn := ui.ButtonBase(c.Key(prefix+"-search-to-ai")).Height(30).PaddingX(12).Gap(5).Radius(8).
 					AlignItems(ui.Center).FocusRing(false).Label(tl("改用 AI 智能找片")).
@@ -1428,14 +1431,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		}
 
 		if isInsPlugin(p) {
-			gridW := min(float32(975), cardW*float32(cols)+pluginPosterGap*float32(cols-1))
-			gridCols := onOff(gridW >= 820, 4, 3)
-			ui.Column(c.Key(prefix+"-ins-search-wrap")).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Column(c.Key(prefix+"-ins-search-col")).Width(gridW).Gap(12).Children(func() {
-					a.pluginInsMediaGrid(c, p, prefix+"-search-grid", l, l.items, gridW, gridCols, 3)
-					a.pluginWaterfallFoot(c, p, prefix+":search", l, func() { a.pluginLoadSearchPage(p, pg, true) })
-				})
-			})
+			a.pluginInsMasonry(c, p, prefix+"-search-grid", l, l.items, cardW*float32(cols)+pluginPosterGap*float32(cols-1), false)
+			a.pluginWaterfallFoot(c, p, prefix+":search", l, func() { a.pluginLoadSearchPage(p, pg, true) })
 			return
 		}
 		if pluginIsWaterfall(p) {

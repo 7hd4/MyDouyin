@@ -169,53 +169,69 @@ func (a *app) pluginInsEmptyState(c *ui.Context, p *pluginApp, ch plugin.Channel
 	return true
 }
 
-func (a *app) pluginInsHomeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec, l *pluginCardList, tabs []plugin.FilterOption, cur, prefix, owner string, innerW float32) {
-	colW := min(float32(490), innerW)
-	ui.Column(c.Key(prefix + "-home-wrap")).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.Column(c.Key(prefix + "-home-col")).Width(colW).Gap(12).Children(func() {
-			if len(tabs) > 0 {
-				ui.Column(c.Key(prefix + "-home-tabs")).FillWidth().Children(func() {
-					ui.Row(c).Height(40).Gap(24).AlignItems(ui.Stretch).Children(func() {
-						for _, opt := range tabs {
-							on := opt.Value == cur
-							label := pluginFirstNonEmpty(opt.Label, opt.Value)
-							b := ui.ButtonBase(c.Key(prefix + "-tab:" + ch.ID + ":" + opt.Value)).Column().Height(40).
-								Justify(ui.SpaceBetween).AlignItems(ui.Center).FocusRing(false).Label(rawStr(label))
-							hovered := b.Hovered()
-							b.Children(func() {
-								ui.Box(c).Height(2)
-								rawText(c, label).FontSize(14.5).FontWeight(onOff(on, 700, 500)).
-									TextColor(onOff(on, pal.strong, onOff(hovered, pal.text, pal.muted))).SingleLine()
-								ui.Box(c).FillWidth().Height(2).Radius(1).Background(onOff(on, pal.strong, ui.Transparent))
-							})
-							switch {
-							case b.Clicked() && on:
-								a.pluginWaterfallRefresh(p, ch)
-							case b.Clicked():
-								if p.wf.tab == nil {
-									p.wf.tab = map[string]string{}
-								}
-								p.wf.tab[ch.ID] = opt.Value
-								a.pluginEnsureLoadedFor(p)
-							}
-						}
-					})
-					ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
-				})
-			}
+func insWaterfallAspect(card plugin.CatalogCard, reelsMode bool) float32 {
+	r := float32(card.PosterAspect)
+	if reelsMode {
+		if r <= 0 {
+			return 0.5625
+		}
+		return max(float32(0.56), min(float32(0.78), r))
+	}
+	if r <= 0 {
+		return 0.8
+	}
+	return max(float32(0.65), min(float32(1.33), r))
+}
 
-			if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
-				return
+func insCardMetaSubline(card plugin.CatalogCard) string {
+	rel := insRelativeTime(card.ReadAt)
+	loc := strings.TrimSpace(card.Area)
+	switch {
+	case rel != "" && loc != "":
+		return rel + " · " + loc
+	case rel != "":
+		return rel
+	default:
+		return loc
+	}
+}
+
+func (a *app) pluginInsMasonry(c *ui.Context, p *pluginApp, key string, seq *pluginCardList, cards []plugin.CatalogCard, innerW float32, reelsMode bool) {
+	gap := float32(16)
+	minW := float32(252)
+	cols := max(2, min(5, int((innerW+gap)/(minW+gap))))
+	colW := (innerW - gap*float32(cols-1)) / float32(cols)
+	columns := make([][]int, cols)
+	heights := make([]float32, cols)
+	for i, card := range cards {
+		shortest := 0
+		for j := range heights {
+			if heights[j] < heights[shortest] {
+				shortest = j
 			}
-			for i, card := range l.items {
-				a.pluginInsFeedArticle(c, p, fmt.Sprintf("%s-feed:%d:%s", prefix, i, card.ID), card, colW, l)
-			}
-			a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
-		})
+		}
+		columns[shortest] = append(columns[shortest], i)
+		estFooterH := float32(84)
+		if strings.TrimSpace(pluginFirstNonEmpty(card.Description, card.Title)) != "" {
+			estFooterH += 36
+		}
+		if insCardMetaSubline(card) != "" {
+			estFooterH += 14
+		}
+		heights[shortest] += colW/insWaterfallAspect(card, reelsMode) + estFooterH + gap
+	}
+	ui.Row(c.Key(key)).Width(innerW).Gap(gap).AlignItems(ui.Start).Children(func() {
+		for j, idx := range columns {
+			ui.Column(c.Key(fmt.Sprintf("%s:col:%d", key, j))).Width(colW).Gap(gap).Children(func() {
+				for _, i := range idx {
+					a.pluginInsWaterfallCard(c, p, fmt.Sprintf("%s:%d:%s", key, i, cards[i].ID), cards[i], colW, seq, reelsMode)
+				}
+			})
+		}
 	})
 }
 
-func (a *app) pluginInsFeedArticle(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, colW float32, from *pluginCardList) {
+func (a *app) pluginInsWaterfallCard(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, colW float32, seq *pluginCardList, reelsMode bool) {
 	handle := insCardHandle(card)
 	who := plugin.NoteUser{
 		ID:    pluginFirstNonEmpty(card.AuthorID, handle),
@@ -231,169 +247,188 @@ func (a *app) pluginInsFeedArticle(c *ui.Context, p *pluginApp, key string, card
 		Likes:        int64(card.HeatValue),
 		Comments:     insParseCount(card.Score),
 	})
-	selfID := strings.TrimSpace(p.authInfo.UserID)
-	selfNick := strings.TrimSpace(p.authInfo.Nickname)
-	isSelf := p.authInfo.SignedIn && ((selfID != "" && (selfID == card.AuthorID || selfID == handle)) ||
-		(selfNick != "" && strings.EqualFold(selfNick, handle)))
+	aspect := insWaterfallAspect(card, reelsMode)
+	title := pluginFirstNonEmpty(card.Title, card.Description, card.ID)
+	caption := strings.TrimSpace(pluginFirstNonEmpty(card.Description, card.Title))
 
-	ui.Column(c.Key(key)).Width(colW).Children(func() {
-		ui.Row(c.Key(key+"-head")).Padding(10, 2).Gap(10).AlignItems(ui.Center).Children(func() {
-			a.pluginPersonButton(c, p, key+":who", who, func(over bool) {
-				a.pluginInsStoryAvatar(c, p, card.AvatarURL, handle, 36, true)
-				ui.Column(c).Gap(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-						rawText(c, handle).FontSize(13.5).FontWeight(600).
-							TextColor(onOff(over, pal.text, pal.strong)).SingleLine().Shrink(1).MinWidth(0)
-						if rel := insRelativeTime(card.ReadAt); rel != "" {
-							rawText(c, " · "+rel).FontSize(12.5).TextColor(pal.muted).SingleLine()
-						}
-					})
-					if loc := strings.TrimSpace(card.Area); loc != "" {
-						rawText(c, loc).FontSize(12).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
-					}
-				})
-			})
-			ui.Box(c).Grow(1)
-			if p.hasCap(plugin.CapInteract) && !isSelf && st != nil && !st.social.Following {
-				fb := ui.ButtonBase(c.Key(key + ":follow")).Height(28).PaddingX(10).Radius(6).
-					Center().FocusRing(false).Label(tl("关注"))
-				if fb.Hovered() {
-					fb.Background(pal.hover)
-				}
-				fb.Children(func() {
-					ui.Text(c, tl("关注")).FontSize(13.5).FontWeight(600).TextColor(insBlue).SingleLine()
-				})
-				if fb.Clicked() {
-					a.pluginInteract(p, st, card.ID, plugin.InteractFollow)
-				}
-			}
-		})
-
-		aspect := float32(card.PosterAspect)
-		if aspect <= 0 {
-			aspect = 0.8
-		} else {
-			aspect = max(float32(0.8), min(float32(1.91), aspect))
-		}
-		title := pluginFirstNonEmpty(card.Title, card.Description, card.ID)
-		mediaBtn := ui.ButtonBase(c.Key(key+":media")).Width(colW).Height(colW/aspect).Radius(4).Clip().
-			Background(pal.well).Border(1, pal.hairline).Center().FocusRing(false).Label(rawStr(title))
+	cardBox := ui.Column(c.Key(key)).Width(colW).Radius(12).Clip().Background(pal.raised).Border(1, pal.hairline)
+	if cardBox.Hovered() {
+		cardBox.Shadow(0, 8, 22, -8, pal.cardShadow)
+	}
+	cardBox.Children(func() {
+		mediaBtn := ui.ButtonBase(c.Key(key+":media")).Width(colW).Height(colW/aspect).Background(pal.well).Clip().
+			Center().FocusRing(false).Label(rawStr(title))
 		a.coverMenu(mediaBtn, p.img, card.PosterURL, p.id, title, card.ID)
 		hovered := mediaBtn.Hovered()
 		mediaBtn.Children(func() {
 			if p.img != nil && card.PosterURL != "" {
-				if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, coverEdge); bmp != nil {
+				if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, insGridCoverEdge); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
 				}
 			}
 			if insCardIsMulti(card) {
-				ui.Row(c).Absolute().Top(10).Right(10).Height(24).PaddingX(8).Gap(4).Radius(12).
-					AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.56)).PassThrough().Children(func() {
-					ui.Icon(c, iconImages).Size(13, 13).TextColor(white)
+				ui.Row(c).Absolute().Top(8).Right(8).Height(22).PaddingX(8).Gap(4).Radius(11).
+					AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.58)).PassThrough().Children(func() {
+					ui.Icon(c, iconImages).Size(12, 12).TextColor(white)
 					rawText(c, strings.TrimSpace(card.Remarks)).FontSize(11).FontWeight(600).TextColor(white).SingleLine()
 				})
 			} else if insCardIsVideo(card) {
-				ui.Box(c).Absolute().Top(10).Right(10).Size(28, 28).Radius(14).Center().
-					Background(ui.RGBA(0, 0, 0, 0.52)).PassThrough().Children(func() {
-					ui.Icon(c, iconInsReels).Size(15, 15).TextColor(white)
+				ui.Row(c).Absolute().Top(8).Right(8).Height(22).PaddingX(8).Gap(4).Radius(11).
+					AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.58)).PassThrough().Children(func() {
+					ui.Icon(c, iconInsReels).Size(12, 12).TextColor(white)
+					rawText(c, "Reels").FontSize(11).FontWeight(600).TextColor(white).SingleLine()
 				})
 				if hovered {
-					ui.Box(c).Absolute().Size(48, 48).Radius(24).Center().
+					ui.Box(c).Absolute().Size(40, 40).Radius(20).Center().
 						Background(ui.RGBA(0, 0, 0, 0.48)).PassThrough().Children(func() {
-						ui.Icon(c, iconPlay).Size(20, 20).TextColor(white)
+						ui.Icon(c, iconPlay).Size(18, 18).TextColor(white)
 					})
 				}
 			}
 		})
 		if mediaBtn.Clicked() {
-			p.wf.seq = from
+			p.wf.seq = seq
 			a.pluginOpenCardFor(p, card)
 		}
 
-		ui.Row(c.Key(key+"-actions")).Padding(10, 2, 4, 2).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-				likeBtn := ui.ButtonBase(c.Key(key + ":like")).Row().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(tl("赞"))
+		ui.Column(c.Key(key+"-body")).FillWidth().Padding(10, 12, 12, 12).Gap(8).Children(func() {
+			ui.Row(c.Key(key+"-head")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				a.pluginPersonButton(c, p, key+":who", who, func(over bool) {
+					a.pluginInsStoryAvatar(c, p, card.AvatarURL, handle, 22, true)
+					ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+						rawText(c, handle).FontSize(12.5).FontWeight(600).
+							TextColor(onOff(over, pal.text, pal.strong)).SingleLine().Shrink(1).MinWidth(0)
+						if sub := insCardMetaSubline(card); sub != "" {
+							rawText(c, sub).FontSize(11).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
+						}
+					})
+				})
+				ui.Box(c).Grow(1)
+				saveBtn := ui.ButtonBase(c.Key(key + ":save")).Shrink(0).Padding(4).Radius(6).
+					Center().FocusRing(false).Label(tl("收藏"))
+				if saveBtn.Hovered() {
+					saveBtn.Background(pal.hover)
+				}
+				saveBtn.Children(func() {
+					ui.Icon(c, onOff(st.social.Collected, iconInsBookmarkFill, iconInsBookmark)).Size(17, 17).
+						TextColor(onOff(st.social.Collected, pal.strong, pal.muted)).
+						AnimatePose(ui.Pose{Scale: onOff(saveBtn.Pressed(), float32(0.88), 1)}, ui.Snappy)
+				})
+				if saveBtn.Clicked() && p.hasCap(plugin.CapInteract) {
+					a.pluginInteract(p, st, card.ID, plugin.InteractCollect)
+				}
+			})
+
+			if caption != "" {
+				capBtn := ui.ButtonBase(c.Key(key+":cap")).Column().AlignItems(ui.Start).FillWidth().FocusRing(false).Label(rawStr(caption))
+				capBtn.Children(func() {
+					a.pluginNoteText(c, p, key+":cap-txt", caption, noteText{size: 13, weight: 400}).
+						LineHeight(1.42).MaxLines(2).TextColor(onOff(capBtn.Hovered(), pal.strong, pal.text))
+				})
+				if capBtn.Clicked() {
+					p.wf.seq = seq
+					a.pluginOpenCardFor(p, card)
+				}
+			}
+
+			ui.Row(c.Key(key+"-foot")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				likeBtn := ui.ButtonBase(c.Key(key + ":like")).Row().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tl("赞"))
 				likeBtn.Children(func() {
-					ui.Icon(c, onOff(st.social.Liked, iconHeartFill, iconHeart)).Size(23, 23).
-						TextColor(onOff(st.social.Liked, insLikeRed, pal.strong)).
+					ui.Icon(c, onOff(st.social.Liked, iconHeartFill, iconHeart)).Size(16, 16).
+						TextColor(onOff(st.social.Liked, insLikeRed, pal.muted)).
 						AnimatePose(ui.Pose{Scale: onOff(likeBtn.Pressed(), float32(0.88), 1)}, ui.Snappy)
-					if st.social.Likes > 0 {
-						rawText(c, fqFormatCompactCount(st.social.Likes)).FontSize(13.5).FontWeight(600).TextColor(pal.strong).SingleLine()
-					}
+					rawText(c, onOff(st.social.Likes > 0, fqFormatCompactCount(st.social.Likes), tl("赞"))).
+						FontSize(12).FontWeight(600).TextColor(onOff(st.social.Liked, insLikeRed, pal.muted)).SingleLine()
 				})
 				if likeBtn.Clicked() && p.hasCap(plugin.CapInteract) {
 					a.pluginInteract(p, st, card.ID, plugin.InteractLike)
 				}
 
-				cmBtn := ui.ButtonBase(c.Key(key + ":comment")).Row().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(tl("评论"))
+				cmBtn := ui.ButtonBase(c.Key(key + ":comment")).Row().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tl("评论"))
 				cmBtn.Children(func() {
-					ui.Icon(c, iconCommentLine).Size(22, 22).TextColor(pal.strong)
+					col := onOff(cmBtn.Hovered(), pal.text, pal.muted)
+					ui.Icon(c, iconCommentLine).Size(15, 15).TextColor(col)
 					if st.social.Comments > 0 {
-						rawText(c, fqFormatCompactCount(st.social.Comments)).FontSize(13.5).FontWeight(600).TextColor(pal.strong).SingleLine()
+						rawText(c, fqFormatCompactCount(st.social.Comments)).FontSize(12).FontWeight(600).TextColor(col).SingleLine()
 					}
 				})
 				if cmBtn.Clicked() {
-					p.wf.seq = from
+					p.wf.seq = seq
 					a.pluginOpenCardFor(p, card)
 				}
+
+				ui.Box(c).Grow(1)
+
+				if st.social.Comments > 0 {
+					cmLbl := fmt.Sprintf("查看全部 %s 条评论", fqFormatCompactCount(st.social.Comments))
+					viewCm := ui.ButtonBase(c.Key(key + ":viewcm")).Shrink(1).MinWidth(0).FocusRing(false).Label(tl(cmLbl))
+					viewCm.Children(func() {
+						ui.Text(c, tl(cmLbl)).FontSize(12).TextColor(onOff(viewCm.Hovered(), pal.text, pal.muted)).SingleLine().Shrink(1).MinWidth(0)
+					})
+					if viewCm.Clicked() {
+						p.wf.seq = seq
+						a.pluginOpenCardFor(p, card)
+					}
+				}
 			})
-			ui.Box(c).Grow(1)
-			saveBtn := ui.ButtonBase(c.Key(key + ":save")).Center().FocusRing(false).Label(tl("收藏"))
-			saveBtn.Children(func() {
-				ui.Icon(c, onOff(st.social.Collected, iconInsBookmarkFill, iconInsBookmark)).Size(22, 22).
-					TextColor(pal.strong).
-					AnimatePose(ui.Pose{Scale: onOff(saveBtn.Pressed(), float32(0.88), 1)}, ui.Snappy)
+		})
+	})
+}
+
+func (a *app) pluginInsHomeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec, l *pluginCardList, tabs []plugin.FilterOption, cur, prefix, owner string, innerW float32) {
+	ui.Column(c.Key(prefix + "-home-col")).Width(innerW).Gap(16).Children(func() {
+		ui.Column(c.Key(prefix + "-home-tabs")).FillWidth().Children(func() {
+			ui.Row(c).FillWidth().Height(40).Gap(24).AlignItems(ui.Center).Children(func() {
+				for _, opt := range tabs {
+					on := opt.Value == cur
+					label := pluginFirstNonEmpty(opt.Label, opt.Value)
+					b := ui.ButtonBase(c.Key(prefix + "-tab:" + ch.ID + ":" + opt.Value)).Column().Height(40).
+						Justify(ui.SpaceBetween).AlignItems(ui.Center).FocusRing(false).Label(rawStr(label))
+					hovered := b.Hovered()
+					b.Children(func() {
+						ui.Box(c).Height(2)
+						rawText(c, label).FontSize(14.5).FontWeight(onOff(on, 700, 500)).
+							TextColor(onOff(on, pal.strong, onOff(hovered, pal.text, pal.muted))).SingleLine()
+						ui.Box(c).FillWidth().Height(2).Radius(1).Background(onOff(on, pal.strong, ui.Transparent))
+					})
+					switch {
+					case b.Clicked() && on:
+						a.pluginWaterfallRefresh(p, ch)
+					case b.Clicked():
+						if p.wf.tab == nil {
+							p.wf.tab = map[string]string{}
+						}
+						p.wf.tab[ch.ID] = opt.Value
+						a.pluginEnsureLoadedFor(p)
+					}
+				}
+				ui.Box(c).Grow(1)
+				a.pluginRefreshBtn(c, prefix+"-home-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 			})
-			if saveBtn.Clicked() && p.hasCap(plugin.CapInteract) {
-				a.pluginInteract(p, st, card.ID, plugin.InteractCollect)
-			}
+			ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 		})
 
-		ui.Column(c.Key(key+"-meta")).Padding(2, 2, 12, 2).Gap(4).Children(func() {
-			if st.social.Likes > 0 {
-				ui.Text(c, tl(fmt.Sprintf("%s次赞", fqFormatCompactCount(st.social.Likes)))).
-					FontSize(13.5).FontWeight(600).TextColor(pal.strong)
-			}
-			if caption := pluginFirstNonEmpty(card.Description, card.Title); caption != "" {
-				var spans []ui.Span
-				if handle != "" {
-					spans = append(spans, ui.Span{Text: handle + " ", Size: 13.5, Weight: 600, Color: pal.strong})
-				}
-				spans = append(spans, ui.Span{Text: caption, Size: 13.5, Color: pal.text})
-				ui.RichText(c, spans...).FontSize(13.5).LineHeight(1.45).MaxLines(3).
-					Label(rawStr(strings.TrimSpace(handle + " " + caption)))
-			}
-			if st.social.Comments > 0 {
-				cmLbl := fmt.Sprintf("查看全部 %s 条评论", fqFormatCompactCount(st.social.Comments))
-				viewCm := ui.ButtonBase(c.Key(key + ":viewcm")).FocusRing(false).Label(tl(cmLbl))
-				viewCm.Children(func() {
-					ui.Text(c, tl(cmLbl)).FontSize(13).TextColor(onOff(viewCm.Hovered(), pal.text, pal.muted))
-				})
-				if viewCm.Clicked() {
-					p.wf.seq = from
-					a.pluginOpenCardFor(p, card)
-				}
-			}
-		})
-		ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
+		if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
+			return
+		}
+		a.pluginInsMasonry(c, p, prefix+"-home-grid:"+owner, l, l.items, innerW, false)
+		a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
 	})
 }
 
 func (a *app) pluginInsExploreView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec, l *pluginCardList, tabs []plugin.FilterOption, cur, prefix, owner string, innerW float32) {
-	gridW := min(float32(975), innerW)
-	cols := onOff(gridW >= 820, 4, 3)
-	ui.Column(c.Key(prefix + "-explore-wrap")).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.Column(c.Key(prefix + "-explore-col")).Width(gridW).Gap(14).Children(func() {
+	ui.Column(c.Key(prefix + "-explore-col")).Width(innerW).Gap(16).Children(func() {
+		ui.Row(c.Key(prefix + "-tabs-bar")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 			if len(tabs) > 0 {
-				ui.Row(c.Key(prefix + "-tabs")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row(c.Key(prefix + "-tabs")).Grow(1).Shrink(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					for _, opt := range tabs {
 						on := opt.Value == cur
 						label := pluginFirstNonEmpty(opt.Label, opt.Value)
-						b := ui.ButtonBase(c.Key(prefix + "-tab:" + ch.ID + ":" + opt.Value)).Height(34).PaddingX(14).Radius(17).
+						b := ui.ButtonBase(c.Key(prefix + "-tab:" + ch.ID + ":" + opt.Value)).Height(32).PaddingX(14).Radius(16).
 							AlignItems(ui.Center).FocusRing(false).Label(rawStr(label))
 						hovered := b.Hovered()
 						b.Background(onOff(on, pal.well, onOff(hovered, pal.hover, ui.Transparent))).Children(func() {
-							rawText(c, label).FontSize(14).FontWeight(onOff(on, 600, 400)).
+							rawText(c, label).FontSize(13.5).FontWeight(onOff(on, 600, 400)).
 								TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
 						})
 						switch {
@@ -408,157 +443,49 @@ func (a *app) pluginInsExploreView(c *ui.Context, p *pluginApp, ch plugin.Channe
 						}
 					}
 				})
+			} else {
+				ui.Box(c).Grow(1)
 			}
-			if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
-				return
-			}
-			a.pluginInsMediaGrid(c, p, prefix+"-explore-grid:"+owner, l, l.items, gridW, cols, 3)
-			a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
+			a.pluginRefreshBtn(c, prefix+"-explore-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 		})
+		if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
+			return
+		}
+		a.pluginInsMasonry(c, p, prefix+"-explore-grid:"+owner, l, l.items, innerW, false)
+		a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
 	})
 }
 
 func (a *app) pluginInsReelsView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec, l *pluginCardList, prefix, owner string, innerW float32) {
-	gridW := min(float32(975), innerW)
-	ui.Column(c.Key(prefix + "-reels-wrap")).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.Column(c.Key(prefix + "-reels-col")).Width(gridW).Gap(16).Children(func() {
-			ui.Row(c.Key(prefix + "-reels-head")).AlignItems(ui.Center).Gap(10).Children(func() {
-				rawText(c, "Reels").FontSize(18).FontWeight(700).TextColor(pal.strong)
-				ui.Box(c).Grow(1)
-				hasItems := len(l.items) > 0
-				playBtn := ui.ButtonBase(c.Key(prefix + "-reels-playall")).Height(32).PaddingX(14).Gap(6).Radius(16).
-					Row().AlignItems(ui.Center).FocusRing(false).Label(tl("连续播放")).Disabled(!hasItems)
-				playBtn.Background(onOff(!hasItems, insBlue.Alpha(0.4), onOff(playBtn.Hovered(), insBlue.Alpha(0.88), insBlue)))
-				playBtn.Children(func() {
-					ui.Icon(c, iconPlay).Size(12, 12).TextColor(white)
-					ui.Text(c, tl("连续播放")).FontSize(13).FontWeight(600).TextColor(white).SingleLine()
-				})
-				if playBtn.Clicked() && hasItems {
-					p.wf.seq = l
-					a.pluginOpenCardFor(p, l.items[0])
-				}
-				a.pluginRefreshBtn(c, prefix+"-reels-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
+	ui.Column(c.Key(prefix + "-reels-col")).Width(innerW).Gap(16).Children(func() {
+		ui.Row(c.Key(prefix + "-reels-head")).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			rawText(c, "Reels").FontSize(18).FontWeight(700).TextColor(pal.strong)
+			ui.Box(c).Grow(1)
+			hasItems := len(l.items) > 0
+			playBtn := ui.ButtonBase(c.Key(prefix + "-reels-playall")).Height(32).PaddingX(14).Gap(6).Radius(16).
+				Row().AlignItems(ui.Center).FocusRing(false).Label(tl("连续播放")).Disabled(!hasItems)
+			playBtn.Background(onOff(!hasItems, insBlue.Alpha(0.4), onOff(playBtn.Hovered(), insBlue.Alpha(0.88), insBlue)))
+			playBtn.Children(func() {
+				ui.Icon(c, iconPlay).Size(12, 12).TextColor(white)
+				ui.Text(c, tl("连续播放")).FontSize(13).FontWeight(600).TextColor(white).SingleLine()
 			})
-
-			if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
-				return
+			if playBtn.Clicked() && hasItems {
+				p.wf.seq = l
+				a.pluginOpenCardFor(p, l.items[0])
 			}
-			a.pluginInsReelsGrid(c, p, prefix+"-reels-grid:"+owner, l, gridW)
-			a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
+			a.pluginRefreshBtn(c, prefix+"-reels-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 		})
+
+		if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
+			return
+		}
+		a.pluginInsMasonry(c, p, prefix+"-reels-grid:"+owner, l, l.items, innerW, true)
+		a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
 	})
-}
-
-func (a *app) pluginInsReelsGrid(c *ui.Context, p *pluginApp, key string, l *pluginCardList, gridW float32) {
-	cols := onOff(gridW >= 780, 4, 3)
-	gap := float32(4)
-	tileW := (gridW - gap*float32(cols-1)) / float32(cols)
-	tileH := tileW * 16.0 / 9.0
-	cards := l.items
-
-	ui.Column(c.Key(key)).Width(gridW).Gap(gap).Children(func() {
-		for i := 0; i < len(cards); i += cols {
-			end := min(len(cards), i+cols)
-			ui.Row(c.Key(fmt.Sprintf("%s:r:%d", key, i))).Gap(gap).AlignItems(ui.Start).Children(func() {
-				for j := i; j < end; j++ {
-					card := cards[j]
-					title := pluginFirstNonEmpty(card.Title, card.Description, card.ID)
-					handle := insCardHandle(card)
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s:%d:%s", key, j, card.ID))).
-						Width(tileW).Height(tileH).Radius(6).Clip().Background(pal.well).
-						FocusRing(false).Label(rawStr(title))
-					a.coverMenu(btn, p.img, card.PosterURL, p.id, title, card.ID)
-					btn.Children(func() {
-						if p.img != nil && card.PosterURL != "" {
-							if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, insGridCoverEdge); bmp != nil {
-								ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
-							}
-						}
-						ui.Icon(c, iconInsReels).Size(16, 16).TextColor(white).Absolute().Top(8).Right(8).PassThrough()
-						ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Padding(22, 10, 10, 10).Gap(3).
-							Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.72), 180).PassThrough().Children(func() {
-							if handle != "" {
-								rawText(c, "@"+handle).FontSize(12.5).FontWeight(600).TextColor(white).SingleLine()
-							}
-							ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, iconHeartFill).Size(12, 12).TextColor(white)
-								rawText(c, fqFormatCompactCount(int64(card.HeatValue))).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
-							})
-						})
-					})
-					if btn.Clicked() {
-						p.wf.seq = l
-						a.pluginOpenCardFor(p, card)
-					}
-				}
-			})
-		}
-	})
-}
-
-func (a *app) pluginInsMediaGrid(c *ui.Context, p *pluginApp, key string, seq *pluginCardList, cards []plugin.CatalogCard, gridW float32, cols int, gap float32) {
-	if cols <= 0 {
-		cols = 3
-	}
-	tileW := (gridW - gap*float32(cols-1)) / float32(cols)
-	tileH := tileW * 4.0 / 3.0
-
-	ui.Column(c.Key(key)).Width(gridW).Gap(gap).Children(func() {
-		for i := 0; i < len(cards); i += cols {
-			end := min(len(cards), i+cols)
-			ui.Row(c.Key(fmt.Sprintf("%s:r:%d", key, i))).Gap(gap).AlignItems(ui.Start).Children(func() {
-				for j := i; j < end; j++ {
-					a.pluginInsGridTile(c, p, fmt.Sprintf("%s:%d:%s", key, j, cards[j].ID), cards[j], tileW, tileH, seq)
-				}
-			})
-		}
-	})
-}
-
-func (a *app) pluginInsGridTile(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, tileW, tileH float32, seq *pluginCardList) {
-	title := pluginFirstNonEmpty(card.Title, card.Description, card.ID)
-	btn := ui.ButtonBase(c.Key(key)).Width(tileW).Height(tileH).Radius(2).Clip().
-		Background(pal.well).FocusRing(false).Label(rawStr(title))
-	a.coverMenu(btn, p.img, card.PosterURL, p.id, title, card.ID)
-	hovered := btn.Hovered()
-	btn.Children(func() {
-		if p.img != nil && card.PosterURL != "" {
-			if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, insGridCoverEdge); bmp != nil {
-				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
-			}
-		}
-		if insCardIsMulti(card) {
-			ui.Icon(c, iconImages).Size(17, 17).TextColor(white).Absolute().Top(8).Right(8).PassThrough()
-		} else if insCardIsVideo(card) {
-			ui.Icon(c, iconInsReels).Size(17, 17).TextColor(white).Absolute().Top(8).Right(8).PassThrough()
-		}
-		if hovered {
-			cmCount := insParseCount(card.Score)
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().
-				Background(ui.RGBA(0, 0, 0, 0.42)).PassThrough().Children(func() {
-				ui.Row(c).Gap(18).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconHeartFill).Size(17, 17).TextColor(white)
-						rawText(c, fqFormatCompactCount(int64(card.HeatValue))).FontSize(14).FontWeight(700).TextColor(white).SingleLine()
-					})
-					if cmCount > 0 {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, iconComment).Size(16, 16).TextColor(white)
-							rawText(c, fqFormatCompactCount(cmCount)).FontSize(14).FontWeight(700).TextColor(white).SingleLine()
-						})
-					}
-				})
-			})
-		}
-	})
-	if btn.Clicked() {
-		p.wf.seq = seq
-		a.pluginOpenCardFor(p, card)
-	}
 }
 
 func (a *app) pluginInsMeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec, l *pluginCardList, tabs []plugin.FilterOption, cur, prefix, owner string, innerW float32) {
-	gridW := min(float32(935), innerW)
+	gridW := min(float32(1180), innerW)
 	if p.authInfo.SignedIn && p.wf.insMeProf == nil {
 		meName := pluginFirstNonEmpty(p.authInfo.Nickname, p.authInfo.UserID)
 		p.wf.insMeProf = &pluginUserPage{
@@ -574,10 +501,10 @@ func (a *app) pluginInsMeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec
 		ui.Column(c.Key(prefix + "-me-col")).Width(gridW).Gap(18).Children(func() {
 			a.pluginInsProfileHead(c, p, prefix+":me", p.wf.insMeProf, len(l.items), true)
 
-			if len(tabs) > 0 {
-				ui.Column(c.Key(prefix + "-me-tabs")).FillWidth().Children(func() {
-					ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
-					ui.Row(c).FillWidth().Justify(ui.Center).Gap(36).AlignItems(ui.Stretch).Children(func() {
+			ui.Column(c.Key(prefix + "-me-tabs")).FillWidth().Children(func() {
+				ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(32).AlignItems(ui.Stretch).Children(func() {
 						for _, opt := range tabs {
 							on := opt.Value == cur
 							label := pluginFirstNonEmpty(opt.Label, opt.Value)
@@ -605,13 +532,15 @@ func (a *app) pluginInsMeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec
 							}
 						}
 					})
+					ui.Box(c).Grow(1)
+					a.pluginRefreshBtn(c, prefix+"-me-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 				})
-			}
+			})
 
 			if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
 				return
 			}
-			a.pluginInsMediaGrid(c, p, prefix+"-me-grid:"+owner, l, l.items, gridW, 3, 4)
+			a.pluginInsMasonry(c, p, prefix+"-me-grid:"+owner, l, l.items, gridW, false)
 			a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
 		})
 	})
@@ -708,7 +637,7 @@ func (a *app) pluginInsProfileHead(c *ui.Context, p *pluginApp, key string, up *
 func (a *app) pluginInsUserView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 	up, l := pg.user, pg.search
 	inset, innerW := a.pluginWaterfallInner(c, p)
-	gridW := min(float32(935), innerW)
+	gridW := min(float32(1180), innerW)
 	prefix := "pl-" + p.id + "-user:" + up.who.ID
 	a.pluginEnsureEmojis(p)
 	a.registerBackToTopScroll(&l.scroll)
@@ -726,32 +655,39 @@ func (a *app) pluginInsUserView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 
 				ui.Column(c.Key(prefix + "-tabs")).FillWidth().Children(func() {
 					ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
-					ui.Row(c).FillWidth().Justify(ui.Center).Gap(40).AlignItems(ui.Stretch).Children(func() {
-						for _, tab := range []struct {
-							id    string
-							label string
-							icon  *ui.SVG
-						}{{"posts", "帖子", iconGridDense}, {"reels", "Reels", iconInsReels}} {
-							on := mediaTab == tab.id
-							b := ui.ButtonBase(c.Key(prefix + "-tab:" + tab.id)).Column().Height(46).
-								PaddingX(12).Justify(ui.SpaceBetween).AlignItems(ui.Center).FocusRing(false).Label(tl(tab.label))
-							hovered := b.Hovered()
-							col := onOff(on, pal.strong, onOff(hovered, pal.text, pal.muted))
-							b.Children(func() {
-								ui.Box(c).FillWidth().Height(2).Background(onOff(on, pal.strong, ui.Transparent))
-								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Icon(c, tab.icon).Size(14, 14).TextColor(col)
-									ui.Text(c, tl(tab.label)).FontSize(13).FontWeight(onOff(on, 600, 500)).TextColor(col).SingleLine()
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(32).AlignItems(ui.Stretch).Children(func() {
+							for _, tab := range []struct {
+								id    string
+								label string
+								icon  *ui.SVG
+							}{{"posts", "帖子", iconGridDense}, {"reels", "Reels", iconInsReels}} {
+								on := mediaTab == tab.id
+								b := ui.ButtonBase(c.Key(prefix + "-tab:" + tab.id)).Column().Height(46).
+									PaddingX(12).Justify(ui.SpaceBetween).AlignItems(ui.Center).FocusRing(false).Label(tl(tab.label))
+								hovered := b.Hovered()
+								col := onOff(on, pal.strong, onOff(hovered, pal.text, pal.muted))
+								b.Children(func() {
+									ui.Box(c).FillWidth().Height(2).Background(onOff(on, pal.strong, ui.Transparent))
+									ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+										ui.Icon(c, tab.icon).Size(14, 14).TextColor(col)
+										ui.Text(c, tl(tab.label)).FontSize(13).FontWeight(onOff(on, 600, 500)).TextColor(col).SingleLine()
+									})
+									ui.Box(c).Height(2)
 								})
-								ui.Box(c).Height(2)
-							})
-							if b.Clicked() {
-								if p.wf.insUserMediaTab == nil {
-									p.wf.insUserMediaTab = map[string]string{}
+								if b.Clicked() {
+									if p.wf.insUserMediaTab == nil {
+										p.wf.insUserMediaTab = map[string]string{}
+									}
+									p.wf.insUserMediaTab[up.who.ID] = tab.id
 								}
-								p.wf.insUserMediaTab[up.who.ID] = tab.id
 							}
-						}
+						})
+						ui.Box(c).Grow(1)
+						a.pluginRefreshBtn(c, prefix+"-user-refresh", l.loading, func() {
+							a.pluginLoadSearchPage(p, pg, false)
+							a.pluginLoadUserProfile(p, up)
+						})
 					})
 				})
 
@@ -774,7 +710,7 @@ func (a *app) pluginInsUserView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				case len(shown) == 0 && l.loaded && l.err == "":
 					ui.Text(c, tl("暂无帖子")).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 				case len(shown) > 0:
-					a.pluginInsMediaGrid(c, p, prefix+"-grid:"+mediaTab, l, shown, gridW, 3, 4)
+					a.pluginInsMasonry(c, p, prefix+"-grid:"+mediaTab, l, shown, gridW, mediaTab == "reels")
 				}
 				a.pluginWaterfallFoot(c, p, prefix+":foot", l, func() { a.pluginLoadSearchPage(p, pg, true) })
 			})
@@ -955,7 +891,11 @@ func (a *app) pluginInsNoteFooter(c *ui.Context, p *pluginApp, key string, card 
 					ui.Icon(c, iconCommentLine).Size(23, 23).TextColor(pal.strong)
 				})
 				if cmBtn.Clicked() && cm != nil && canPost {
-					cm.wantFocus = true
+					if !p.authInfo.SignedIn && p.hasCap(plugin.CapCookieAuth) {
+						a.pluginOpenAuth(p)
+					} else {
+						cm.wantFocus = true
+					}
 				}
 			})
 			ui.Box(c).Grow(1)
@@ -987,38 +927,53 @@ func (a *app) pluginInsNoteFooter(c *ui.Context, p *pluginApp, key string, card 
 
 		if cm != nil && canPost {
 			ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
-			ui.Column(c.Key(key+"-composer")).Padding(8, 16, 10, 16).Gap(6).Children(func() {
-				if cm.replyTo != "" {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tl("回复 @"+cm.replyName)).FontSize(12).TextColor(pal.muted).Grow(1)
-						if iconButton(c.Key(key+"-rep-cancel"), iconClose, 12, pal.muted, "取消").Clicked() {
-							cm.replyTo, cm.replyName = "", ""
-						}
+			if !p.authInfo.SignedIn && p.hasCap(plugin.CapCookieAuth) {
+				ui.Row(c.Key(key+"-composer")).Padding(8, 16, 10, 16).AlignItems(ui.Center).Children(func() {
+					authBtn := ui.ButtonBase(c.Key(key+"-signin-cm")).Row().Grow(1).Height(34).PaddingX(12).Gap(8).
+						Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(tl("登录后参与评论…"))
+					authBtn.Background(onOff(authBtn.Hovered(), pal.hover, pal.well)).Children(func() {
+						ui.Icon(c, iconSmile).Size(17, 17).TextColor(pal.muted)
+						ui.Text(c, tl("登录后参与评论…")).FontSize(13.5).
+							TextColor(onOff(authBtn.Hovered(), pal.strong, pal.muted)).SingleLine()
 					})
-				}
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconSmile).Size(18, 18).TextColor(pal.muted)
-					in := ui.TextInputBase(c.Key(key+"-input"), &cm.draft).Bind(&cm.inputBox).Grow(1).MinWidth(0).
-						Placeholder(tl("添加评论…")).FontSize(13.5).Label(tl("评论输入框"))
-					if cm.wantFocus {
-						in.Focus()
-						cm.wantFocus = false
-					}
-					if in.Submitted() {
-						a.pluginPostComment(p, cm)
-					}
-					empty := strings.TrimSpace(cm.draft) == ""
-					postBtn := ui.ButtonBase(c.Key(key + "-post")).Padding(4, 2).Center().FocusRing(false).
-						Label(tl("发布")).Disabled(cm.sending || empty)
-					postBtn.Children(func() {
-						ui.Text(c, tl(onOff(cm.sending, "…", "发布"))).FontSize(13.5).FontWeight(600).
-							TextColor(onOff(empty, insBlue.Alpha(0.4), insBlue)).SingleLine()
-					})
-					if postBtn.Clicked() {
-						a.pluginPostComment(p, cm)
+					if authBtn.Clicked() {
+						a.pluginOpenAuth(p)
 					}
 				})
-			})
+			} else {
+				ui.Column(c.Key(key+"-composer")).Padding(8, 16, 10, 16).Gap(6).Children(func() {
+					if cm.replyTo != "" {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, tl("回复 @"+cm.replyName)).FontSize(12).TextColor(pal.muted).Grow(1)
+							if iconButton(c.Key(key+"-rep-cancel"), iconClose, 12, pal.muted, "取消").Clicked() {
+								cm.replyTo, cm.replyName = "", ""
+							}
+						})
+					}
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, iconSmile).Size(18, 18).TextColor(pal.muted)
+						in := ui.TextInputBase(c.Key(key+"-input"), &cm.draft).Bind(&cm.inputBox).Grow(1).MinWidth(0).
+							Placeholder(tl("添加评论…")).FontSize(13.5).Label(tl("评论输入框"))
+						if cm.wantFocus {
+							in.Focus()
+							cm.wantFocus = false
+						}
+						if in.Submitted() {
+							a.pluginPostComment(p, cm)
+						}
+						empty := strings.TrimSpace(cm.draft) == ""
+						postBtn := ui.ButtonBase(c.Key(key + "-post")).Padding(4, 2).Center().FocusRing(false).
+							Label(tl("发布")).Disabled(cm.sending || empty)
+						postBtn.Children(func() {
+							ui.Text(c, tl(onOff(cm.sending, "…", "发布"))).FontSize(13.5).FontWeight(600).
+								TextColor(onOff(empty, insBlue.Alpha(0.4), insBlue)).SingleLine()
+						})
+						if postBtn.Clicked() {
+							a.pluginPostComment(p, cm)
+						}
+					})
+				})
+			}
 		}
 	})
 }

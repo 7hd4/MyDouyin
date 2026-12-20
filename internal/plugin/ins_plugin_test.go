@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1961,5 +1962,579 @@ func TestInsPluginSignedInSearchSkipsTopSerpAndConcurrentlyFetchesAccounts(t *te
 	mu.Unlock()
 	if hitsAfterFallback != 1 {
 		t.Fatalf("top_serp fallback hits = %d, want 1", hitsAfterFallback)
+	}
+}
+
+func TestInsPluginRelayCommentCreateAndErrorMapping(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const postCode = "DC9cmtRly1A"
+	postPK := insShortcodeToPK(postCode)
+
+	type recordedMutation struct {
+		DocID           string
+		FriendlyName    string
+		MediaID         string
+		CommentText     string
+		ReplyToFbid     string
+		TrackingToken   string
+		RootConnections []string
+	}
+
+	var (
+		mu          sync.Mutex
+		mutations   []recordedMutation
+		legacyHits  int
+	)
+
+	writeRelayJSON := func(w http.ResponseWriter, payload any) {
+		raw, _ := json.Marshal(payload)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write([]byte("for (;;);"))
+		_, _ = w.Write(raw)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/accounts/onetap/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><script>["LSD",[],{"token":"lsd_cmt"}],["DTSGInitialData",[],{"token":"dtsg_cmt"}]</script></body></html>`))
+
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/media/"+postPK+"/info/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"pk":                     postPK,
+						"code":                   postCode,
+						"media_type":             1,
+						"organic_tracking_token": "tok_org_123",
+						"caption":                map[string]any{"text": "Relay comment target"},
+						"user": map[string]any{
+							"pk":        "1001",
+							"username":  "natgeo",
+							"full_name": "National Geographic",
+						},
+						"image_versions2": map[string]any{
+							"candidates": []map[string]any{
+								{"url": "https://scontent.cdninstagram.com/p/cmt.jpg", "width": 640, "height": 800},
+							},
+						},
+					},
+				},
+			})
+
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/web/comments/"+postPK+"/add/":
+			mu.Lock()
+			legacyHits++
+			mu.Unlock()
+			http.NotFound(w, r)
+
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql/query":
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			docID := r.PostForm.Get("doc_id")
+			friendly := r.PostForm.Get("fb_api_req_friendly_name")
+			var vars map[string]any
+			_ = json.Unmarshal([]byte(r.PostForm.Get("variables")), &vars)
+
+			if docID != "39617891021192323" {
+				http.NotFound(w, r)
+				return
+			}
+			dataObj, _ := vars["data"].(map[string]any)
+			var conns []string
+			if rawConns, ok := vars["root_connections"].([]any); ok {
+				for _, c := range rawConns {
+					if s, ok := c.(string); ok {
+						conns = append(conns, s)
+					}
+				}
+			}
+			rec := recordedMutation{
+				DocID:           docID,
+				FriendlyName:    friendly,
+				MediaID:         asStr(dataObj["media_id"]),
+				CommentText:     asStr(dataObj["comment_text"]),
+				ReplyToFbid:     asStr(dataObj["replied_to_comment_fbid"]),
+				TrackingToken:   asStr(dataObj["tracking_token"]),
+				RootConnections: conns,
+			}
+			mu.Lock()
+			mutations = append(mutations, rec)
+			mu.Unlock()
+
+			if rec.CommentText == "blocked comment" {
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xig_comment_create": nil,
+					},
+					"errors": []map[string]any{
+						{
+							"message": "Comments are disabled",
+							"extensions": map[string]any{
+								"code": "COMMENTS_DISABLED",
+							},
+						},
+					},
+				})
+				return
+			}
+
+			id := "cmt_root_101"
+			if rec.ReplyToFbid != "" {
+				id = "cmt_reply_202"
+			}
+			writeRelayJSON(w, map[string]any{
+				"data": map[string]any{
+					"xig_comment_create": map[string]any{
+						"comment": map[string]any{
+							"pk":   id,
+							"text": rec.CommentText,
+							"user": map[string]any{
+								"pk":        "9009",
+								"username":  "tester_ig",
+								"full_name": "Tester IG",
+							},
+						},
+					},
+				},
+			})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	reg, _ := installInsPlugin(t)
+	defer reg.Close()
+
+	inst, err := reg.NewInstance("ins", RuntimeConfig{
+		BaseURL:    srv.URL,
+		ProfileDir: t.TempDir(),
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewInstance: %v", err)
+	}
+	defer inst.Close()
+
+	if err := inst.ImportCookie("sessionid=sess_cmt_1; csrftoken=csrf_cmt_1; ds_user_id=9009"); err != nil {
+		t.Fatalf("ImportCookie: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	if _, err := inst.Detail(ctx, "ins:"+postCode); err != nil {
+		t.Fatalf("Detail: %v", err)
+	}
+
+	poster, ok := inst.(CommentPoster)
+	if !ok {
+		t.Fatal("ins instance does not implement CommentPoster")
+	}
+
+	rootItem, err := poster.PostComment(ctx, CommentPostInput{
+		WorkID: "ins:" + postCode,
+		Text:   "Great photo",
+	})
+	if err != nil || rootItem.ID != "cmt_root_101" || rootItem.TimeText != "刚刚" {
+		t.Fatalf("PostComment root = %+v, err=%v", rootItem, err)
+	}
+
+	replyItem, err := poster.PostComment(ctx, CommentPostInput{
+		WorkID:          "ins:" + postCode,
+		Text:            "Thanks!",
+		TargetCommentID: "cmt_root_101",
+	})
+	if err != nil || replyItem.ID != "cmt_reply_202" {
+		t.Fatalf("PostComment reply = %+v, err=%v", replyItem, err)
+	}
+
+	_, err = poster.PostComment(ctx, CommentPostInput{
+		WorkID: "ins:" + postCode,
+		Text:   "blocked comment",
+	})
+	if err == nil || !strings.Contains(err.Error(), "ins: 该帖子已关闭评论") {
+		t.Fatalf("COMMENTS_DISABLED error = %v, want ins: 该帖子已关闭评论", err)
+	}
+
+	mu.Lock()
+	gotMutations := append([]recordedMutation(nil), mutations...)
+	gotLegacyHits := legacyHits
+	mu.Unlock()
+
+	if gotLegacyHits != 0 {
+		t.Fatalf("legacy comment endpoint hit %d times, want 0", gotLegacyHits)
+	}
+	if len(gotMutations) != 3 {
+		t.Fatalf("mutation count = %d, want 3", len(gotMutations))
+	}
+	wantConn := `client:POLARIS_` + postPK + `:__PolarisPostComments__comments_connection(input:{"sort_order":"popular"})`
+	if gotMutations[0].DocID != "39617891021192323" ||
+		gotMutations[0].FriendlyName != "usePolarisCommentCreateMutation" ||
+		gotMutations[0].MediaID != postPK ||
+		gotMutations[0].CommentText != "Great photo" ||
+		gotMutations[0].TrackingToken != "tok_org_123" ||
+		len(gotMutations[0].RootConnections) != 1 ||
+		gotMutations[0].RootConnections[0] != wantConn {
+		t.Fatalf("unexpected root mutation: %+v", gotMutations[0])
+	}
+	if gotMutations[1].MediaID != postPK ||
+		gotMutations[1].CommentText != "Thanks!" ||
+		gotMutations[1].ReplyToFbid != "cmt_root_101" ||
+		len(gotMutations[1].RootConnections) != 0 {
+		t.Fatalf("unexpected reply mutation: %+v", gotMutations[1])
+	}
+
+	store := newSessionStore(Manifest{ID: "ins"}, t.TempDir(), nil)
+	if err := store.importCookie("sessionid=old_www_sess; csrftoken=csrf_1; ds_user_id=9009", "www.instagram.com", "www.instagram.com"); err != nil {
+		t.Fatalf("store.importCookie: %v", err)
+	}
+	reqURL, _ := url.Parse("https://www.instagram.com/graphql/query")
+	resp := &http.Response{
+		Request: &http.Request{URL: reqURL},
+		Header: http.Header{
+			"Set-Cookie": []string{"sessionid=rotated_parent_sess; Domain=.instagram.com; Path=/; Secure; HttpOnly"},
+		},
+	}
+	store.captureResponse(resp, "www.instagram.com")
+
+	hdr := store.cookieHeader(reqURL, "www.instagram.com")
+	if strings.Count(hdr, "sessionid=") != 1 {
+		t.Fatalf("Cookie header has duplicate sessionid: %q", hdr)
+	}
+	if !strings.Contains(hdr, "sessionid=rotated_parent_sess") || strings.Contains(hdr, "old_www_sess") {
+		t.Fatalf("Cookie header did not supersede old sessionid: %q", hdr)
+	}
+
+	store.mu.Lock()
+	store.data.Cookies = append(store.data.Cookies, persistedCookie{
+		Name:   "csrftoken",
+		Value:  "csrf_newer",
+		Domain: "instagram.com",
+		Path:   "/",
+	})
+	store.mu.Unlock()
+	dedupHdr := store.cookieHeader(reqURL, "www.instagram.com")
+	if strings.Count(dedupHdr, "csrftoken=") != 1 || !strings.Contains(dedupHdr, "csrftoken=csrf_newer") {
+		t.Fatalf("cookieHeader failed to deduplicate csrftoken: %q", dedupHdr)
+	}
+}
+
+func asStr(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func TestInsPluginDistinctHomeExploreAndCursorRefresh(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	makePhoto := func(code, caption string) map[string]any {
+		return map[string]any{
+			"pk":            insShortcodeToPK(code),
+			"code":          code,
+			"media_type":    1,
+			"taken_at":      1797700000,
+			"like_count":    200,
+			"comment_count": 5,
+			"caption":       map[string]any{"text": caption},
+			"user": map[string]any{
+				"pk":        "1001",
+				"username":  "natgeo",
+				"full_name": "National Geographic",
+			},
+			"image_versions2": map[string]any{
+				"candidates": []map[string]any{
+					{"url": "https://scontent.cdninstagram.com/p/" + code + ".jpg", "width": 640, "height": 800},
+				},
+			},
+		}
+	}
+
+	makeReel := func(code, caption string) map[string]any {
+		return map[string]any{
+			"pk":             insShortcodeToPK(code),
+			"code":           code,
+			"media_type":     2,
+			"taken_at":       1797700100,
+			"like_count":     1500,
+			"comment_count":  20,
+			"video_duration": 15.0,
+			"caption":        map[string]any{"text": caption},
+			"user": map[string]any{
+				"pk":        "1001",
+				"username":  "natgeo",
+				"full_name": "National Geographic",
+			},
+			"image_versions2": map[string]any{
+				"candidates": []map[string]any{
+					{"url": "https://scontent.cdninstagram.com/p/" + code + ".jpg", "width": 640, "height": 1138},
+				},
+			},
+			"video_versions": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/v/" + code + ".mp4", "width": 1080, "height": 1920},
+			},
+		}
+	}
+
+	wrapExplore := func(codes []string, maxID any, pagingToken string, more bool) map[string]any {
+		medias := make([]map[string]any, 0, len(codes))
+		for _, c := range codes {
+			medias = append(medias, map[string]any{"media": makePhoto(c, "Explore "+c)})
+		}
+		return map[string]any{
+			"sectional_items": []map[string]any{
+				{
+					"layout_content": map[string]any{
+						"medias": medias,
+					},
+				},
+			},
+			"max_id":               maxID,
+			"session_paging_token": pagingToken,
+			"more_available":       more,
+		}
+	}
+
+	type exploreReq struct {
+		MaxID           string
+		PagingToken     string
+		NonPersonalized string
+	}
+
+	var (
+		mu          sync.Mutex
+		exploreReqs []exploreReq
+		reelAfters  []string
+	)
+
+	writeRelayJSON := func(w http.ResponseWriter, payload any) {
+		raw, _ := json.Marshal(payload)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write([]byte("for (;;);"))
+		_, _ = w.Write(raw)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/accounts/onetap/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><script>["LSD",[],{"token":"lsd_ref"}],["DTSGInitialData",[],{"token":"dtsg_ref"}]</script></body></html>`))
+
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/discover/topical_explore/":
+			q := r.URL.Query()
+			req := exploreReq{
+				MaxID:           q.Get("max_id"),
+				PagingToken:     q.Get("session_paging_token"),
+				NonPersonalized: q.Get("is_nonpersonalized_explore"),
+			}
+			mu.Lock()
+			exploreReqs = append(exploreReqs, req)
+			mu.Unlock()
+
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case req.NonPersonalized == "" && req.MaxID == "":
+				_ = json.NewEncoder(w).Encode(wrapExplore([]string{"DC9homeP0A", "DC9homeP0B"}, "0", "tok_home_1", true))
+			case req.NonPersonalized == "" && req.MaxID == "1" && req.PagingToken == "tok_home_1":
+				_ = json.NewEncoder(w).Encode(wrapExplore([]string{"DC9homeP1A", "DC9homeP1B"}, "1", "tok_home_2", true))
+			case req.NonPersonalized == "" && req.MaxID == "2" && req.PagingToken == "tok_home_2":
+				_ = json.NewEncoder(w).Encode(wrapExplore([]string{"DC9homeP2A", "DC9homeP2B"}, "2", "tok_home_3", false))
+			case req.NonPersonalized == "true" && req.MaxID == "1" && req.PagingToken == "":
+				_ = json.NewEncoder(w).Encode(wrapExplore([]string{"DC9explP1A", "DC9explP1B"}, "1", "tok_exp_2", true))
+			case req.NonPersonalized == "true" && req.MaxID == "2" && req.PagingToken == "tok_exp_2":
+				_ = json.NewEncoder(w).Encode(wrapExplore([]string{"DC9explP2A", "DC9explP2B"}, "2", "tok_exp_3", true))
+			default:
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"status":"fail","message":"unexpected explore params"}`))
+			}
+
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql/query":
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			docID := r.PostForm.Get("doc_id")
+			var vars map[string]any
+			_ = json.Unmarshal([]byte(r.PostForm.Get("variables")), &vars)
+
+			switch docID {
+			case "30166795733008947":
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__feed__timeline__connection": map[string]any{
+							"edges":     []any{},
+							"page_info": map[string]any{"has_next_page": false, "end_cursor": ""},
+						},
+					},
+				})
+
+			case "30141411642117599":
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__clips__home__connection_v2": map[string]any{
+							"edges": []map[string]any{
+								{"node": map[string]any{"media": makeReel("DC9reelP1A", "Reel initial")}},
+							},
+							"page_info": map[string]any{"has_next_page": true, "end_cursor": "reel_cur_2"},
+						},
+					},
+				})
+
+			case "28847797918230734":
+				after := asStr(vars["after"])
+				mu.Lock()
+				reelAfters = append(reelAfters, after)
+				mu.Unlock()
+				switch after {
+				case "reel_cur_2":
+					writeRelayJSON(w, map[string]any{
+						"data": map[string]any{
+							"xdt_api__v1__clips__home__connection_v2": map[string]any{
+								"edges": []map[string]any{
+									{"node": map[string]any{"media": makeReel("DC9reelP2A", "Reel refresh 1")}},
+								},
+								"page_info": map[string]any{"has_next_page": true, "end_cursor": "reel_cur_3"},
+							},
+						},
+					})
+				case "reel_cur_3":
+					writeRelayJSON(w, map[string]any{
+						"data": map[string]any{
+							"xdt_api__v1__clips__home__connection_v2": map[string]any{
+								"edges": []map[string]any{
+									{"node": map[string]any{"media": makeReel("DC9reelP3A", "Reel refresh 2")}},
+								},
+								"page_info": map[string]any{"has_next_page": false, "end_cursor": ""},
+							},
+						},
+					})
+				default:
+					http.NotFound(w, r)
+				}
+
+			default:
+				http.NotFound(w, r)
+			}
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	reg, _ := installInsPlugin(t)
+	defer reg.Close()
+
+	inst, err := reg.NewInstance("ins", RuntimeConfig{
+		BaseURL:    srv.URL,
+		ProfileDir: t.TempDir(),
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewInstance: %v", err)
+	}
+	defer inst.Close()
+
+	if err := inst.ImportCookie("sessionid=sess_ref_1; csrftoken=csrf_ref_1; ds_user_id=88001"); err != nil {
+		t.Fatalf("ImportCookie: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	home1, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "home",
+		Filters: map[string]string{"feed": "for_you"},
+		Page:    1,
+	})
+	if err != nil || len(home1.Cards) != 2 || home1.Cards[0].ID != "ins:DC9homeP0A" {
+		t.Fatalf("home initial = %+v, err=%v", home1, err)
+	}
+
+	exp1, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "explore",
+		Filters: map[string]string{"category": "recommend"},
+		Page:    1,
+	})
+	if err != nil || len(exp1.Cards) != 2 || exp1.Cards[0].ID != "ins:DC9explP1A" {
+		t.Fatalf("explore initial = %+v, err=%v", exp1, err)
+	}
+
+	homeIDs := map[string]bool{}
+	for _, c := range home1.Cards {
+		homeIDs[c.ID] = true
+	}
+	for _, c := range exp1.Cards {
+		if homeIDs[c.ID] {
+			t.Fatalf("explore overlapped home on card %q", c.ID)
+		}
+	}
+
+	homeRef1, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "home",
+		Filters: map[string]string{"feed": "for_you", "refresh": "1"},
+		Page:    1,
+	})
+	if err != nil || len(homeRef1.Cards) != 2 || homeRef1.Cards[0].ID != "ins:DC9homeP1A" {
+		t.Fatalf("home refresh 1 = %+v, err=%v", homeRef1, err)
+	}
+
+	homeRef2, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "home",
+		Filters: map[string]string{"feed": "for_you", "refresh": "1"},
+		Page:    1,
+	})
+	if err != nil || len(homeRef2.Cards) != 2 || homeRef2.Cards[0].ID != "ins:DC9homeP2A" {
+		t.Fatalf("home refresh 2 = %+v, err=%v", homeRef2, err)
+	}
+
+	expRef1, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "explore",
+		Filters: map[string]string{"category": "recommend", "refresh": "1"},
+		Page:    1,
+	})
+	if err != nil || len(expRef1.Cards) != 2 || expRef1.Cards[0].ID != "ins:DC9explP2A" {
+		t.Fatalf("explore refresh 1 = %+v, err=%v", expRef1, err)
+	}
+
+	reels1, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "video", Page: 1})
+	if err != nil || len(reels1.Cards) != 1 || reels1.Cards[0].ID != "ins:DC9reelP1A" {
+		t.Fatalf("reels initial = %+v, err=%v", reels1, err)
+	}
+
+	reelsRef1, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "video",
+		Filters: map[string]string{"refresh": "1"},
+		Page:    1,
+	})
+	if err != nil || len(reelsRef1.Cards) != 1 || reelsRef1.Cards[0].ID != "ins:DC9reelP2A" {
+		t.Fatalf("reels refresh 1 = %+v, err=%v", reelsRef1, err)
+	}
+
+	reelsRef2, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "video",
+		Filters: map[string]string{"refresh": "1"},
+		Page:    1,
+	})
+	if err != nil || len(reelsRef2.Cards) != 1 || reelsRef2.Cards[0].ID != "ins:DC9reelP3A" {
+		t.Fatalf("reels refresh 2 = %+v, err=%v", reelsRef2, err)
+	}
+
+	mu.Lock()
+	gotExploreReqs := append([]exploreReq(nil), exploreReqs...)
+	gotReelAfters := append([]string(nil), reelAfters...)
+	mu.Unlock()
+
+	if len(gotExploreReqs) != 5 {
+		t.Fatalf("explore requests = %+v, want 5", gotExploreReqs)
+	}
+	if len(gotReelAfters) != 2 || gotReelAfters[0] != "reel_cur_2" || gotReelAfters[1] != "reel_cur_3" {
+		t.Fatalf("reel refresh afters = %v, want [reel_cur_2 reel_cur_3]", gotReelAfters)
 	}
 }

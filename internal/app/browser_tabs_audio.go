@@ -1446,7 +1446,7 @@ func (a *app) browserReloadActiveTab() bool {
 		}
 	default:
 		if cur.mode.isPlugin() {
-			if fn := a.pluginReadingRefreshKey(); fn != nil {
+			if fn := a.pluginActiveRefreshFunc(); fn != nil {
 				fn()
 			} else {
 				a.pluginEnsureActiveLoaded()
