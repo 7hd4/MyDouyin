@@ -166,6 +166,7 @@ type settings struct {
 	WheelZoom             bool          `json:"wheelZoom,omitempty"`             // 允许 Ctrl + 鼠标滚轮缩放界面 (#965)
 	Incognito             bool          `json:"incognito,omitempty"`             // 无痕模式: no watch record, and 观看记录 hides what it has (#1151)
 	RefreshOnEnter        bool          `json:"refreshOnEnter,omitempty"`        // 进入时刷新: 抖音, TikTok and 红果 load anew each time one is switched to (#1154)
+	MouseGestures         bool          `json:"mouseGestures,omitempty"`         // 鼠标手势: the right button held and dragged goes back, forward, to the top or refreshes (#1130)
 	WheelZoomStep         int           `json:"wheelZoomStep,omitempty"`         // its step in percent, 0 for 10
 	WheelZoomMin          int           `json:"wheelZoomMin,omitempty"`          // the least it zooms to in percent, 0 for 80
 	WheelZoomMax          int           `json:"wheelZoomMax,omitempty"`          // the most, 0 for 150
@@ -429,6 +430,7 @@ func (s settings) equal(other settings) bool {
 		s.WheelZoom == other.WheelZoom &&
 		s.Incognito == other.Incognito &&
 		s.RefreshOnEnter == other.RefreshOnEnter &&
+		s.MouseGestures == other.MouseGestures &&
 		pickPct(s.WheelZoomStep, wheelZoomSteps, wheelZoomStepDefault) == pickPct(other.WheelZoomStep, wheelZoomSteps, wheelZoomStepDefault) &&
 		pickPct(s.WheelZoomMin, wheelZoomMins, wheelZoomMinDefault) == pickPct(other.WheelZoomMin, wheelZoomMins, wheelZoomMinDefault) &&
 		pickPct(s.WheelZoomMax, wheelZoomMaxes, wheelZoomMaxDefault) == pickPct(other.WheelZoomMax, wheelZoomMaxes, wheelZoomMaxDefault) &&
@@ -947,6 +949,7 @@ func (a *app) loadSettings(file string) {
 	a.wheelZoom = s.WheelZoom
 	a.incognito = s.Incognito
 	a.refreshOnEnter = s.RefreshOnEnter
+	a.mouseGestures = s.MouseGestures
 	a.hub.SetPaused(a.incognito)
 	a.wheelZoomStep, a.wheelZoomMin, a.wheelZoomMax = s.WheelZoomStep, s.WheelZoomMin, s.WheelZoomMax
 	a.setUIFont(s.UIFont)
@@ -1229,6 +1232,7 @@ func (a *app) current() settings {
 		WheelZoom:             a.wheelZoom,
 		Incognito:             a.incognito,
 		RefreshOnEnter:        a.refreshOnEnter,
+		MouseGestures:         a.mouseGestures,
 		WheelZoomStep:         a.wheelZoomStep,
 		WheelZoomMin:          a.wheelZoomMin,
 		WheelZoomMax:          a.wheelZoomMax,
@@ -2949,6 +2953,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		})
 		s.row("播放画面鼠标右键单击", "在播放画面上单击右键进入或退出全屏 / 网页全屏，画面上的右键菜单不再弹出；B 站另设了「B 站画面右键单击 / 双击」时以 B 站设置为准", func() {
 			s.pictureActionSeg("rightClickAction", "鼠标右键动作选择", "鼠标右键切换全屏开关", a.pictureButtonAction(1), a.setRightClick)
+		})
+		s.row("启用鼠标手势", "按住右键拖动后松开：← 返回上一层，→ 前进 / 下一个，↑ 回到顶部 / 上一个，↓ 刷新；浏览器标签页里返回、前进、刷新作用于当前标签页。拖动不足 36 像素仍是普通右键单击，拖回起点或按 Esc 取消", func() {
+			ui.Switch(c.Key("mouseGestures"), &a.mouseGestures).Label(tl("鼠标手势开关"))
 		})
 		s.row("播放画面鼠标中键（滚轮键）单击", "在播放画面上按一下滚轮键进入或退出全屏 / 网页全屏", func() {
 			s.pictureActionSeg("middleClickAction", "鼠标中键动作选择", "", a.middleClick, func(v pictureAction) { a.middleClick = v })

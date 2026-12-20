@@ -551,8 +551,10 @@ func (a *app) view(c *ui.Context) {
 			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
 		}
 	}
+	if step := a.playerStep(); step != nil && !modalOpen && !textFocused {
+		a.stepKeys(c, step)
+	}
 	if a.isShortVideo() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.step)
 		if s := a.shownVideo(); s != nil && s.v.Live == nil && !s.v.IsAlbum() && len(s.v.Chapters) > 0 {
 			c.OnShortcut(0, ui.KeyO, func() {
 				if !c.ShortcutRepeated() {
@@ -561,11 +563,7 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 	}
-	if a.hgPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.hgSwipe)
-	}
 	if a.biliPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.biliStepPart)
 		if bp := a.bili.player; bp != nil && len(bp.chapters) > 0 {
 			c.OnShortcut(0, ui.KeyO, func() {
 				if !c.ShortcutRepeated() {
@@ -574,18 +572,12 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 	}
-	if a.rrPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.rrStepEpisode)
-	}
-	if a.tvPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.tvStepEpisode)
-	}
-	if a.pluginPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.pluginStepEpisode)
-	}
 	if a.autoScroll.on() {
 		// Before the page's Esc, which would go back too.
 		c.OnShortcut(0, ui.KeyEscape, a.autoScroll.stop)
+	}
+	if a.gesture.held {
+		c.OnShortcut(0, ui.KeyEscape, a.gesture.cancel)
 	}
 	c.OnShortcut(0, ui.KeyEscape, func() {
 		if a.biliCloseChaptersOnEscape() {
@@ -610,16 +602,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	// F5 and ⌘R (Ctrl+R) load the list showing anew in 抖音 and YouTube as
 	// in MyBili (#1010); a video playing plays on. Plain R rotates the video.
-	var refresh func()
-	switch a.mode {
-	case modeDouyin, modeTikTok:
-		refresh = a.refreshKey
-	case modeYouTube:
-		refresh = a.ytRefreshKey
-	default:
-		refresh = a.pluginReadingRefreshKey()
-	}
-	if refresh != nil && !modalOpen && !textFocused {
+	if refresh := a.refreshFunc(); refresh != nil && a.mode != modeBili && !modalOpen && !textFocused {
 		key := func() {
 			if !c.ShortcutRepeated() {
 				refresh()
@@ -648,7 +631,10 @@ func (a *app) view(c *ui.Context) {
 	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.zoomWheel)
 	a.mainVideo.wheel = a.zoomWheel
 	a.dragTrack.watch(root)
-	root.ObserveInput(func(ev ui.InputEvent) { a.autoScrollInput(c, ev) })
+	root.ObserveInput(func(ev ui.InputEvent) {
+		a.autoScrollInput(c, ev)
+		a.gestureInput(ev)
+	})
 	shortVideoBlocked := modalOpen || textFocused
 	if !a.browserActiveIsNewTab() {
 		if toggle := a.playPause(modalOpen || textFocused, shortVideoBlocked); toggle != nil {
@@ -876,6 +862,7 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.browserWrapContent(c, stage)
 		a.autoScrollFrame(c, root)
+		a.gestureFrame(c, root)
 	})
 	if a.isShortVideo() && len(a.pages) > 0 {
 		p = a.cur()
@@ -4441,12 +4428,46 @@ func (a *app) pictureClickInput(ev ui.InputEvent, fullScreen, theater func()) bo
 	case ui.InputPointerDown:
 		return true
 	case ui.InputPointerUp:
-		if !ev.Canceled {
+		if !ev.Canceled && !a.gesture.took {
 			act()
 		}
 		return true
 	}
 	return false
+}
+
+// playerStep is 上一个 / 下一个 of what the mode shows, as its keys and the
+// mouse gestures have it, nil where there is none.
+func (a *app) playerStep() func(d int) {
+	switch {
+	case a.isShortVideo():
+		return a.step
+	case a.hgPlaying():
+		return a.hgSwipe
+	case a.biliPlaying():
+		return a.biliStepPart
+	case a.rrPlaying():
+		return a.rrStepEpisode
+	case a.tvPlaying():
+		return a.tvStepEpisode
+	case a.pluginPlaying():
+		return a.pluginStepEpisode
+	}
+	return nil
+}
+
+// refreshFunc loads the list showing anew, as F5 does, nil where nothing
+// does.
+func (a *app) refreshFunc() func() {
+	switch a.mode {
+	case modeBili:
+		return a.biliRefreshKey
+	case modeDouyin, modeTikTok:
+		return a.refreshKey
+	case modeYouTube:
+		return a.ytRefreshKey
+	}
+	return a.pluginReadingRefreshKey()
 }
 
 // videoInput is what the pointer does over a long video's picture (#194): a

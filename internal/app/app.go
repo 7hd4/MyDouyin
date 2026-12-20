@@ -832,6 +832,9 @@ type app struct {
 	refreshOnEnter bool       // 进入时刷新 (#1154): see refreshesOnEnter
 	hubLast        hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
+	mouseGestures bool         // 鼠标手势 (#1130)
+	gesture       mouseGesture // the right button's press as it is drawn
+
 	mode                appMode
 	browser             browserWorkspace
 	modeMemory          map[appMode]modeMemory
