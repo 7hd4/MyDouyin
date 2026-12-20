@@ -34,21 +34,21 @@ class RefreshOnEnter1154Test {
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                val path = request.requestUrl?.encodedPath ?: return MockResponse().setResponseCode(404)
+                val path = request.requestUrl?.encodedPath ?: return MockResponse().addHeader("Connection", "close").setResponseCode(404)
                 val channels = Regex("/api/v1/modes/(\\w+)/channels").matchEntire(path)
                 val feed = Regex("/api/v1/modes/(\\w+)/feed").matchEntire(path)
                 return when {
-                    channels != null -> MockResponse().setBody("""{"channels":[{"id":"recommend","title":"推荐","kind":"grid"}]}""")
+                    channels != null -> MockResponse().addHeader("Connection", "close").setBody("""{"channels":[{"id":"recommend","title":"推荐","kind":"grid"}]}""")
                     feed != null -> {
                         val mode = feed.groupValues[1]
                         val n = feedLoads.getOrPut(mode) { AtomicInteger() }.incrementAndGet()
-                        MockResponse().setBody("""{"items":[{"source":"$mode","id":"$mode-$n","title":"第 $n 批"}]}""")
+                        MockResponse().addHeader("Connection", "close").setBody("""{"items":[{"source":"$mode","id":"$mode-$n","title":"第 $n 批"}]}""")
                     }
-                    path == "/api/v1/settings" && request.method == "PUT" -> MockResponse().setBody(request.body.readUtf8())
-                    path == "/api/v1/auth/status" -> MockResponse().setBody("""{"modes":{}}""")
-                    path == "/api/v1/update" -> MockResponse().setBody("""{"current":"0.3.0","latest":"0.3.0","newer":false}""")
-                    path == "/api/v1/companion/status" -> MockResponse().setBody("""{"paired":false,"online":false}""")
-                    else -> MockResponse().setBody("{}")
+                    path == "/api/v1/settings" && request.method == "PUT" -> MockResponse().addHeader("Connection", "close").setBody(request.body.readUtf8())
+                    path == "/api/v1/auth/status" -> MockResponse().addHeader("Connection", "close").setBody("""{"modes":{}}""")
+                    path == "/api/v1/update" -> MockResponse().addHeader("Connection", "close").setBody("""{"current":"0.3.0","latest":"0.3.0","newer":false}""")
+                    path == "/api/v1/companion/status" -> MockResponse().addHeader("Connection", "close").setBody("""{"paired":false,"online":false}""")
+                    else -> MockResponse().addHeader("Connection", "close").setBody("{}")
                 }
             }
         }

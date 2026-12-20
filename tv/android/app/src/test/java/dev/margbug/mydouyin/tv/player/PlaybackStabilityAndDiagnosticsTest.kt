@@ -104,16 +104,16 @@ class PlaybackStabilityAndDiagnosticsTest {
                 val path = request.requestUrl!!.encodedPath
                 if (request.method == "DELETE") {
                     closed += path.substringAfterLast('/')
-                    return MockResponse().setBody("{}")
+                    return MockResponse().addHeader("Connection", "close").setBody("{}")
                 }
                 if (path == "/api/v1/health") {
-                    return MockResponse().setBody("""{"ok":true,"remoteWebUrl":"$mockRemoteWebUrl"}""")
+                    return MockResponse().addHeader("Connection", "close").setBody("""{"ok":true,"remoteWebUrl":"$mockRemoteWebUrl"}""")
                 }
                 if (path == "/api/v1/diagnostics/snapshot" && request.method == "POST") {
                     uploadedDiagnostics += CoreJson.decodeFromString<DiagnosticsSnapshot>(request.body.readUtf8())
-                    return MockResponse().setBody("""{"ok":true}""")
+                    return MockResponse().addHeader("Connection", "close").setBody("""{"ok":true}""")
                 }
-                if (path != "/api/v1/play") return MockResponse().setResponseCode(404)
+                if (path != "/api/v1/play") return MockResponse().addHeader("Connection", "close").setResponseCode(404)
                 val req = CoreJson.decodeFromString<PlayRequest>(request.body.readUtf8())
                 plays += req.id
                 requestedQualities += req.quality
@@ -132,7 +132,7 @@ class PlaybackStabilityAndDiagnosticsTest {
                 }
                 val sid = if (req.source == Mode.BILI || douyinLadder || douyinOnly1080) "sid-${req.id}-$active" else "sid-${req.id}"
                 val session = PlaySession(sid, req.source, req.id, streamUrl = server.url("/video").toString(), qualities = qualities)
-                return MockResponse().setBody(CoreJson.encodeToString(session))
+                return MockResponse().addHeader("Connection", "close").setBody(CoreJson.encodeToString(session))
             }
         }
         server.start()
@@ -145,7 +145,7 @@ class PlaybackStabilityAndDiagnosticsTest {
         // A TV as the qualifiers say; Robolectric's UiModeManager does not follow them (#1030 needs isTv).
         org.robolectric.Shadows.shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, true)
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
-        vm = AppViewModel(app)
+        vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
         waitFor { vm.core != CoreUi.Starting }
         AppViewModel::class.java.getDeclaredField("client").apply {
             isAccessible = true

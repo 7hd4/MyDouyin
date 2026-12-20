@@ -47,24 +47,24 @@ class Incognito1151Test {
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                val url = request.requestUrl ?: return MockResponse().setResponseCode(404)
+                val url = request.requestUrl ?: return MockResponse().addHeader("Connection", "close").setResponseCode(404)
                 return when {
                     url.encodedPath == "/api/v1/settings" && request.method == "PUT" -> {
                         val body = request.body.readUtf8()
                         incognito.set(body.contains("\"incognito\":true"))
-                        MockResponse().setBody(body)
+                        MockResponse().addHeader("Connection", "close").setBody(body)
                     }
                     // The core lists nothing while 无痕模式 is on.
-                    url.encodedPath == "/api/v1/hub/history" -> MockResponse().setBody(
+                    url.encodedPath == "/api/v1/hub/history" -> MockResponse().addHeader("Connection", "close").setBody(
                         if (incognito.get()) """{"items":[],"modes":[]}"""
                         else """{"items":[{"source":"bili","id":"h1","title":"旧记录","progressSec":5,"durationSec":100}],"modes":["bili"]}""",
                     )
                     url.encodedPath == "/api/v1/modes/douyin/channels" ->
-                        MockResponse().setBody("""{"channels":[{"id":"recommend","title":"推荐","kind":"grid"}]}""")
-                    url.encodedPath == "/api/v1/auth/status" -> MockResponse().setBody("""{"modes":{}}""")
-                    url.encodedPath == "/api/v1/update" -> MockResponse().setBody("""{"current":"0.3.0","latest":"0.3.0","newer":false}""")
-                    url.encodedPath == "/api/v1/companion/status" -> MockResponse().setBody("""{"paired":false,"online":false}""")
-                    else -> MockResponse().setBody("{}")
+                        MockResponse().addHeader("Connection", "close").setBody("""{"channels":[{"id":"recommend","title":"推荐","kind":"grid"}]}""")
+                    url.encodedPath == "/api/v1/auth/status" -> MockResponse().addHeader("Connection", "close").setBody("""{"modes":{}}""")
+                    url.encodedPath == "/api/v1/update" -> MockResponse().addHeader("Connection", "close").setBody("""{"current":"0.3.0","latest":"0.3.0","newer":false}""")
+                    url.encodedPath == "/api/v1/companion/status" -> MockResponse().addHeader("Connection", "close").setBody("""{"paired":false,"online":false}""")
+                    else -> MockResponse().addHeader("Connection", "close").setBody("{}")
                 }
             }
         }
@@ -112,22 +112,22 @@ class Incognito1151Test {
                 Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
             }
         }
-        composeRule.runOnIdle {
+        composeRule.runMain {
             vm.showPage(Page.HISTORY)
             vm.intent(UiIntent.EnterContent)
         }
         awaitHistory(vm, 1)
         composeRule.onNodeWithText("旧记录").assertExists()
 
-        composeRule.runOnIdle { vm.updateSettings { it.copy(incognito = true) } }
+        composeRule.runMain { vm.updateSettings { it.copy(incognito = true) } }
         awaitHistory(vm, 0)
-        composeRule.waitForIdle()
+        composeRule.idleMain()
         composeRule.onNodeWithText(INCOGNITO_HISTORY_NOTE).assertExists()
         assertTrue(vm.settings.incognito)
 
-        composeRule.runOnIdle { vm.updateSettings { it.copy(incognito = false) } }
+        composeRule.runMain { vm.updateSettings { it.copy(incognito = false) } }
         awaitHistory(vm, 1)
-        composeRule.waitForIdle()
+        composeRule.idleMain()
         composeRule.onNodeWithText("旧记录").assertExists()
     }
 }

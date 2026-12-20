@@ -69,7 +69,7 @@ class TvboxDiskTab1152Test {
         val vm = core.readyVm(Mode.TVBOX)
         core.await { "disk" in tabIds(vm) }
         assertFalse("shown by default", vm.settings.hideTvboxDisk)
-        compose.runOnIdle { vm.selectChannel(vm.channels.valueOrNull!!.first { it.id == "disk" }) }
+        compose.runMain { vm.selectChannel(vm.channels.valueOrNull!!.first { it.id == "disk" }) }
         assertEquals("disk", vm.channelId)
 
         openSwitch(vm)
@@ -87,7 +87,7 @@ class TvboxDiskTab1152Test {
     @Test fun hidingTheDiskTabFromAnotherTabKeepsThatTab() {
         val vm = core.readyVm(Mode.TVBOX)
         core.await { "disk" in tabIds(vm) }
-        compose.runOnIdle { vm.selectChannel(vm.channels.valueOrNull!!.first { it.id == "library" }) }
+        compose.runMain { vm.selectChannel(vm.channels.valueOrNull!!.first { it.id == "library" }) }
         openSwitch(vm)
         flip()
         core.await { saved.hideTvboxDisk && "disk" !in tabIds(vm) && vm.channels is Load.Ready }

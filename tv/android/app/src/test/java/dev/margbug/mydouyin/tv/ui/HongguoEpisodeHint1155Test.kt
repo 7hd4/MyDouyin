@@ -88,7 +88,7 @@ class HongguoEpisodeHint1155Test {
 
     @After fun stop() {
         hold?.countDown()
-        compose.runOnIdle { vms.forEach { it.playback.close() } }
+        compose.runMain { vms.forEach { it.playback.close() } }
         core.stop()
     }
 
@@ -98,10 +98,10 @@ class HongguoEpisodeHint1155Test {
             CompositionLocalProvider(LocalIsTv provides false, LocalHapticFeedback provides haptics) { AppRoot(vm) }
         }
         val card = drama.copy(episode = episode + 1)
-        compose.runOnIdle { vm.openCard(card, listOf(card), null) }
+        compose.runMain { vm.openCard(card, listOf(card), null) }
         core.await { vm.remote is RemoteState.ShortFeed && vm.playback.session?.currentEpisodeIndex == episode }
-        compose.runOnIdle { vm.playback.onFirstFrameRendered() }
-        compose.waitForIdle()
+        compose.runMain { vm.playback.onFirstFrameRendered() }
+        compose.idleMain()
         assertTrue(vm.swipeStepsEpisodes)
         compose.mainClock.autoAdvance = false
         return vm
@@ -124,7 +124,7 @@ class HongguoEpisodeHint1155Test {
 
     private fun frames(ms: Long) {
         compose.mainClock.advanceTimeBy(ms)
-        compose.waitForIdle()
+        compose.idleMain()
     }
 
     private fun hint() = compose.onAllNodesWithTag(EPISODE_HINT_TAG).fetchSemanticsNodes()
@@ -136,7 +136,7 @@ class HongguoEpisodeHint1155Test {
 
     @Test fun switchingTheHintOffHidesThePillButKeepsTheTick() {
         val vm = openBinge(0)
-        compose.runOnIdle { vm.episodeSwitch.updateHint(false) }
+        compose.runMain { vm.episodeSwitch.updateHint(false) }
         val prefs = compose.activity.getSharedPreferences("browsing", Context.MODE_PRIVATE)
         assertFalse("persists", EpisodeSwitchCue(prefs).hint)
 
@@ -151,8 +151,8 @@ class HongguoEpisodeHint1155Test {
         assertEquals("the tick is its own switch", 1, haptics.ticks)
 
         // Auto-play to episode 3 stays quiet too.
-        compose.runOnIdle { vm.playback.onFirstFrameRendered() }
-        compose.runOnIdle { vm.onPlaybackEnded() }
+        compose.runMain { vm.playback.onFirstFrameRendered() }
+        compose.runMain { vm.onPlaybackEnded() }
         compose.mainClock.advanceTimeByFrame()
         frames(SHORT_SLIDE_MS / 3L)
         assertTrue(hint().isEmpty())
@@ -162,11 +162,11 @@ class HongguoEpisodeHint1155Test {
 
     @Test fun switchingTheHintOffMidShowHidesItAtOnce() {
         val vm = openBinge(0)
-        compose.runOnIdle { vm.onPlaybackEnded() }
+        compose.runMain { vm.onPlaybackEnded() }
         compose.mainClock.advanceTimeByFrame()
         frames(SHORT_SLIDE_MS / 3L)
         assertEquals(1, hint().size)
-        compose.runOnIdle { vm.episodeSwitch.updateHint(false) }
+        compose.runMain { vm.episodeSwitch.updateHint(false) }
         frames(400L)
         assertTrue(hint().isEmpty())
     }
