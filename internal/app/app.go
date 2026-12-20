@@ -216,6 +216,8 @@ const (
 // Escape brings the covers back.
 const maxRefreshSnapshots = 5
 
+// pageRefreshSnapshot is a list a refresh replaced. Its slots hold no players:
+// they were released as the list left, keeping where each video got to (#1220).
 type pageRefreshSnapshot struct {
 	list         []*slot
 	next         dy.Pager[dy.Video]
@@ -228,10 +230,6 @@ type pageRefreshSnapshot struct {
 	emptyBatches int
 	skipRun      int
 	paused       bool
-}
-
-func (s pageRefreshSnapshot) contains(slot *slot) bool {
-	return slices.Contains(s.list, slot)
 }
 
 type page struct {
@@ -262,9 +260,8 @@ type page struct {
 	covers       coverShape   // the shape of the covers Douyin serves this list, which its cards take
 	related      *relatedSpot // 相关推荐 played from its list there: what it fetches goes through that spot's filter (#1041)
 
-	refreshBack     []pageRefreshSnapshot
-	refreshForward  []pageRefreshSnapshot
-	refreshKeepList bool
+	refreshBack    []pageRefreshSnapshot
+	refreshForward []pageRefreshSnapshot
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
 	// loadedAt is when the list's first batch came since it was last
@@ -4444,7 +4441,7 @@ func (a *app) fill() {
 		for i, s := range p.list {
 			if s == a.searchInline || a.previews(p, i) {
 				a.prepare(s)
-			} else if s != a.held && !a.refreshSnapshotReferenced(p, s) {
+			} else if s != a.held {
 				a.release(s)
 			}
 		}
@@ -4455,7 +4452,7 @@ func (a *app) fill() {
 		return
 	}
 	for i, s := range p.list {
-		if i != p.idx && s != a.held && !a.refreshSnapshotReferenced(p, s) {
+		if i != p.idx && s != a.held {
 			a.release(s)
 		}
 	}
@@ -4506,7 +4503,7 @@ func (a *app) open(p *page) {
 		a.pages = append(a.pages, p)
 	}
 	for _, s := range old.list {
-		if s != a.held && !a.refreshSnapshotReferenced(old, s) {
+		if s != a.held {
 			a.release(s)
 		}
 	}
@@ -4735,12 +4732,9 @@ func (a *app) empty(p *page) {
 	p.emptyBatches = 0
 	p.skipRun = 0
 	p.loadedAt = time.Time{}
-	if !p.refreshKeepList {
-		for _, s := range p.list {
-			a.release(s)
-		}
+	for _, s := range p.list {
+		a.release(s)
 	}
-	p.refreshKeepList = false
 	if p.restart != nil {
 		p.next = p.restart()
 	}
@@ -4894,9 +4888,7 @@ func (a *app) back() {
 		a.dms = nil
 	}
 	for _, s := range a.cur().list {
-		if !a.refreshSnapshotReferenced(a.cur(), s) {
-			a.release(s)
-		}
+		a.release(s)
 	}
 	a.pages[len(a.pages)-1] = nil
 	a.pages = a.pages[:len(a.pages)-1]
