@@ -1217,6 +1217,7 @@
     "tapToPause": "single",
     "doubleTapLike": false,
     "backgroundPlayback": true,
+    "incognito": true,
     "douyinPickTabs": [
       {
         "value": "",

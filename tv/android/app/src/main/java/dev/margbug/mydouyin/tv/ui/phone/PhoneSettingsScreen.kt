@@ -382,6 +382,13 @@ private fun SettingsMainList(
                     subtitle = "离开应用或锁屏后继续播放声音，通知栏可暂停和切换",
                 ) { on -> set { it.copy(backgroundPlayback = on) } }
                 PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.EyeOff,
+                    "无痕模式",
+                    s.incognito,
+                    subtitle = if (s.incognito) "已开启 · 不再记录观看进度，继续观看与观看记录暂时隐藏" else "开启后停止记录并隐藏继续观看，关闭后旧记录恢复显示",
+                ) { on -> set { it.copy(incognito = on) } }
+                PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipForward, "自动连播下一集", s.autoplayNext) { on -> set { it.copy(autoplayNext = on) } }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(

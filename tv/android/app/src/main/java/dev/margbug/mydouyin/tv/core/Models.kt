@@ -1201,7 +1201,12 @@ data class TvSettings(
     val doubleTapLike: Boolean = true,
     /** A phone video keeps playing its sound after the app leaves the screen, with a media notification. */
     val backgroundPlayback: Boolean = false,
+    /** 无痕模式 (#1151): plays leave no record and 继续观看 / 观看记录 hide what is there until it is off again. */
+    val incognito: Boolean = false,
 )
+
+/** What 继续观看 / 观看记录 say while [TvSettings.incognito] hides them (#1151). */
+const val INCOGNITO_HISTORY_NOTE = "无痕模式已开启：不再记录观看进度，已有记录暂时隐藏，在设置里关闭后恢复显示"
 
 @Serializable
 data class Health(

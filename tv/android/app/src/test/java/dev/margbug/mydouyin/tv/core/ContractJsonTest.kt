@@ -467,6 +467,7 @@ class ContractJsonTest {
         assertEquals(TapToPause.SINGLE, s.tapToPause)
         assertFalse(s.doubleTapLike)
         assertTrue(s.backgroundPlayback)
+        assertTrue(s.incognito)
         val back = CoreJson.parseToJsonElement(CoreJson.encodeToString(TvSettings.serializer(), s)) as JsonObject
         assertEquals(core.keys, back.keys)
         core.forEach { (k, v) ->
@@ -498,6 +499,7 @@ class ContractJsonTest {
         assertEquals(TapToPause.DOUBLE, legacy.tapToPause)
         assertTrue("双击点赞 stays on for settings saved before #1095", legacy.doubleTapLike)
         assertFalse(legacy.backgroundPlayback)
+        assertFalse("无痕模式 stays off for settings saved before #1151", legacy.incognito)
 
         // Unknown or blank shortVideoScale values coerce safely to FIT_CENTER.
         val unknownScale = CoreJson.decodeFromString(TvSettings.serializer(), """{"shortVideoScale":"future_mode"}""")

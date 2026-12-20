@@ -110,6 +110,9 @@ type Settings struct {
 	// BackgroundPlayback keeps a phone video's sound playing after the app
 	// leaves the screen, with a media notification.
 	BackgroundPlayback bool `json:"backgroundPlayback"`
+	// Incognito is 无痕模式 (#1151): plays leave no record, here or with the
+	// sites, and 继续观看 / 观看记录 list nothing until it is off again.
+	Incognito bool `json:"incognito"`
 }
 
 var defaultSettings = Settings{

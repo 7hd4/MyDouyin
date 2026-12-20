@@ -689,6 +689,9 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 }
 
 func (h *hongguoMode) trackRecent(ctx context.Context, signedIn bool) ([]MediaCard, error) {
+	if h.e.hub.Paused() { // 无痕模式 hides 最近观看 with 继续观看 (#1151)
+		return []MediaCard{}, nil
+	}
 	var cloudErr error
 	if signedIn {
 		cloudErr = h.syncCloudHistory(ctx, true)

@@ -50,6 +50,7 @@ import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreException
 import dev.margbug.mydouyin.tv.core.DownloadItem
 import dev.margbug.mydouyin.tv.core.ErrorAction
+import dev.margbug.mydouyin.tv.core.INCOGNITO_HISTORY_NOTE
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.ui.AppViewModel
@@ -457,7 +458,8 @@ private fun LibraryHistoryList(
     LibraryList(bottom, state) {
         if (cards.isEmpty()) {
             item(key = "history-empty") {
-                if (filter == null) LibraryEmpty("暂无观看记录", "在发现页播放视频、阅读小说或听书后，进度会自动同步到这里")
+                if (vm.settings.incognito) LibraryEmpty("无痕模式已开启", INCOGNITO_HISTORY_NOTE)
+                else if (filter == null) LibraryEmpty("暂无观看记录", "在发现页播放视频、阅读小说或听书后，进度会自动同步到这里")
                 else LibraryEmpty("暂无${vm.modeInfo(filter).label}的观看记录", "在${vm.modeInfo(filter).label}看过的内容会显示在这里，也可以切回「全部」")
             }
             return@LibraryList

@@ -81,6 +81,7 @@ import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CompanionPeer
+import dev.margbug.mydouyin.tv.core.INCOGNITO_HISTORY_NOTE
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
@@ -766,7 +767,7 @@ fun HistoryPane(vm: AppViewModel) {
             Load.Loading -> StatusMessage("加载中…")
             is Load.Failed -> ErrorPane(vm, h.error, retry = vm::refreshHistory)
             is Load.Ready -> if (h.value.isEmpty()) {
-                StatusMessage("还没有观看记录")
+                StatusMessage(if (vm.settings.incognito) INCOGNITO_HISTORY_NOTE else "还没有观看记录")
             } else {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val columns = if (isTv) 4 else tabletColumns(maxWidth - 12.dp, cardWidth(Aspect.LANDSCAPE), 16.dp)
@@ -1060,6 +1061,10 @@ private fun LazyListScope.generalSettingsItems(
         SettingRow("短视频画面缩放", s.shortVideoScale.label) {
             set { it.copy(shortVideoScale = cycle(VideoScaleMode.entries, it.shortVideoScale)) }
         }
+    }
+    item { SettingsHeader("浏览与隐私") }
+    item {
+        SettingRow("无痕模式（停止并隐藏观看记录）", onOff(s.incognito)) { set { it.copy(incognito = !it.incognito) } }
     }
     item { SettingsHeader("版本与更新") }
     item { SettingRow("当前版本", appVersionLine(LocalContext.current)) { vm.checkUpdate() } }
