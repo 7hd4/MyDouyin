@@ -124,4 +124,69 @@ class TvboxLibraryFocusTest {
         val card = (vm.focusedTarget as? FocusedTarget.Card)?.card?.id.orEmpty()
         assertTrue(card, card.startsWith("推荐-"))
     }
+
+    /** The focused pill's label and the filter row it sits in. */
+    private fun focused(): Pair<String, String> {
+        val node = compose.onNode(androidx.compose.ui.test.isFocused()).fetchSemanticsNode()
+        val label = node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.joinToString().orEmpty()
+        val top = node.boundsInRoot.center.y
+        val row = filters.map { it.label }.firstOrNull { title ->
+            compose.onAllNodes(hasText(title)).fetchSemanticsNodes().any { kotlin.math.abs(it.boundsInRoot.center.y - top) < 12f }
+        }.orEmpty()
+        return label to row
+    }
+
+    /** #1166: with 筛选 open, the remote walks 类型 / 年代 / 地区 and their pills, never back up to 站点. */
+    @Test fun openFiltersTakeTheRemoteRowByRowAndPillByPill() {
+        val vm = library()
+        pill("剧集").performSemanticsAction(SemanticsActions.RequestFocus)
+        press(Key.DirectionCenter)
+        core.await { (load(vm) as? Load.Ready)?.value?.items?.firstOrNull()?.id == "剧集-0" }
+        compose.idleMain()
+        assertEquals("剧集" to "分类", focused())
+
+        press(Key.DirectionLeft)
+        press(Key.DirectionLeft)
+        assertEquals("筛选" to "分类", focused())
+        press(Key.DirectionCenter)
+        assertEquals("收起筛选" to "分类", focused())
+
+        press(Key.DirectionDown)
+        assertEquals("类型", focused().second)
+        press(Key.DirectionRight)
+        assertEquals("喜剧" to "类型", focused())
+        press(Key.DirectionRight)
+        assertEquals("爱情" to "类型", focused())
+        press(Key.DirectionLeft)
+        assertEquals("喜剧" to "类型", focused())
+        press(Key.DirectionDown)
+        assertEquals("年代", focused().second)
+        press(Key.DirectionRight)
+        assertEquals("2026" to "年代", focused())
+        press(Key.DirectionDown)
+        assertEquals("地区", focused().second)
+        // → at the row's end stays on its last pill.
+        repeat(4) { press(Key.DirectionRight) }
+        assertEquals("香港" to "地区", focused())
+        press(Key.DirectionUp)
+        assertEquals("年代", focused().second)
+        press(Key.DirectionUp)
+        assertEquals("类型", focused().second)
+        press(Key.DirectionUp)
+        assertEquals("分类", focused().second)
+        press(Key.DirectionDown)
+        assertEquals("类型", focused().second)
+
+        // OK on a pill picks it.
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        core.await { vm.feeds[vm.feedKey(Mode.TVBOX, "library")]?.filter?.get("class") != null }
+        assertEquals("类型", focused().second)
+
+        // ↓ past the last row goes on to the grid.
+        core.await { load(vm) is Load.Ready }
+        compose.idleMain()
+        repeat(3) { press(Key.DirectionDown) }
+        assertTrue(vm.focusedTarget is FocusedTarget.Card)
+    }
 }
