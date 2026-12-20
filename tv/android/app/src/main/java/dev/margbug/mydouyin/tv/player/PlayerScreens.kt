@@ -1584,7 +1584,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 modifier = Modifier.align(layout.alignment).size(layout.stageSize).clipToBounds(),
                 // requiredSize centers an oversized video inside the clipped stage without moving the controls.
                 tvSurfaceModifier = Modifier.requiredSize(layout.surfaceSize),
-                tvProgress = if (hasProgress && !cleanScreen) {
+                tvProgress = if (hasProgress && !cleanScreen && !vm.tvShortProgressHidden) {
                     TvStageProgress(
                         positionMs = displayPositionMs,
                         durationMs = durationMs,

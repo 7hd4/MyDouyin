@@ -1056,6 +1056,7 @@ private fun LazyListScope.generalSettingsItems(
             SettingRow("屏幕方向", vm.touchOrientation.label) { vm.cycleTouchOrientation() }
         }
     }
+    if (isTv) item { SettingRow("短视频底部进度条", if (vm.tvShortProgressHidden) "隐藏" else "显示") { vm.toggleTvShortProgressHidden() } }
     item { SettingRow("竖屏氛围光", if (s.oledPureBlack) "OLED 纯黑" else "柔光") { set { it.copy(oledPureBlack = !it.oledPureBlack) } } }
     item {
         SettingRow("短视频画面缩放", s.shortVideoScale.label) {
