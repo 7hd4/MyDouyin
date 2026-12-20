@@ -836,11 +836,14 @@ type app struct {
 	refreshOnEnter bool       // 进入时刷新 (#1154): see refreshesOnEnter
 	hubLast        hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
-	mouseGestures bool         // 鼠标手势 (#1130)
-	gesture       mouseGesture // the right button's press as it is drawn
+	mouseGestures                 bool         // 鼠标手势 (#1130)
+	mouseSideNavigation           bool         // 鼠标侧键作为浏览器前进 / 后退 (#1180)
+	mouseSideNavigationConfigured bool         // whether settings supplied the side-button value
+	gesture                       mouseGesture // the right button's press as it is drawn
 
 	mode                appMode
 	browser             browserWorkspace
+	classicForward      []browserTabForwardEntry // 经典单窗口的前进历史 (#1180)
 	modeMemory          map[appMode]modeMemory
 	reopeningPaused     bool
 	brandMenuOpen       bool
@@ -4395,6 +4398,7 @@ func (a *app) hold(s *slot) {
 
 // open preserves the current video while browsing a child page.
 func (a *app) open(p *page) {
+	a.clearNavigationForward()
 	a.mentionSeq++
 	a.keepLiveRoom() // gone to the room's author, a search, …: back, it stays
 	old := a.cur()

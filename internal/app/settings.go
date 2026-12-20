@@ -169,6 +169,7 @@ type settings struct {
 	Incognito             bool          `json:"incognito,omitempty"`             // 无痕模式: no watch record, and 观看记录 hides what it has (#1151)
 	RefreshOnEnter        bool          `json:"refreshOnEnter,omitempty"`        // 进入时刷新: 抖音, TikTok and 红果 load anew each time one is switched to (#1154)
 	MouseGestures         bool          `json:"mouseGestures,omitempty"`         // 鼠标手势: the right button held and dragged goes back, forward, to the top or refreshes (#1130)
+	MouseSideNavigation   *bool         `json:"mouseSideNavigation,omitempty"`   // 鼠标侧键作为浏览器前进 / 后退, absent means on (#1180)
 	WheelZoomStep         int           `json:"wheelZoomStep,omitempty"`         // its step in percent, 0 for 10
 	WheelZoomMin          int           `json:"wheelZoomMin,omitempty"`          // the least it zooms to in percent, 0 for 80
 	WheelZoomMax          int           `json:"wheelZoomMax,omitempty"`          // the most, 0 for 150
@@ -437,6 +438,7 @@ func (s settings) equal(other settings) bool {
 		s.Incognito == other.Incognito &&
 		s.RefreshOnEnter == other.RefreshOnEnter &&
 		s.MouseGestures == other.MouseGestures &&
+		eqBoolPtr(s.MouseSideNavigation, other.MouseSideNavigation, true) &&
 		pickPct(s.WheelZoomStep, wheelZoomSteps, wheelZoomStepDefault) == pickPct(other.WheelZoomStep, wheelZoomSteps, wheelZoomStepDefault) &&
 		pickPct(s.WheelZoomMin, wheelZoomMins, wheelZoomMinDefault) == pickPct(other.WheelZoomMin, wheelZoomMins, wheelZoomMinDefault) &&
 		pickPct(s.WheelZoomMax, wheelZoomMaxes, wheelZoomMaxDefault) == pickPct(other.WheelZoomMax, wheelZoomMaxes, wheelZoomMaxDefault) &&
@@ -962,6 +964,8 @@ func (a *app) loadSettings(file string) {
 	a.incognito = s.Incognito
 	a.refreshOnEnter = s.RefreshOnEnter
 	a.mouseGestures = s.MouseGestures
+	a.mouseSideNavigationConfigured = true
+	a.mouseSideNavigation = s.MouseSideNavigation == nil || *s.MouseSideNavigation
 	a.hub.SetPaused(a.incognito)
 	a.wheelZoomStep, a.wheelZoomMin, a.wheelZoomMax = s.WheelZoomStep, s.WheelZoomMin, s.WheelZoomMax
 	a.setUIFont(s.UIFont)
@@ -1247,6 +1251,7 @@ func (a *app) current() settings {
 		Incognito:             a.incognito,
 		RefreshOnEnter:        a.refreshOnEnter,
 		MouseGestures:         a.mouseGestures,
+		MouseSideNavigation:   onOff(a.sideNavigationEnabled(), (*bool)(nil), new(false)),
 		WheelZoomStep:         a.wheelZoomStep,
 		WheelZoomMin:          a.wheelZoomMin,
 		WheelZoomMax:          a.wheelZoomMax,
@@ -2977,6 +2982,14 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		})
 		s.row("启用鼠标手势", "按住右键拖动后松开：← 返回上一层，→ 前进 / 下一个，↑ 回到顶部 / 上一个，↓ 刷新；浏览器标签页里返回、前进、刷新作用于当前标签页。拖动不足 36 像素仍是普通右键单击，拖回起点或按 Esc 取消", func() {
 			ui.Switch(c.Key("mouseGestures"), &a.mouseGestures).Label(tl("鼠标手势开关"))
+		})
+		s.row("鼠标侧键作为浏览器前进 / 后退", "开启后鼠标后退键和前进键操作当前页面历史，经典单窗口与多标签页都支持；关闭后侧键交给系统或其它快捷键，不再由 MyDouyin 拦截", func() {
+			on := a.sideNavigationEnabled()
+			if ui.Switch(c.Key("mouseSideNavigation"), &on).Label(tl("鼠标侧键导航开关")).Changed() {
+				a.mouseSideNavigationConfigured = true
+				a.mouseSideNavigation = on
+				a.saveSettings()
+			}
 		})
 		s.row("播放画面鼠标中键（滚轮键）单击", "在播放画面上按一下滚轮键进入或退出全屏 / 网页全屏", func() {
 			s.pictureActionSeg("middleClickAction", "鼠标中键动作选择", "", a.middleClick, func(v pictureAction) { a.middleClick = v })

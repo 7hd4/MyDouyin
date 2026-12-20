@@ -1182,6 +1182,7 @@ func (a *app) browserTabGoBack() bool {
 	switch cur.mode {
 	case modeDouyin, modeTikTok:
 		if p := a.cur(); p != nil && p.grid && p.playing {
+			browserPushForward(cur, browserTabForwardEntry{shortPage: cloneShortHistoryPage(p, a.paused)})
 			a.back()
 			a.browserCaptureCurrentIntoTab(cur)
 			a.redraw()

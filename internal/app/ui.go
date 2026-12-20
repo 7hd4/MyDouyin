@@ -590,9 +590,19 @@ func (a *app) view(c *ui.Context) {
 	// Before the player's ?, which it takes while 界面快捷键提示 are on (#1004).
 	a.keyHintKeys(c, modalOpen || textFocused || c.FocusTakesText())
 	a.playerKeys(c, modalOpen || textFocused, false)
-	// A mouse's back button goes back, after the player's keys: bound to an
-	// action there (#331), the first shortcut registered takes it.
-	c.OnShortcut(0, ui.KeyBack, a.escape)
+	// Mouse side buttons use the same page history as the browser navigation
+	// controls when enabled. Keep Esc as the fallback when there is no page
+	// history, and leave the buttons unregistered when the setting is off.
+	if a.sideNavigationEnabled() {
+		c.OnShortcut(0, ui.KeyBack, func() {
+			if !a.navigationGoBack() {
+				a.escape()
+			}
+		})
+		c.OnShortcut(0, ui.KeyForward, func() {
+			a.navigationGoForward()
+		})
+	}
 	// F5 reloads MyBili's list showing (#351), after the player's keys so
 	// an action bound to F5 there keeps it.
 	if a.mode == modeBili && !modalOpen && !textFocused {
@@ -1544,7 +1554,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 					if mine {
 						a.backMine()
 					} else {
-						a.back()
+						a.navigationGoBack()
 					}
 				}
 			}
