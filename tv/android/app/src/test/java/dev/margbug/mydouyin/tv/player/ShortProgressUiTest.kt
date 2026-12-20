@@ -393,7 +393,7 @@ class ShortProgressUiTest {
 
         composeRule.runOnIdle { vm.playback.boost(true) }
         composeRule.onAllNodes(speedBadge).assertCountEquals(1)
-        composeRule.onNodeWithText("▶▶ 2× 倍速中").assertIsDisplayed()
+        composeRule.onNodeWithText("2× 倍速中").assertIsDisplayed()
 
         composeRule.runOnIdle { vm.playback.boost(false) }
         composeRule.onAllNodes(speedBadge).assertCountEquals(0)
@@ -729,7 +729,7 @@ class ShortProgressUiTest {
         composeRule.waitForIdle()
         assertEquals(ShortPhase.ACTION_DOCK, (vm.remote as? RemoteState.ShortFeed)?.phase)
         composeRule.onNodeWithText("进度 01:00 / 05:00").assertExists()
-        composeRule.onNode(hasText("» 快进 10s") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("快进 10s") and hasClickAction()).performClick()
         composeRule.waitForIdle()
 
         assertEquals(ShortPhase.ACTION_DOCK, (vm.remote as? RemoteState.ShortFeed)?.phase)
@@ -737,7 +737,7 @@ class ShortProgressUiTest {
         composeRule.onNodeWithText("01:10 / 05:00").assertExists()
         composeRule.onNodeWithText("进度 01:10 / 05:00").assertExists()
 
-        composeRule.onNode(hasText("« 快退 10s") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("快退 10s") and hasClickAction()).performClick()
         composeRule.waitForIdle()
 
         assertEquals(60_000L, fakePlayer.seeks.last())
@@ -761,7 +761,7 @@ class ShortProgressUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("02:30 / 10:00").assertExists()
-        composeRule.onNode(hasText("» 快进 10s") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("快进 10s") and hasClickAction()).performClick()
         composeRule.waitForIdle()
         assertEquals(160_000L, fakePlayer.seeks.last())
         composeRule.onNodeWithText("02:40 / 10:00").assertExists()
@@ -775,8 +775,8 @@ class ShortProgressUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("播放进度").assertDoesNotExist()
-        composeRule.onNode(hasText("» 快进 10s") and hasClickAction()).assertDoesNotExist()
-        composeRule.onNode(hasText("« 快退 10s") and hasClickAction()).assertDoesNotExist()
+        composeRule.onNode(hasText("快进 10s") and hasClickAction()).assertDoesNotExist()
+        composeRule.onNode(hasText("快退 10s") and hasClickAction()).assertDoesNotExist()
     }
 
     /** #1157: 清屏 on the TV short feed hides the bottom progress line with the rest; 显示信息 brings it back. */

@@ -77,6 +77,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.phone.LoadMoreNearEnd
 import dev.margbug.mydouyin.tv.ui.phone.PhoneContinueResumeStrip
 import dev.margbug.mydouyin.tv.ui.phone.PhoneDockBottomClearance
+import dev.margbug.mydouyin.tv.ui.theme.Glyph
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -175,7 +176,7 @@ internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab, ch
         PillButton(
             text = modeSearchButtonLabel(info),
             onClick = { vm.openModeSearch() },
-            leading = "⌕",
+            leading = Glyph.Search,
             onFocus = { if (it) vm.onNonCardContentFocused() },
         )
     }
@@ -238,7 +239,7 @@ private fun HeroHeader(card: MediaCard?, compact: Boolean = false) {
     Column(Modifier.fillMaxWidth().height(if (compact) 136.dp else 176.dp).padding(top = 4.dp, end = 280.dp), verticalArrangement = Arrangement.Bottom) {
         if (card == null) return@Column
         Text(card.title, style = MaterialTheme.typography.headlineMedium, color = TvColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val meta = listOf(card.score.takeIf { it.isNotEmpty() }?.let { "★ $it" }, card.badge, card.author, card.subtitle)
+        val meta = listOf(card.score.takeIf { it.isNotEmpty() }?.let { "评分 $it" }, card.badge, card.author, card.subtitle)
             .filter { !it.isNullOrEmpty() }.joinToString("  ·  ")
         if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
         if (card.progressSec > 0) {

@@ -1354,7 +1354,7 @@ class AppViewModel internal constructor(
     fun chooseInterfaceMode(mode: InterfaceMode) {
         // One press of the TV settings' 界面模式 goes from 自动适配 to 触屏模式: say where the remote turns it back (#1029).
         if (mode == InterfaceMode.TOUCH && interfaceMode != mode && detectIsTvDevice(getApplication<Application>())) {
-            showToast("已切换为触屏模式，可在「设置 → 界面模式」用遥控器选回 TV 遥控模式")
+            showToast("已切换为触屏模式，可在「设置 › 界面模式」用遥控器选回 TV 遥控模式")
         }
         modePreferences.edit().putString(PREF_INTERFACE_MODE, mode.id).apply()
         interfaceMode = mode
@@ -1964,10 +1964,10 @@ class AppViewModel internal constructor(
     private fun showError(e: Throwable, prefix: String = "") {
         val detail = (e as? CoreException)?.detail
         val hint = when (detail?.action) {
-            ErrorAction.LOGIN -> "（到 设置 → 平台与账号 扫码登录）"
+            ErrorAction.LOGIN -> "（到 设置 › 平台与账号 扫码登录）"
             ErrorAction.PROXY -> if (detail.code == "youtube_verification") "" else "（需要代理：手机扫码助手里填写）"
             ErrorAction.COMPANION -> if (detail.code == NEED_LOCAL_T3) "（需要桌面伴侣，或在设置开启本机解析 T3）" else "（需要桌面伴侣在线）"
-            else -> if (detail?.code == NEED_SOURCE) "（MyTV → 片源，或用手机扫码助手粘贴订阅）" else ""
+            else -> if (detail?.code == NEED_SOURCE) "（MyTV › 片源，或用手机扫码助手粘贴订阅）" else ""
         }
         showToast(prefix + (detail?.message ?: e.message ?: "出错了") + hint, ToastLevel.ERROR)
     }
@@ -4926,7 +4926,7 @@ class AppViewModel internal constructor(
             showToast("打不开系统权限页，正在尝试直接调用安装器…")
             installUpdate(force = true)
         } else {
-            showToast("请在系统设置 → 安全里允许 MyDouyin 安装未知应用")
+            showToast("请在系统设置 › 安全里允许 MyDouyin 安装未知应用")
         }
     }
 
@@ -5410,7 +5410,7 @@ class AppViewModel internal constructor(
         val p = pairing ?: return
         if (p.busy) return
         val code = when (d) {
-            "⌫" -> p.code.dropLast(1)
+            "删除" -> p.code.dropLast(1)
             else -> (p.code + d).take(6)
         }
         pairing = p.copy(code = code, error = "")

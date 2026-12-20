@@ -10,7 +10,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -258,8 +260,9 @@ class TvSingleModeSearchAndContextMenuTest {
         }
         pumpFrames()
 
-        // Right-side content header exposes dedicated single-mode search pill "搜索抖音".
-        composeRule.onNode(hasText("搜索抖音", substring = true) and hasClickAction()).assertExists().performClick()
+        // Right-side content header exposes dedicated single-mode search pill "搜索抖音". Its magnifier is
+        // drawn, so the label is the words alone, never a ⌕ that old TV fonts lack (#1200).
+        composeRule.onNode(hasText("搜索抖音") and hasClickAction() and isFocusable()).assertIsDisplayed().performClick()
         pumpFrames()
 
         assertEquals(Page.SEARCH, vm.page)
@@ -479,9 +482,9 @@ class TvSingleModeSearchAndContextMenuTest {
         }
         pumpFrames()
         assertEquals(ShortPhase.ACTION_DOCK, (vm.remote as? RemoteState.ShortFeed)?.phase)
-        composeRule.onNode(hasText("♥ 取消点赞") and hasClickAction()).assertExists()
-        composeRule.onNode(hasText("★ 收藏") and hasClickAction()).assertExists()
-        composeRule.onNode(hasText("👤 作者主页") and hasClickAction()).assertExists()
+        composeRule.onNode(hasText("取消点赞") and hasClickAction()).assertExists()
+        composeRule.onNode(hasText("收藏") and hasClickAction()).assertExists()
+        composeRule.onNode(hasText("作者主页") and hasClickAction()).assertExists()
         composeRule.onNode(hasText("弹幕：关") and hasClickAction()).assertExists()
         composeRule.onNode(hasText("定时") and hasClickAction()).assertExists()
         composeRule.onNode(hasText("切换平台") and hasClickAction()).assertExists()

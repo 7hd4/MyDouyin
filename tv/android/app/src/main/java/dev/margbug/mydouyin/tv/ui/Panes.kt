@@ -102,6 +102,7 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneLibraryScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSettingsScreen
 import dev.margbug.mydouyin.tv.ui.phone.TVBOX_DISK_TAB_SETTING
+import dev.margbug.mydouyin.tv.ui.theme.Glyph
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -152,7 +153,7 @@ fun SearchPane(vm: AppViewModel) {
                 PillButton(
                     "返回${lockedInfo.label}",
                     { vm.exitModeSearch() },
-                    leading = "‹",
+                    leading = Glyph.Back,
                     onFocus = { if (it) vm.onNonCardContentFocused() },
                 )
             }
@@ -172,13 +173,13 @@ fun SearchPane(vm: AppViewModel) {
                 )
                 if (s.layout == KeyboardLayout.T9) T9Keypad(vm, s.picking, firstKeyFocus) else LetterKeypad(vm, firstKeyFocus)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton("⌫", vm::backspace, onFocus = { if (it) vm.onNonCardContentFocused() })
+                    PillButton("删除", vm::backspace, leading = Glyph.Backspace, onFocus = { if (it) vm.onNonCardContentFocused() })
                     PillButton("清空", vm::clearInput, onFocus = { if (it) vm.onNonCardContentFocused() })
                     PillButton(if (s.layout == KeyboardLayout.T9) "A–Z" else "T9", vm::toggleKeyboard, onFocus = { if (it) vm.onNonCardContentFocused() })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton("搜索", { vm.submitSearch(s.text) }, selected = true, onFocus = { if (it) vm.onNonCardContentFocused() })
-                    PillButton("手机输入", vm::openPhoneRemote, leading = "📱", onFocus = { if (it) vm.onNonCardContentFocused() })
+                    PillButton("手机输入", vm::openPhoneRemote, leading = Glyph.Phone, onFocus = { if (it) vm.onNonCardContentFocused() })
                 }
             }
             val candidates = s.candidates()
@@ -194,7 +195,7 @@ fun SearchPane(vm: AppViewModel) {
                         word,
                         { vm.submitSearch(word) },
                         Modifier.fillMaxWidth(),
-                        leading = if (recent) "↺" else if (word in s.suggest.hot) "🔥" else null,
+                        leading = if (recent) Glyph.History else if (word in s.suggest.hot) Glyph.Hot else null,
                         onFocus = { if (it) vm.onNonCardContentFocused() },
                     )
                 }
@@ -643,7 +644,7 @@ private fun TouchSearchPane(vm: AppViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (lockedInfo != null && !LocalCompactTouch.current) {
-                PillButton("返回", { vm.exitModeSearch() }, leading = "‹")
+                PillButton("返回", { vm.exitModeSearch() }, leading = Glyph.Back)
             }
             BasicTextField(
                 value = state.text,
@@ -1550,7 +1551,7 @@ fun CompanionPane(vm: AppViewModel) {
                     vm.discoverCompanions()
                 },
                 modifier = if (isTv) Modifier.focusRequester(discoverFocus) else Modifier,
-                leading = "⌕",
+                leading = Glyph.Search,
             )
             PillButton(
                 "手动输入地址",
@@ -1746,7 +1747,7 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
         }
         if (p.error.isNotEmpty()) Text(p.error, color = TvColors.danger, style = MaterialTheme.typography.bodySmall)
         if (p.busy) Text("正在配对…", color = TvColors.textDim, style = MaterialTheme.typography.bodySmall)
-        listOf(listOf("1", "2", "3", "4", "5"), listOf("6", "7", "8", "9", "0", "⌫")).forEach { row ->
+        listOf(listOf("1", "2", "3", "4", "5"), listOf("6", "7", "8", "9", "0", "删除")).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { d ->
                     PillButton(
