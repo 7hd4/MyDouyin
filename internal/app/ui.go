@@ -594,15 +594,27 @@ func (a *app) view(c *ui.Context) {
 	// Mouse side buttons use the same page history as the browser navigation
 	// controls when enabled. Keep Esc as the fallback when there is no page
 	// history, and leave the buttons unregistered when the setting is off.
+	// 页面后退 / 页面前进 take them from the keyboard too (#1221).
+	goBack := func() {
+		if !a.navigationGoBack() {
+			a.escape()
+		}
+	}
+	goForward := func() { a.navigationGoForward() }
 	if a.sideNavigationEnabled() {
-		c.OnShortcut(0, ui.KeyBack, func() {
-			if !a.navigationGoBack() {
-				a.escape()
+		c.OnShortcut(0, ui.KeyBack, goBack)
+		c.OnShortcut(0, ui.KeyForward, goForward)
+	}
+	if !modalOpen && !textFocused {
+		for id, run := range map[keyActionID]func(){actNavBack: goBack, actNavForward: goForward} {
+			for _, k := range a.bound(id).combos {
+				c.OnShortcut(k.mods, k.key, func() {
+					if !c.ShortcutRepeated() {
+						run()
+					}
+				})
 			}
-		})
-		c.OnShortcut(0, ui.KeyForward, func() {
-			a.navigationGoForward()
-		})
+		}
 	}
 	// F5 reloads MyBili's list showing (#351), after the player's keys so
 	// an action bound to F5 there keeps it.

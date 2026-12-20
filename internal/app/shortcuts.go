@@ -143,6 +143,8 @@ const (
 	actBoostHold
 	actPanelTabNext
 	actPanelTabPrev
+	actNavBack
+	actNavForward
 	actCount
 	actNone keyActionID = -1
 )
@@ -162,9 +164,9 @@ func key1(k ui.Key) []keyCombo { return []keyCombo{{0, k}} }
 
 func biliDefaultBackKeys() []keyCombo {
 	if runtime.GOOS == "darwin" {
-		return []keyCombo{{ui.Cmd, ui.KeyBracketLeft}, {ui.Alt, ui.KeyLeft}, {0, ui.KeyBackspace}}
+		return []keyCombo{{ui.Cmd, ui.KeyBracketLeft}, {0, ui.KeyBackspace}}
 	}
-	return []keyCombo{{ui.Alt, ui.KeyLeft}, {0, ui.KeyBackspace}}
+	return []keyCombo{{0, ui.KeyBackspace}} // Alt+← is 页面后退's, which goes back here too (#1221)
 }
 
 var keyActions = [actCount]keyAction{
@@ -339,6 +341,10 @@ var keyActions = [actCount]keyAction{
 	// #1047: panelTabKeys takes them, where a side panel shows its tabs.
 	actPanelTabNext: {"panelTabNext", scopeWindow, "右侧面板切换下一标签页", []keyCombo{{ui.Ctrl, ui.KeyTab}}, nil},
 	actPanelTabPrev: {"panelTabPrev", scopeWindow, "右侧面板切换上一标签页", []keyCombo{{ui.Ctrl | ui.Shift, ui.KeyTab}}, nil},
+	// #1221: the mouse's side buttons' history from the keyboard, for a mouse
+	// whose driver gives those buttons other work; the view registers them.
+	actNavBack:    {"navBack", scopeWindow, "页面后退（同鼠标后退侧键）", []keyCombo{{ui.Alt, ui.KeyLeft}}, nil},
+	actNavForward: {"navForward", scopeWindow, "页面前进（同鼠标前进侧键）", []keyCombo{{ui.Alt, ui.KeyRight}}, nil},
 }
 
 // fixedKey is a key 快捷键 lists that cannot be bound elsewhere: one view
@@ -401,7 +407,7 @@ var keyGroups = []struct {
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
-	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actPanelTabNext, actPanelTabPrev, actAppMute, actBoss, actStealth, actGlobalPlay, actGlobalMute}},
+	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actNavBack, actNavForward, actPanelTabNext, actPanelTabPrev, actAppMute, actBoss, actStealth, actGlobalPlay, actGlobalMute}},
 	{"浏览器标签页", []fixedKey{
 		{onOff(runtime.GOOS == "darwin", "⌘⇧B", "Ctrl + Shift + B"), "开启 / 退出浏览器标签页模式"},
 		{onOff(runtime.GOOS == "darwin", "⌘T", "Ctrl + T"), "新建标签页"},
@@ -611,7 +617,7 @@ func resolveKeys(overrides map[string]string) (b keyBindings) {
 		actBiliLater, actBiliFollow, actBiliPrev, actBiliNext, actBiliBack,
 		actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage,
 		actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind, actFQComments, actFQParaBubbles,
-		actVideoMute,
+		actVideoMute, actNavBack, actNavForward,
 	} {
 		act := keyActions[id]
 		if _, configured := overrides[act.id]; !configured {
