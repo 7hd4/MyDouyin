@@ -1,0 +1,975 @@
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	_ "image/png"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const insShortcodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+func insShortcodeToPK(code string) string {
+	id := big.NewInt(0)
+	sixtyFour := big.NewInt(64)
+	for i := 0; i < len(code); i++ {
+		idx := strings.IndexByte(insShortcodeAlphabet, code[i])
+		if idx < 0 {
+			return ""
+		}
+		id.Mul(id, sixtyFour)
+		id.Add(id, big.NewInt(int64(idx)))
+	}
+	return id.String()
+}
+
+type insRecordedReq struct {
+	Method    string
+	Path      string
+	CSRFToken string
+	AppID     string
+	Body      string
+}
+
+type insFixtureState struct {
+	mu           sync.Mutex
+	reqs         []insRecordedReq
+	requireAuth  bool
+	gqlFailCodes map[string]bool
+}
+
+func (s *insFixtureState) record(r *http.Request, body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reqs = append(s.reqs, insRecordedReq{
+		Method:    r.Method,
+		Path:      r.URL.Path,
+		CSRFToken: r.Header.Get("X-CSRFToken"),
+		AppID:     r.Header.Get("X-IG-App-ID"),
+		Body:      body,
+	})
+}
+
+func (s *insFixtureState) findReq(method, path string) (insRecordedReq, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.reqs {
+		if r.Method == method && r.Path == path {
+			return r, true
+		}
+	}
+	return insRecordedReq{}, false
+}
+
+func newInsFixtureServer(t *testing.T, state *insFixtureState) *httptest.Server {
+	t.Helper()
+	if state == nil {
+		state = &insFixtureState{}
+	}
+
+	const (
+		carouselCode = "DC1carousel"
+		reelCode     = "DC2reelVid1"
+		gqlOnlyCode  = "DC3gqlOnly1"
+		embedCode    = "DC4embedOn1"
+		savedCode    = "DC5savedIt1"
+		followCode   = "DC6followT1"
+		authorPK     = "1001"
+	)
+	carouselPK := insShortcodeToPK(carouselCode)
+	reelPK := insShortcodeToPK(reelCode)
+	savedPK := insShortcodeToPK(savedCode)
+	followPK := insShortcodeToPK(followCode)
+
+	carouselRestMedia := map[string]any{
+		"pk":               carouselPK,
+		"code":             carouselCode,
+		"media_type":       8,
+		"taken_at":         1797400000,
+		"like_count":       4210,
+		"comment_count":    88,
+		"has_liked":        false,
+		"has_viewer_saved": false,
+		"caption":          map[string]any{"text": "Sunset over the Alps #photography #travel @natgeo"},
+		"location":         map[string]any{"name": "Zermatt, Switzerland"},
+		"user": map[string]any{
+			"pk":              authorPK,
+			"username":        "natgeo",
+			"full_name":       "National Geographic",
+			"profile_pic_url": "https://scontent.cdninstagram.com/avatar/natgeo.jpg",
+		},
+		"image_versions2": map[string]any{
+			"candidates": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/p/carousel-cover.jpg", "width": 1080, "height": 1350},
+			},
+		},
+		"carousel_media": []map[string]any{
+			{
+				"media_type": 1,
+				"image_versions2": map[string]any{
+					"candidates": []map[string]any{
+						{"url": "https://scontent.cdninstagram.com/p/carousel-1-low.jpg", "width": 640, "height": 800},
+						{"url": "https://scontent.cdninstagram.com/p/carousel-1-hd.jpg", "width": 1080, "height": 1350},
+					},
+				},
+			},
+			{
+				"media_type": 1,
+				"image_versions2": map[string]any{
+					"candidates": []map[string]any{
+						{"url": "https://scontent.cdninstagram.com/p/carousel-2-hd.jpg", "width": 1080, "height": 1350},
+					},
+				},
+			},
+		},
+	}
+
+	reelRestMedia := map[string]any{
+		"pk":               reelPK,
+		"code":             reelCode,
+		"media_type":       2,
+		"taken_at":         1797450000,
+		"like_count":       98200,
+		"comment_count":    340,
+		"video_duration":   28.5,
+		"caption":          map[string]any{"text": "Aurora timelapse reel #nature"},
+		"user": map[string]any{
+			"pk":              authorPK,
+			"username":        "natgeo",
+			"full_name":       "National Geographic",
+			"profile_pic_url": "https://scontent.cdninstagram.com/avatar/natgeo.jpg",
+		},
+		"image_versions2": map[string]any{
+			"candidates": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/p/reel-cover.jpg", "width": 1080, "height": 1920},
+			},
+		},
+		"video_versions": []map[string]any{
+			{"url": "https://scontent.cdninstagram.com/v/reel-720.mp4", "width": 720, "height": 1280},
+			{"url": "https://scontent.cdninstagram.com/v/reel-1080-main.mp4", "width": 1080, "height": 1920},
+			{"url": "https://scontent.cdninstagram.com/v/reel-1080-backup.mp4", "width": 1080, "height": 1920},
+		},
+	}
+
+	savedRestMedia := map[string]any{
+		"pk":               savedPK,
+		"code":             savedCode,
+		"media_type":       1,
+		"like_count":       512,
+		"has_viewer_saved": true,
+		"caption":          map[string]any{"text": "Saved photo note"},
+		"user": map[string]any{
+			"pk":       "2002",
+			"username": "nasa",
+			"full_name": "NASA",
+		},
+		"image_versions2": map[string]any{
+			"candidates": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/p/saved-1.jpg", "width": 1080, "height": 1080},
+			},
+		},
+	}
+
+	followRestMedia := map[string]any{
+		"pk":         followPK,
+		"code":       followCode,
+		"media_type": 1,
+		"like_count": 777,
+		"caption":    map[string]any{"text": "Following timeline post"},
+		"user": map[string]any{
+			"pk":       authorPK,
+			"username": "natgeo",
+			"full_name": "National Geographic",
+		},
+		"image_versions2": map[string]any{
+			"candidates": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/p/follow-1.jpg", "width": 1080, "height": 1080},
+			},
+		},
+	}
+
+	gqlCarouselNode := map[string]any{
+		"__typename": "GraphSidecar",
+		"id":         carouselPK,
+		"shortcode":  carouselCode,
+		"dimensions": map[string]any{"width": 1080, "height": 1350},
+		"display_url": "https://scontent.cdninstagram.com/p/carousel-cover.jpg",
+		"edge_media_to_caption": map[string]any{
+			"edges": []map[string]any{
+				{"node": map[string]any{"text": "Sunset over the Alps #photography #travel @natgeo"}},
+			},
+		},
+		"edge_media_preview_like": map[string]any{"count": 4210},
+		"edge_media_to_parent_comment": map[string]any{
+			"count": 88,
+			"edges": []map[string]any{
+				{
+					"node": map[string]any{
+						"id":         "gql_c1",
+						"text":       "Guest fallback comment",
+						"created_at": 1797400100,
+						"owner": map[string]any{
+							"id":              "3003",
+							"username":        "traveler",
+							"profile_pic_url": "https://scontent.cdninstagram.com/avatar/traveler.jpg",
+						},
+					},
+				},
+			},
+		},
+		"owner": map[string]any{
+			"id":              authorPK,
+			"username":        "natgeo",
+			"full_name":       "National Geographic",
+			"profile_pic_url": "https://scontent.cdninstagram.com/avatar/natgeo.jpg",
+		},
+		"edge_sidecar_to_children": map[string]any{
+			"edges": []map[string]any{
+				{
+					"node": map[string]any{
+						"__typename":  "GraphImage",
+						"display_url": "https://scontent.cdninstagram.com/p/carousel-1-hd.jpg",
+						"dimensions":  map[string]any{"width": 1080, "height": 1350},
+					},
+				},
+				{
+					"node": map[string]any{
+						"__typename":  "GraphImage",
+						"display_url": "https://scontent.cdninstagram.com/p/carousel-2-hd.jpg",
+						"dimensions":  map[string]any{"width": 1080, "height": 1350},
+					},
+				},
+			},
+		},
+	}
+
+	gqlReelNode := map[string]any{
+		"__typename":     "GraphVideo",
+		"id":             reelPK,
+		"shortcode":      reelCode,
+		"is_video":       true,
+		"video_duration": 28.5,
+		"dimensions":     map[string]any{"width": 1080, "height": 1920},
+		"display_url":    "https://scontent.cdninstagram.com/p/reel-cover.jpg",
+		"video_versions": []map[string]any{
+			{"url": "https://scontent.cdninstagram.com/v/reel-720.mp4", "width": 720, "height": 1280},
+			{"url": "https://scontent.cdninstagram.com/v/reel-1080-main.mp4", "width": 1080, "height": 1920},
+			{"url": "https://scontent.cdninstagram.com/v/reel-1080-backup.mp4", "width": 1080, "height": 1920},
+		},
+		"edge_media_to_caption": map[string]any{
+			"edges": []map[string]any{
+				{"node": map[string]any{"text": "Aurora timelapse reel #nature"}},
+			},
+		},
+		"edge_media_preview_like": map[string]any{"count": 98200},
+		"owner": map[string]any{
+			"id":              authorPK,
+			"username":        "natgeo",
+			"full_name":       "National Geographic",
+			"profile_pic_url": "https://scontent.cdninstagram.com/avatar/natgeo.jpg",
+		},
+	}
+
+	gqlOnlyNode := map[string]any{
+		"__typename":  "GraphImage",
+		"id":          insShortcodeToPK(gqlOnlyCode),
+		"shortcode":   gqlOnlyCode,
+		"dimensions":  map[string]any{"width": 1080, "height": 1080},
+		"display_url": "https://scontent.cdninstagram.com/p/gql-only.jpg",
+		"edge_media_to_caption": map[string]any{
+			"edges": []map[string]any{
+				{"node": map[string]any{"text": "GraphQL guest fallback photo"}},
+			},
+		},
+		"edge_media_preview_like": map[string]any{"count": 321},
+		"edge_media_to_parent_comment": map[string]any{
+			"count": 1,
+			"edges": []map[string]any{
+				{
+					"node": map[string]any{
+						"id":         "gql_only_c1",
+						"text":       "Nice shot via GraphQL",
+						"created_at": 1797400200,
+						"owner":      map[string]any{"id": "4004", "username": "viewer"},
+					},
+				},
+			},
+		},
+		"owner": map[string]any{
+			"id":        authorPK,
+			"username":  "natgeo",
+			"full_name": "National Geographic",
+		},
+	}
+
+	hasSession := func(r *http.Request) bool {
+		c, err := r.Cookie("sessionid")
+		return err == nil && strings.TrimSpace(c.Value) != ""
+	}
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var bodyBuf bytes.Buffer
+		_, _ = bodyBuf.ReadFrom(r.Body)
+		state.record(r, bodyBuf.String())
+
+		path := r.URL.Path
+		signedIn := hasSession(r)
+
+		switch {
+		case path == "/api/v1/users/web_profile_info/":
+			username := r.URL.Query().Get("username")
+			if username == "" {
+				username = "natgeo"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"user": map[string]any{
+						"id":                 authorPK,
+						"username":           username,
+						"full_name":          "National Geographic",
+						"biography":          "Stories from around the globe.",
+						"profile_pic_url_hd": "https://scontent.cdninstagram.com/avatar/natgeo-hd.jpg",
+						"edge_follow":        map[string]any{"count": 165},
+						"edge_followed_by":   map[string]any{"count": 280000000},
+						"followed_by_viewer": signedIn,
+						"edge_owner_to_timeline_media": map[string]any{
+							"page_info": map[string]any{"has_next_page": false, "end_cursor": ""},
+							"edges": []map[string]any{
+								{"node": gqlCarouselNode},
+								{"node": gqlReelNode},
+							},
+						},
+					},
+				},
+			})
+
+		case path == "/api/v1/accounts/current_user/":
+			if !signedIn {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("x-ig-set-www-claim", "hmac.AR_TEST_CLAIM")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user": map[string]any{
+					"pk":        "9001",
+					"username":  "ig_tester",
+					"full_name": "IG Tester",
+				},
+			})
+
+		case path == "/api/v1/discover/web/explore_grid/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sectional_items": []map[string]any{
+					{
+						"layout_content": map[string]any{
+							"medias": []map[string]any{
+								{"media": carouselRestMedia},
+								{"media": reelRestMedia},
+							},
+						},
+					},
+				},
+				"more_available": false,
+			})
+
+		case path == "/api/v1/feed/timeline/":
+			if !signedIn {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"feed_items": []map[string]any{
+					{"media_or_ad": followRestMedia},
+				},
+				"more_available": false,
+			})
+
+		case path == "/api/v1/clips/home/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"media": reelRestMedia},
+				},
+				"paging_info": map[string]any{"more_available": false},
+			})
+
+		case path == "/api/v1/feed/saved/posts/":
+			if !signedIn {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"media": savedRestMedia},
+				},
+				"more_available": false,
+			})
+
+		case path == "/api/v1/feed/user/natgeo/username/" || path == "/api/v1/feed/user/"+authorPK+"/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items":          []map[string]any{carouselRestMedia, reelRestMedia},
+				"more_available": false,
+			})
+
+		case path == "/api/v1/media/"+carouselPK+"/info/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{carouselRestMedia}})
+
+		case path == "/api/v1/media/"+reelPK+"/info/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{reelRestMedia}})
+
+		case path == "/graphql/query":
+			var vars struct {
+				Shortcode string `json:"shortcode"`
+			}
+			_ = json.Unmarshal([]byte(r.URL.Query().Get("variables")), &vars)
+			state.mu.Lock()
+			failGQL := state.gqlFailCodes[vars.Shortcode]
+			state.mu.Unlock()
+			if failGQL || vars.Shortcode == embedCode {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			var node any
+			switch vars.Shortcode {
+			case carouselCode:
+				node = gqlCarouselNode
+			case reelCode:
+				node = gqlReelNode
+			case gqlOnlyCode:
+				node = gqlOnlyNode
+			default:
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"xdt_shortcode_media": node},
+			})
+
+		case path == "/p/"+embedCode+"/embed/captioned/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><html><body>
+				<a class="UsernameText">embed_author</a>
+				<img class="EmbeddedMediaImage" src="https://scontent.cdninstagram.com/p/embed-photo.jpg" />
+				<div class="Caption">Embed fallback caption #alps</div>
+			</body></html>`))
+
+		case path == "/api/v1/media/"+carouselPK+"/comments/" || path == "/api/v1/media/"+gqlOnlyCode+"/comments/":
+			if !signedIn {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"comments": []map[string]any{
+					{
+						"pk":                  "cm_root_1",
+						"text":                "Stunning view! @natgeo",
+						"created_at_utc":      1797401000,
+						"comment_like_count":  15,
+						"child_comment_count": 2,
+						"user": map[string]any{
+							"pk":              "5001",
+							"username":        "alice",
+							"full_name":       "Alice",
+							"profile_pic_url": "https://scontent.cdninstagram.com/avatar/alice.jpg",
+						},
+					},
+				},
+				"next_min_id":       "next_cm_cursor",
+				"has_more_comments": true,
+			})
+
+		case path == "/api/v1/media/"+carouselPK+"/comments/cm_root_1/child_comments/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"child_comments": []map[string]any{
+					{
+						"pk":                 "cm_child_1",
+						"text":               "Totally agree!",
+						"created_at_utc":     1797402000,
+						"comment_like_count": 3,
+						"user": map[string]any{
+							"pk":        "5002",
+							"username":  "bob",
+							"full_name": "Bob",
+						},
+					},
+				},
+				"has_more_tail_child_comments": false,
+			})
+
+		case path == "/api/v1/web/comments/"+carouselPK+"/add/":
+			if !signedIn {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"comment": map[string]any{
+					"pk":             "cm_new_99",
+					"text":           "Posted from MyIns",
+					"created_at_utc": 1797403000,
+					"user": map[string]any{
+						"pk":        "9001",
+						"username":  "ig_tester",
+						"full_name": "IG Tester",
+					},
+				},
+			})
+
+		case path == "/api/v1/web/likes/"+carouselPK+"/like/" ||
+			path == "/api/v1/web/likes/"+carouselPK+"/unlike/" ||
+			path == "/api/v1/web/save/"+carouselPK+"/save/" ||
+			path == "/api/v1/web/save/"+carouselPK+"/unsave/" ||
+			path == "/api/v1/friendships/create/"+authorPK+"/" ||
+			path == "/api/v1/friendships/destroy/"+authorPK+"/":
+			if !signedIn {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+
+		case path == "/api/v1/web/search/topsearch/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"users":    []map[string]any{{"user": map[string]any{"username": "natgeo", "full_name": "National Geographic"}}},
+				"hashtags": []map[string]any{{"hashtag": map[string]any{"name": "photography", "search_result_subtitle": "1B posts"}}},
+			})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func installInsPlugin(t *testing.T) (*Registry, Bundle) {
+	t.Helper()
+	reg, err := NewRegistry(RegistryOptions{
+		PluginsDir: filepath.Join(t.TempDir(), "plugins"),
+		ProfileDir: filepath.Join(t.TempDir(), "profile"),
+	})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	bundle, ok := BuiltinBundle("ins")
+	if !ok {
+		reg.Close()
+		t.Fatal("BuiltinBundle(ins) returned false")
+	}
+	if _, preMounted := reg.Manifest("ins"); preMounted {
+		reg.Close()
+		t.Fatal("ins must not be pre-mounted before reg.Install")
+	}
+	if _, err := reg.Install(bundle); err != nil {
+		reg.Close()
+		t.Fatalf("Install(ins): %v", err)
+	}
+	return reg, bundle
+}
+
+func TestInsPluginSeedManifestAndMatchOpen(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	var foundSeed *MarketItem
+	for _, it := range SeedMarketItems() {
+		if it.ID == "ins" {
+			cp := it
+			foundSeed = &cp
+			break
+		}
+	}
+	if foundSeed == nil {
+		t.Fatal("SeedMarketItems missing official ins plugin")
+	}
+	if foundSeed.Name != "MyIns" || foundSeed.Label != "Instagram" || foundSeed.Group != GroupVideoCommunity || !foundSeed.Official {
+		t.Fatalf("unexpected ins SeedMarketItem: %+v", *foundSeed)
+	}
+	if len(foundSeed.IconPNG) == 0 {
+		t.Fatal("ins SeedMarketItem IconPNG is empty")
+	}
+	img, _, err := image.Decode(bytes.NewReader(foundSeed.IconPNG))
+	if err != nil {
+		t.Fatalf("ins icon PNG failed to decode: %v", err)
+	}
+	if img.Bounds().Dx() != 128 || img.Bounds().Dy() != 128 {
+		t.Fatalf("ins icon size = %dx%d, want 128x128", img.Bounds().Dx(), img.Bounds().Dy())
+	}
+
+	reg, bundle := installInsPlugin(t)
+	defer reg.Close()
+
+	for _, wantFile := range []string{"plugin.ts", "api.ts", "icon.svg", "icon.png"} {
+		if _, ok := bundle.Files[wantFile]; !ok {
+			t.Fatalf("ins bundle missing %s", wantFile)
+		}
+	}
+
+	m, ok := reg.Manifest("ins")
+	if !ok {
+		t.Fatal("ins manifest missing after install")
+	}
+	if m.IsAudio() {
+		t.Fatal("ins manifest must not be audio")
+	}
+	if m.Layout != LayoutWaterfall {
+		t.Fatalf("ins Layout = %q, want %q", m.Layout, LayoutWaterfall)
+	}
+	if m.EffectiveGroup() != GroupVideoCommunity {
+		t.Fatalf("ins Group = %q, want %q", m.EffectiveGroup(), GroupVideoCommunity)
+	}
+	if m.HasCapability(CapWebLogin) {
+		t.Fatal("ins must not declare web_login capability")
+	}
+
+	openCases := []struct {
+		input      string
+		wantItemID string
+		wantOK     bool
+	}{
+		{"https://www.instagram.com/p/DC1a2b3c4d5/?igsh=xyz", "DC1a2b3c4d5", true},
+		{"https://www.instagram.com/p/09_abcDEF12/", "09_abcDEF12", true},
+		{"https://www.instagram.com/reel/DC1a2b3c4d5/", "DC1a2b3c4d5", true},
+		{"https://www.instagram.com/natgeo/p/DC1a2b3c4d5/", "DC1a2b3c4d5", true},
+		{"https://instagr.am/p/DC1a2b3c4d5/", "DC1a2b3c4d5", true},
+		{"https://www.instagram.com/natgeo/", "", false},
+	}
+	for _, tc := range openCases {
+		gotID, _, _, gotOK := m.MatchOpen(tc.input)
+		if gotOK != tc.wantOK || gotID != tc.wantItemID {
+			t.Errorf("MatchOpen(%q) = (itemID=%q, ok=%v), want (itemID=%q, ok=%v)",
+				tc.input, gotID, gotOK, tc.wantItemID, tc.wantOK)
+		}
+	}
+}
+
+func TestInsPluginVerifyAndEndToEndContract(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	state := &insFixtureState{}
+	srv := newInsFixtureServer(t, state)
+	defer srv.Close()
+
+	reg, _ := installInsPlugin(t)
+	defer reg.Close()
+
+	inst, err := reg.NewInstance("ins", RuntimeConfig{
+		BaseURL:    srv.URL,
+		ProfileDir: t.TempDir(),
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewInstance(ins): %v", err)
+	}
+	defer inst.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	rep := Verify(ctx, inst, true)
+	if !rep.OK {
+		t.Fatalf("Verify(ins) failed: %+v", rep)
+	}
+
+	guestChs, err := inst.Channels(ctx)
+	if err != nil {
+		t.Fatalf("guest Channels: %v", err)
+	}
+	var sawExplore, sawVideo, sawMe bool
+	for _, ch := range guestChs {
+		switch ch.ID {
+		case "explore":
+			sawExplore = true
+		case "video":
+			sawVideo = true
+		case "me":
+			sawMe = true
+		}
+	}
+	if !sawExplore || !sawVideo || sawMe {
+		t.Fatalf("unexpected guest channels: %+v", guestChs)
+	}
+
+	expPage, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "explore",
+		Filters: map[string]string{"category": "recommend"},
+		Page:    1,
+		Limit:   12,
+	})
+	if err != nil || len(expPage.Cards) < 2 {
+		t.Fatalf("guest explore BrowseCatalog = %d cards, err=%v", len(expPage.Cards), err)
+	}
+
+	reelsPage, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "video", Page: 1, Limit: 12})
+	if err != nil || len(reelsPage.Cards) == 0 {
+		t.Fatalf("guest video BrowseCatalog = %+v, err=%v", reelsPage.Cards, err)
+	}
+	for _, c := range reelsPage.Cards {
+		if !c.Playable {
+			t.Fatalf("Reels card %q is not playable", c.ID)
+		}
+	}
+
+	atPage, err := inst.BrowseCatalog(ctx, BrowseQuery{Query: "@natgeo", Page: 1, Limit: 12})
+	if err != nil || len(atPage.Cards) == 0 {
+		t.Fatalf("guest @natgeo BrowseCatalog = %+v, err=%v", atPage.Cards, err)
+	}
+
+	if _, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "explore",
+		Filters: map[string]string{"category": "following"},
+		Page:    1,
+	}); err == nil {
+		t.Fatal("guest following feed should fail with login prompt")
+	}
+
+	carDet, err := inst.Detail(ctx, "ins:DC1carousel")
+	if err != nil {
+		t.Fatalf("Detail(carousel): %v", err)
+	}
+	if carDet.Card.ContentKind != ContentKindGallery {
+		t.Fatalf("carousel ContentKind = %q, want %q", carDet.Card.ContentKind, ContentKindGallery)
+	}
+	if len(carDet.Images) < 2 {
+		t.Fatalf("carousel images = %d, want >= 2", len(carDet.Images))
+	}
+	if carDet.Social == nil || carDet.Social.AuthorName != "National Geographic" || carDet.Social.Likes != 4210 {
+		t.Fatalf("carousel Social = %+v", carDet.Social)
+	}
+
+	reelDet, err := inst.Detail(ctx, "ins:DC2reelVid1")
+	if err != nil {
+		t.Fatalf("Detail(reel): %v", err)
+	}
+	if !reelDet.Card.Playable {
+		t.Fatalf("reel Detail Card.Playable = false")
+	}
+	eps, err := inst.AllEpisodes(ctx, "ins:DC2reelVid1")
+	if err != nil || len(eps) != 1 {
+		t.Fatalf("AllEpisodes(reel) = %+v, err=%v", eps, err)
+	}
+	stream, err := inst.ResolvePlayable(ctx, eps[0].Token, "")
+	if err != nil {
+		t.Fatalf("ResolvePlayable(reel): %v", err)
+	}
+	if stream.URLKind != "mp4" || stream.Headers["Referer"] != "https://www.instagram.com/" {
+		t.Fatalf("unexpected Reel stream metadata: urlKind=%q headers=%+v", stream.URLKind, stream.Headers)
+	}
+	var saw1080, saw720, sawBackup bool
+	for _, ln := range stream.Lines {
+		if ln.Quality == "1080p" {
+			saw1080 = true
+			if len(ln.BackupURLs) > 0 {
+				sawBackup = true
+			}
+		}
+		if ln.Quality == "720p" {
+			saw720 = true
+		}
+	}
+	if !saw1080 || !saw720 || !sawBackup {
+		t.Fatalf("expected 1080p (with backup) and 720p lines, got %+v", stream.Lines)
+	}
+	if !strings.Contains(stream.StreamURL, "1080") {
+		t.Fatalf("default stream should pick highest quality (1080p), got %q", stream.StreamURL)
+	}
+
+	gqlDet, err := inst.Detail(ctx, "DC3gqlOnly1")
+	if err != nil {
+		t.Fatalf("Detail(gql fallback): %v", err)
+	}
+	if len(gqlDet.Images) != 1 || gqlDet.Images[0].URL != "https://scontent.cdninstagram.com/p/gql-only.jpg" {
+		t.Fatalf("unexpected gql fallback detail: %+v", gqlDet)
+	}
+	cmInst, ok := inst.(Commenter)
+	if !ok {
+		t.Fatal("ins instance does not implement Commenter")
+	}
+	gqlComments, err := cmInst.Comments(ctx, "ins:DC3gqlOnly1", "", "", "")
+	if err != nil || len(gqlComments.Comments) != 1 || gqlComments.Comments[0].Text != "Nice shot via GraphQL" {
+		t.Fatalf("guest GraphQL comment fallback = %+v, err=%v", gqlComments, err)
+	}
+
+	embedDet, err := inst.Detail(ctx, "DC4embedOn1")
+	if err != nil {
+		t.Fatalf("Detail(embed fallback): %v", err)
+	}
+	if len(embedDet.Images) != 1 || embedDet.Images[0].URL != "https://scontent.cdninstagram.com/p/embed-photo.jpg" {
+		t.Fatalf("unexpected embed fallback detail: %+v", embedDet)
+	}
+
+	if err := inst.ImportCookie("csrftoken=only_csrf; ds_user_id=9001"); err == nil {
+		t.Fatal("ImportCookie without sessionid should return error")
+	}
+
+	curlCookie := `curl 'https://www.instagram.com/api/v1/feed/timeline/' -H 'Cookie: sessionid=sess_curl_1; csrftoken=csrf_curl_1; ds_user_id=9001'`
+	if err := inst.ImportCookie(curlCookie); err != nil {
+		t.Fatalf("ImportCookie(cURL): %v", err)
+	}
+	jsonCookie := `[{"name":"sessionid","value":"sess_json_2"},{"name":"csrftoken","value":"csrf_json_2"},{"name":"ds_user_id","value":"9001"}]`
+	if err := inst.ImportCookie(jsonCookie); err != nil {
+		t.Fatalf("ImportCookie(JSON): %v", err)
+	}
+	const wantCSRF = "csrf_raw_3"
+	if err := inst.ImportCookie("Cookie: sessionid=sess_raw_3; csrftoken=" + wantCSRF + "; ds_user_id=9001"); err != nil {
+		t.Fatalf("ImportCookie(Cookie header): %v", err)
+	}
+
+	auth, err := inst.AuthStatus(ctx)
+	if err != nil || !auth.SignedIn || auth.UserID != "9001" || auth.Nickname != "ig_tester" {
+		t.Fatalf("AuthStatus signed in = %+v, err=%v", auth, err)
+	}
+
+	signedChs, err := inst.Channels(ctx)
+	if err != nil {
+		t.Fatalf("signed-in Channels: %v", err)
+	}
+	var meCh *ChannelSpec
+	for i := range signedChs {
+		if signedChs[i].ID == "me" {
+			meCh = &signedChs[i]
+			break
+		}
+	}
+	if meCh == nil || len(meCh.Filters) == 0 {
+		t.Fatalf("signed-in Channels missing me with tab filters: %+v", signedChs)
+	}
+	tabs := map[string]bool{}
+	for _, opt := range meCh.Filters[0].Options {
+		tabs[opt.Value] = true
+	}
+	for _, wantTab := range []string{"posts", "saved", "liked"} {
+		if !tabs[wantTab] {
+			t.Fatalf("me channel missing tab %q: %+v", wantTab, meCh.Filters[0].Options)
+		}
+	}
+
+	followPage, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "explore",
+		Filters: map[string]string{"category": "following"},
+		Page:    1,
+	})
+	if err != nil || len(followPage.Cards) != 1 || followPage.Cards[0].ID != "ins:DC6followT1" {
+		t.Fatalf("following timeline = %+v, err=%v", followPage.Cards, err)
+	}
+
+	savedPage, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "me",
+		Filters: map[string]string{"tab": "saved"},
+		Page:    1,
+	})
+	if err != nil || len(savedPage.Cards) != 1 || savedPage.Cards[0].ID != "ins:DC5savedIt1" {
+		t.Fatalf("me saved posts = %+v, err=%v", savedPage.Cards, err)
+	}
+
+	authorPage, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Filters: map[string]string{"list": "user:natgeo:1001"},
+		Page:    1,
+	})
+	if err != nil || len(authorPage.Cards) < 2 {
+		t.Fatalf("user:natgeo:1001 feed = %+v, err=%v", authorPage.Cards, err)
+	}
+
+	profInst, ok := inst.(Profiler)
+	if !ok {
+		t.Fatal("ins instance does not implement Profiler")
+	}
+	prof, err := profInst.UserProfile(ctx, "natgeo")
+	if err != nil {
+		t.Fatalf("UserProfile(natgeo): %v", err)
+	}
+	if prof.Name != "National Geographic" || prof.RedID != "@natgeo" || prof.Fans != 280000000 {
+		t.Fatalf("unexpected UserProfile: %+v", prof)
+	}
+
+	cPage, err := cmInst.Comments(ctx, "ins:DC1carousel", "", "", "")
+	if err != nil || len(cPage.Comments) != 1 || cPage.Comments[0].ID != "cm_root_1" || !cPage.HasMore {
+		t.Fatalf("signed-in root Comments = %+v, err=%v", cPage, err)
+	}
+	subPage, err := cmInst.Comments(ctx, "ins:DC1carousel", "", "cm_root_1", "")
+	if err != nil || len(subPage.Replies) != 1 || subPage.Replies[0].ID != "cm_child_1" {
+		t.Fatalf("signed-in child Comments = %+v, err=%v", subPage, err)
+	}
+	poster, ok := inst.(CommentPoster)
+	if !ok {
+		t.Fatal("ins instance does not implement CommentPoster")
+	}
+	posted, err := poster.PostComment(ctx, CommentPostInput{WorkID: "ins:DC1carousel", Text: "Posted from MyIns"})
+	if err != nil || posted.ID != "cm_new_99" {
+		t.Fatalf("PostComment = %+v, err=%v", posted, err)
+	}
+
+	inter, ok := inst.(Interactor)
+	if !ok {
+		t.Fatal("ins instance does not implement Interactor")
+	}
+	if err := inter.Interact(ctx, "ins:DC1carousel", InteractLike, true); err != nil {
+		t.Fatalf("Interact(like): %v", err)
+	}
+	if err := inter.Interact(ctx, "ins:DC1carousel", InteractCollect, true); err != nil {
+		t.Fatalf("Interact(collect): %v", err)
+	}
+	if err := inter.Interact(ctx, "ins:DC1carousel", InteractFollow, true); err != nil {
+		t.Fatalf("Interact(follow): %v", err)
+	}
+
+	carouselPK := insShortcodeToPK("DC1carousel")
+	for _, wantPath := range []string{
+		"/api/v1/web/likes/" + carouselPK + "/like/",
+		"/api/v1/web/save/" + carouselPK + "/save/",
+		"/api/v1/friendships/create/1001/",
+	} {
+		req, found := state.findReq(http.MethodPost, wantPath)
+		if !found {
+			t.Fatalf("mock server did not receive POST %s", wantPath)
+		}
+		if req.CSRFToken != wantCSRF {
+			t.Errorf("POST %s X-CSRFToken = %q, want %q", wantPath, req.CSRFToken, wantCSRF)
+		}
+		if req.AppID != "936619743392459" {
+			t.Errorf("POST %s X-IG-App-ID = %q, want 936619743392459", wantPath, req.AppID)
+		}
+	}
+
+	if err := inst.Logout(ctx); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	afterAuth, err := inst.AuthStatus(ctx)
+	if err != nil || afterAuth.SignedIn {
+		t.Fatalf("AuthStatus after Logout = %+v, err=%v", afterAuth, err)
+	}
+	afterChs, err := inst.Channels(ctx)
+	if err != nil {
+		t.Fatalf("Channels after Logout: %v", err)
+	}
+	for _, ch := range afterChs {
+		if ch.ID == "me" {
+			t.Fatalf("me channel still present after Logout: %+v", afterChs)
+		}
+	}
+}

@@ -276,6 +276,15 @@ func (m Manifest) MatchOpen(text string) (itemID, rawURL, searchQuery string, ok
 		}
 	}
 	if idRe != nil {
+		if strings.Contains(m.Open.IDPattern, "/") {
+			if sub := idRe.FindStringSubmatch(u.Path); len(sub) > 0 {
+				id := sub[0]
+				if len(sub) > 1 && sub[1] != "" {
+					id = sub[1]
+				}
+				return id, foundURL, "", true
+			}
+		}
 		for _, seg := range segs {
 			if sub := idRe.FindStringSubmatch(seg); len(sub) > 0 {
 				id := sub[0]
