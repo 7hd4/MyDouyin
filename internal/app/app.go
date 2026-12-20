@@ -397,6 +397,7 @@ type app struct {
 	liveChat            *liveRoomView
 	liveChatHidden      bool // Douyin room preference, independent of clear and theater modes
 	liveDanmakuOff      bool // MyLive's 全部弹幕 off, as last chosen (#1193)
+	liveHideGifts       bool // 屏蔽礼物: live chats leave out gift messages (#1137)
 
 	searchBox      ui.Handle
 	portableSwitch portableSwitch

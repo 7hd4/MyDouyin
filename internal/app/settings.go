@@ -138,6 +138,7 @@ type settings struct {
 	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
 	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`        // Douyin chat opens by default in existing settings (#952)
 	LiveDanmakuOff        bool          `json:"liveDanmakuOff,omitempty"`        // MyLive's 全部弹幕 off (#1193); absent, as in older files, it is on
+	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`         // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
 	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
 	WorksStepOff          bool          `json:"worksStepOff,omitempty"`          // 打开「TA的作品」时优先切换作者作品 off (#1003)
 	DramaAutoLineOff      bool          `json:"dramaAutoLineOff,omitempty"`      // 影视剧集自动换线路 off (#1064); absent, as in older files, it is on
@@ -405,6 +406,7 @@ func (s settings) equal(other settings) bool {
 		s.ClearDanmaku == other.ClearDanmaku &&
 		s.LiveChatHidden == other.LiveChatHidden &&
 		s.LiveDanmakuOff == other.LiveDanmakuOff &&
+		s.LiveHideGifts == other.LiveHideGifts &&
 		s.TurnToastsOff == other.TurnToastsOff &&
 		s.WorksStepOff == other.WorksStepOff &&
 		s.DramaAutoLineOff == other.DramaAutoLineOff &&
@@ -926,6 +928,7 @@ func (a *app) loadSettings(file string) {
 	a.clearDanmaku = s.ClearDanmaku
 	a.setLiveChatHidden(s.LiveChatHidden)
 	a.liveDanmakuOff = s.LiveDanmakuOff
+	a.liveHideGifts = s.LiveHideGifts
 	a.turnToastsOff = s.TurnToastsOff
 	a.worksStepOff = s.WorksStepOff
 	a.dramaAutoLineOff = s.DramaAutoLineOff
@@ -1209,6 +1212,7 @@ func (a *app) current() settings {
 		ClearDanmaku:          a.clearDanmaku,
 		LiveChatHidden:        a.liveChatHidden,
 		LiveDanmakuOff:        a.liveDanmakuOff,
+		LiveHideGifts:         a.liveHideGifts,
 		TurnToastsOff:         a.turnToastsOff,
 		WorksStepOff:          a.worksStepOff,
 		DramaAutoLineOff:      a.dramaAutoLineOff,
@@ -2946,6 +2950,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			if ui.Switch(c.Key("liveChat"), &on).Label(tl("默认展开抖音直播互动面板开关")).Changed() {
 				a.setLiveChatHidden(!on)
 			}
+		})
+		s.row("屏蔽直播礼物消息", "直播互动栏不再显示「送出礼物」消息，普通弹幕照常显示；与直播间互动栏顶部的「屏蔽礼物」同步", func() {
+			ui.Switch(c.Key("liveHideGifts"), &a.liveHideGifts).Label(tl("屏蔽直播礼物消息开关"))
 		})
 		s.row("点赞 / 收藏操作提示", "抖音点赞、收藏及取消时弹出「已点赞」「已收藏」等提示；关闭后图标与数量照常变化，操作失败仍会提示", func() {
 			on := !a.turnToastsOff
