@@ -98,10 +98,21 @@ type browserTabPreviewInfo struct {
 
 type browserTabLayout string
 
+type browserTabOpenPosition string
+
 const (
-	browserTabsTop  browserTabLayout = "top"
-	browserTabsSide browserTabLayout = "side"
+	browserTabsTop         browserTabLayout       = "top"
+	browserTabsSide        browserTabLayout       = "side"
+	browserTabsAfterActive browserTabOpenPosition = "after"
+	browserTabsEnd         browserTabOpenPosition = "end"
 )
+
+func normalizeBrowserTabOpenPosition(raw string) browserTabOpenPosition {
+	if strings.EqualFold(strings.TrimSpace(raw), string(browserTabsEnd)) {
+		return browserTabsEnd
+	}
+	return browserTabsAfterActive
+}
 
 func normalizeBrowserTabLayout(raw string) browserTabLayout {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -186,6 +197,7 @@ type browserTab struct {
 type browserWorkspace struct {
 	on              bool
 	layout          browserTabLayout
+	openPosition    browserTabOpenPosition
 	sideCollapsed   bool
 	restoreSession  bool
 	autoPip         bool

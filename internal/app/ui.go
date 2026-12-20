@@ -529,6 +529,7 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	if !modalOpen && !textFocused {
+		a.quickModeKeys(c) // #1178
 		for _, k := range a.bound(actCycleMode).combos {
 			if a.mode == modeLive && a.livePlaying() && k.mods == 0 && k.key == ui.KeyM {
 				continue // M mutes the focused cell while MyLive has a stream loaded

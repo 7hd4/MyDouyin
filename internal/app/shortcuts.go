@@ -130,6 +130,16 @@ const (
 	actGlobalMute
 	actVideoMute
 	actTabMute
+	actQuickDouyin
+	actQuickBili
+	actQuickYouTube
+	actQuickTikTok
+	actQuickHongguo
+	actQuickLive
+	actQuickTV
+	actQuickFanqie
+	actQuickXimalaya
+	actQuickRenren
 	actBoostHold
 	actPanelTabNext
 	actPanelTabPrev
@@ -247,8 +257,18 @@ var keyActions = [actCount]keyAction{
 		a.toast = onOff(a.dmShows(a.shortMode()), "已开启弹幕", "已关闭弹幕")
 	}},
 	// Shift+M as B 站's 静音, whose scope this one's leaves (#980).
-	actVideoMute: {"videoMute", scopeAudio, "临时单视频 / 单音频静音（切换视频自动恢复）", []keyCombo{{ui.Shift, ui.KeyM}}, func(a *app, s *slot) { a.toggleActiveVideoMute(s) }},
-	actTabMute:   {"tabMute", scopeWindow, "静音 / 取消静音当前标签页（不影响其它标签页）", nil, nil},
+	actVideoMute:     {"videoMute", scopeAudio, "临时单视频 / 单音频静音（切换视频自动恢复）", []keyCombo{{ui.Shift, ui.KeyM}}, func(a *app, s *slot) { a.toggleActiveVideoMute(s) }},
+	actTabMute:       {"tabMute", scopeWindow, "静音 / 取消静音当前标签页（不影响其它标签页）", nil, nil},
+	actQuickDouyin:   {"quickDouyin", scopeWindow, "快速打开抖音", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeDouyin) }},
+	actQuickBili:     {"quickBili", scopeWindow, "快速打开 B 站", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeBili) }},
+	actQuickYouTube:  {"quickYouTube", scopeWindow, "快速打开 YouTube", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeYouTube) }},
+	actQuickTikTok:   {"quickTikTok", scopeWindow, "快速打开 TikTok", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeTikTok) }},
+	actQuickHongguo:  {"quickHongguo", scopeWindow, "快速打开红果短剧", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeHongguo) }},
+	actQuickLive:     {"quickLive", scopeWindow, "快速打开聚合直播", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeLive) }},
+	actQuickTV:       {"quickTV", scopeWindow, "快速打开影视 / MyTV", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeTVBox) }},
+	actQuickFanqie:   {"quickFanqie", scopeWindow, "快速打开番茄小说", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeFanqie) }},
+	actQuickXimalaya: {"quickXimalaya", scopeWindow, "快速打开喜马拉雅", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeXimalaya) }},
+	actQuickRenren:   {"quickRenren", scopeWindow, "快速打开人人影视", nil, func(a *app, _ *slot) { quickOpenModeFn(a, modeRenren) }},
 
 	actRotateVideo: {"rotateVideo", scopePlayer, "顺时针旋转画面 90°", key1(ui.KeyR), func(a *app, _ *slot) {
 		a.videoRotation.change(func(o *orientation) { o.turn(1) })
@@ -375,6 +395,7 @@ var keyGroups = []struct {
 		{onOff(runtime.GOOS == "darwin", "⌘ + 滚轮", "Ctrl + 滚轮"), "缩放画面（抖音与直播），放大后左键拖动画面"},
 	}, []keyActionID{actPrev, actNext, actPlayPause, actSeekBack, actSeekForward, actBoostHold, actSeekStart, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation, actMirrorH, actMirrorV}},
 	{"静音", nil, []keyActionID{actVideoMute, actTabMute, actAppMute, actGlobalMute}},
+	{"快速打开分区 / 模式", nil, []keyActionID{actQuickDouyin, actQuickBili, actQuickYouTube, actQuickTikTok, actQuickHongguo, actQuickLive, actQuickTV, actQuickFanqie, actQuickXimalaya, actQuickRenren}},
 	{"窗口", []fixedKey{
 		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6"), "切换短视频 / 红果短剧 / 视频社区 / 影视剧集 / 聚合直播 / 阅读听书（同组再按切换子频道）"},
 		{pinKeyName, "窗口置顶"},
@@ -1192,6 +1213,29 @@ func (a *app) clearHeldPlayerKey() {
 // playerKeys registers the keys of the player showing unless blocked, as by
 // a dialog or a text field, and ends a held → once it is let go of. In 小窗
 // (pip) it registers pipActs alone.
+var quickOpenModeFn func(*app, appMode)
+
+var quickModeActionIDs = [...]keyActionID{
+	actQuickDouyin, actQuickBili, actQuickYouTube, actQuickTikTok, actQuickHongguo,
+	actQuickLive, actQuickTV, actQuickFanqie, actQuickXimalaya, actQuickRenren,
+}
+
+func (a *app) quickModeKeys(c *ui.Context) {
+	for _, id := range quickModeActionIDs {
+		for _, k := range a.bound(id).combos {
+			c.OnShortcut(k.mods, k.key, a.onKey(c, id, func() { keyActions[id].run(a, nil) }))
+		}
+	}
+}
+
+func (a *app) quickOpenMode(mode appMode) {
+	if a.browser.on {
+		a.openModeBrowserTab(mode, false)
+		return
+	}
+	a.switchMainMode(mode)
+}
+
 func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	seek, canResume, finished := a.seekBy()
 	keysBlocked := blocked || (a.fqBeside() && !a.split.detached && a.split.zoomed)
