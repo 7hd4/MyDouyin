@@ -396,6 +396,7 @@ type app struct {
 	picViewer           picViewer
 	liveChat            *liveRoomView
 	liveChatHidden      bool // Douyin room preference, independent of clear and theater modes
+	liveDanmakuOff      bool // MyLive's 全部弹幕 off, as last chosen (#1193)
 
 	searchBox      ui.Handle
 	portableSwitch portableSwitch

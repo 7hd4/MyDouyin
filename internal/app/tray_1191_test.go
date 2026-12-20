@@ -13,7 +13,7 @@ func liveTrayFixture(t *testing.T) (*app, []*fakeHGVideoPlayer, *[]*fakeTray) {
 	t.Helper()
 	factory, created := fakeTrayFactory()
 	a := &app{mode: modeLive, newTray: factory}
-	a.ml = newLiveApp()
+	a.ml = newLiveApp(true)
 	a.ml.layout = liveLayout1x2
 	var players []*fakeHGVideoPlayer
 	for i, paused := range []bool{false, false, true} {

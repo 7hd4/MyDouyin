@@ -908,7 +908,7 @@ func newBrowserRemainingPlatformsTestApp(t *testing.T, browserOn bool) *app {
 	tv.loaded = &tvbox.LoadedConfig{
 		Sites: []tvbox.Site{{Key: "site1", Name: "测试站", Type: tvbox.SiteCMSJSON, API: "http://cms/api", Searchable: 1}},
 	}
-	ml := newLiveApp()
+	ml := newLiveApp(true)
 	ml.follows, _ = livepkg.NewFollowStore("")
 
 	manifest := plugin.Manifest{ID: "testplug", Name: "测试插件"}
