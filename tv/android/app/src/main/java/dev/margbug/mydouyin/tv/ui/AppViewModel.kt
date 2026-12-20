@@ -106,6 +106,7 @@ import dev.margbug.mydouyin.tv.player.StepSessionPlayer
 import dev.margbug.mydouyin.tv.player.albumQueue
 import dev.margbug.mydouyin.tv.player.feedQueue
 import dev.margbug.mydouyin.tv.player.isLowRamDevice
+import dev.margbug.mydouyin.tv.player.skipsSponsors
 import dev.margbug.mydouyin.tv.player.listenTitleFor
 import dev.margbug.mydouyin.tv.player.metadata
 import dev.margbug.mydouyin.tv.player.normalizeReaderAudioSpeed
@@ -1167,6 +1168,14 @@ class AppViewModel internal constructor(
         youtubeSponsorBlock = on
         modePreferences.edit().putBoolean(PREF_YOUTUBE_SPONSOR_BLOCK, on).apply()
     }
+
+    /** Saves B站空降助手's server; Core says what is wrong with an address it cannot ask (#1140). */
+    fun saveBiliSponsorServer(raw: String) = saveSettings({ it.copy(biliSponsorServer = raw.trim()) }) {
+        showToast(if (raw.isBlank()) "已清除空降助手服务器" else "空降助手服务器已保存")
+    }
+
+    /** Whether 空降助手 skips and colors [s]'s segments: YouTube's switch here, B站's in the core settings (#1140). */
+    internal fun skipsSponsors(s: PlaySession): Boolean = skipsSponsors(s, youtubeSponsorBlock, settings)
 
     /** A phone's 9:16 browse grid in two big columns instead of three compact ones (#813), switched in its top bar. */
     var shortCoversLarge by mutableStateOf(modePreferences.getBoolean(PREF_SHORT_COVERS_LARGE, false))

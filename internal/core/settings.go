@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"douyin/internal/bili"
@@ -116,6 +117,12 @@ type Settings struct {
 	// RefreshOnEnter has 抖音, 红果短剧 and TikTok load anew each time one is
 	// switched to, instead of going on where it was left (#1154).
 	RefreshOnEnter bool `json:"refreshOnEnter"`
+	// BiliSponsor is B站空降助手 (#1140): Play asks BiliSponsorServer, a
+	// SponsorBlock-compatible server for Bilibili, for the segments to skip,
+	// as the desktop's fields of the same names do. bsbsb.top stopped in
+	// 2026-12 (#1108), so there is no default server.
+	BiliSponsor       bool   `json:"biliSponsor"`
+	BiliSponsorServer string `json:"biliSponsorServer"`
 }
 
 var defaultSettings = Settings{
@@ -290,6 +297,12 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	}
 	if !bili.ValidAudioTier(next.BiliAudioQuality) {
 		return old, old, errBadRequest("未知 B 站音质：" + next.BiliAudioQuality)
+	}
+	next.BiliSponsorServer = strings.TrimSpace(next.BiliSponsorServer)
+	if next.BiliSponsorServer != "" {
+		if err := bili.CheckSponsorServer(next.BiliSponsorServer); err != nil {
+			return old, old, errBadRequest(err.Error())
+		}
 	}
 	if next.DefaultSpeed == 0 {
 		next.DefaultSpeed = defaultSettings.DefaultSpeed

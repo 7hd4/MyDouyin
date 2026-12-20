@@ -131,6 +131,8 @@ final class CoreContractTests: XCTestCase {
     func testSettingsChapterAuthCompanionAndErrorDecode() throws {
         let settings = try decode(CoreSettings.self, "settings")
         XCTAssertEqual(settings.biliAudioQuality, "flac")
+        XCTAssertTrue(settings.biliSponsor)
+        XCTAssertEqual(settings.biliSponsorServer, "https://bsb.example.com")
         XCTAssertEqual(settings.hiddenModes, ["tiktok"])
         XCTAssertEqual(settings.danmakuBlock, ["剧透"])
         XCTAssertEqual(settings.knownModes.count, 12)

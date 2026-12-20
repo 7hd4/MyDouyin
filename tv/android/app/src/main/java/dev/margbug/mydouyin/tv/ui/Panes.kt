@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -1220,6 +1221,8 @@ private fun LazyListScope.platformAccountSettingsItems(
                 set { it.copy(biliAudioQuality = nextBiliAudioTier(it.biliAudioQuality)) }
             }
         }
+        item { SettingRow("B 站空降助手", biliSponsorSummary(s)) { set { it.copy(biliSponsor = !it.biliSponsor) } } }
+        if (s.biliSponsor) item { BiliSponsorServerField(vm) }
     }
     if (Mode.YOUTUBE !in hidden) {
         item { SettingsHeader("YouTube") }
@@ -1755,5 +1758,29 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
             }
         }
         PillButton("取消", vm::cancelPairing)
+    }
+}
+
+/** B站空降助手's row value (#1140): on, it needs a server before it skips anything. */
+internal fun biliSponsorSummary(s: TvSettings): String = when {
+    !s.biliSponsor -> "关"
+    s.biliSponsorServer.isEmpty() -> "开 · 请先填写服务器"
+    else -> "开 · 跳过广告、片头与片尾"
+}
+
+/** The 空降助手 server, saved on the keyboard's 完成. */
+@Composable
+private fun BiliSponsorServerField(vm: AppViewModel) {
+    val saved = vm.settings.biliSponsorServer
+    var draft by remember(saved) { mutableStateOf(saved) }
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        SourceInputField(
+            label = "空降助手服务器（兼容 SponsorBlock 协议）",
+            value = draft,
+            placeholder = "https:// 开头；原公共服务器 bsbsb.top 已停服，请填自建或可用的服务器",
+            keyboardType = KeyboardType.Uri,
+            imeAction = ImeAction.Done,
+            onDone = { if (draft.trim() != saved) vm.saveBiliSponsorServer(draft) },
+        ) { draft = it }
     }
 }
