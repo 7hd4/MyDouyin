@@ -446,6 +446,7 @@ type app struct {
 	// opens (nil without a window, where a test puts its own).
 	photos    *images
 	now       func() time.Time
+	appActive func() bool // whether the app is the active one: mygo's, a test's own
 	openMusic func(ctx context.Context, url string, opts media.StreamOptions, start, end time.Duration) (musicPlayer, error)
 	// clip is the 实况 clip of the picture shown, at most one open, and
 	// openLivePhoto how it opens (nil without a window, a test's own).
@@ -6827,19 +6828,7 @@ func Run() error {
 		a.win.OnBlur(a.clearHeldPlayerKey)
 		// Leaving the window, the user may look for what was watched on the phone.
 		a.win.OnBlur(a.sendWatchedNow)
-		// 切走窗口时 (#220): Windows reports no app going inactive, so the
-		// window's blur, and the app no longer active once things settle.
-		a.win.OnBlur(func() {
-			if a.blurAction != blurKeep {
-				time.AfterFunc(blurSettle, func() {
-					a.post(func() {
-						if !mygo.App.IsActive() {
-							a.leftApp()
-						}
-					})
-				})
-			}
-		})
+		a.win.OnBlur(a.windowBlurred)
 		a.win.OnFocus(a.cameBack)
 		a.followWhileMinimized(a.win)
 		a.win.OnMinimize(func() {
