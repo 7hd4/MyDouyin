@@ -850,6 +850,37 @@ func hgGroupSourceBadge(g hgSeasonGroup[hgTrackEntry], showHongguo bool) (string
 	return hgFavSourceBadge(agg, showHongguo)
 }
 
+// hgDramaTotals is the size of g's drama: its seasons here, or Hongguo's
+// season list as the update check last read it once that has more, or as
+// many with more episodes, as when a new season is out (#1167).
+func hgDramaTotals(g hgSeasonGroup[hgTrackEntry]) hgDramaSize {
+	d := hgDramaSize{Seasons: len(g.All)}
+	known := true
+	for _, m := range g.All {
+		d.Episodes += m.Item.EpisodeCount
+		known = known && m.Item.EpisodeCount > 0
+	}
+	if !known {
+		d.Episodes = 0
+	}
+	for _, m := range g.All {
+		if s := m.Item.drama; s.Seasons > d.Seasons || s.Seasons == d.Seasons && s.Episodes > d.Episodes {
+			d = s
+		}
+	}
+	return d
+}
+
+// hgDramaText is the size of g's drama as its card says it: 共 N 季, and the
+// episodes of all of them once each season's count is known (#1167).
+func hgDramaText(g hgSeasonGroup[hgTrackEntry], short bool) string {
+	d := hgDramaTotals(g)
+	if short || d.Episodes == 0 {
+		return fmt.Sprintf("共 %d 季", d.Seasons)
+	}
+	return fmt.Sprintf("共 %d 季 · 合计 %d 集", d.Seasons, d.Episodes)
+}
+
 func hgResGroupSummary(g hgSeasonGroup[hgReservation]) (online, upcoming int, unread bool) {
 	for _, m := range g.Members {
 		if m.Item.Online {
@@ -943,7 +974,7 @@ func (a *app) hgTrackGroupListCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, tl(g.BaseTitle)).FontSize(14.5).FontWeight(600).
 								TextColor(onOff(openBtn.Hovered(), pal.strong, pal.text)).SingleLine().Shrink(1).MinWidth(0)
-							hgTag(c, fmt.Sprintf("共 %d 季", len(g.All)), pal.accent)
+							hgTag(c, hgDramaText(g, false), pal.accent)
 							hgUpdateBadge(c, primary)
 						})
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1298,7 +1329,7 @@ func (a *app) hgTrackWaterfallCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 					}
 				}
 				if multi {
-					badgeText := fmt.Sprintf("共 %d 季", len(g.All))
+					badgeText := hgDramaText(g, dense)
 					badge := ui.ButtonBase(c.Key("wf-badge:" + g.Key)).Absolute().Top(8).Right(8).Row().Height(22).PaddingX(8).Radius(11).
 						AlignItems(ui.Center).FocusRing(false).Label(tl(badgeText))
 					badge.Background(onOff(badge.Hovered() || expanded, pal.accent, ui.RGBA(0, 0, 0, 0.72))).Children(func() {

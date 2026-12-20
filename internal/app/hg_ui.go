@@ -768,6 +768,7 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			s := h.updates.byID[e.SeriesID]
 			allFavs[i].EpisodeCount = max(e.EpisodeCount, s.LatestEpisodes)
 			allFavs[i].update = s.badge()
+			allFavs[i].drama = s.Drama
 		}
 		var counts [3]int
 		counts[hgFavSourceAll] = len(allFavs)
@@ -786,7 +787,11 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			watch.fqSourceFilter = hgFavSourceAll
 		}
 		cache.favs, cache.favGroups = hgSplitTrack(hgFilterFavoritesBySource(allFavs, h.trackSourceFilter))
-		recent, recentGroups := hgSplitTrack(hgMergedHistory(h))
+		seen := hgMergedHistory(h)
+		for i, e := range seen {
+			seen[i].drama = h.updates.byID[e.SeriesID].Drama
+		}
+		recent, recentGroups := hgSplitTrack(seen)
 		copy(cache.recent[:], recent[:])
 		copy(cache.recentGroups[:], recentGroups[:])
 		cache.watch = watch
