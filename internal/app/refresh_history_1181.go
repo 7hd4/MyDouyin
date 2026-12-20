@@ -22,9 +22,6 @@ func (a *app) captureRefreshSnapshot(p *page) pageRefreshSnapshot {
 
 func (a *app) refreshSnapshotReferenced(p *page, wanted *slot) bool {
 	if p != nil {
-		if anySlot(p.list, wanted) {
-			return true
-		}
 		for _, snapshot := range p.refreshBack {
 			if snapshot.contains(wanted) {
 				return true
@@ -50,7 +47,7 @@ func anySlot(slots []*slot, wanted *slot) bool {
 
 func (a *app) releaseRefreshSnapshot(p *page, snapshot pageRefreshSnapshot) {
 	for _, s := range snapshot.list {
-		if s == nil || a.refreshSnapshotReferenced(p, s) {
+		if s == nil || anySlot(p.list, s) || a.refreshSnapshotReferenced(p, s) {
 			continue
 		}
 		a.release(s)
