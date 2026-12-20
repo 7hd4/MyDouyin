@@ -318,6 +318,11 @@ class TvSingleModeSearchAndContextMenuTest {
         pumpFrames()
         assertEquals("", vm.search.text)
         field.assertTextEquals("搜索 抖音（按数字键选首字母）", includeEditableText = false)
+
+        // Clicking with an air-mouse / pointer on the box also opens the input method.
+        field.performClick()
+        pumpFrames()
+        assertTrue("pointer click on the box opens the input method", imm.isSoftInputVisible)
     }
 
     @Test

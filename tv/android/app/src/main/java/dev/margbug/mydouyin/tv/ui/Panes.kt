@@ -1,9 +1,12 @@
 package dev.margbug.mydouyin.tv.ui
 
+import android.view.KeyCharacterMap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -69,6 +72,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -170,13 +175,34 @@ private fun SearchImeField(vm: AppViewModel, text: String, placeholder: String) 
                     vm.searchFieldFocused = it.isFocused
                     if (it.isFocused) vm.onNonCardContentFocused()
                 }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (!editing) raises++
+                    }
+                }
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
                         Key.DirectionCenter -> raises++
                         // A keyboard's Enter searches what it typed; a remote sending Enter for OK opens the input method on an empty box.
                         Key.Enter, Key.NumPadEnter -> if (state.text.isBlank()) raises++ else submit()
-                        else -> return@onPreviewKeyEvent false
+                        Key.Backspace -> {
+                            if (editing || state.text.isEmpty()) return@onPreviewKeyEvent false
+                            vm.backspace()
+                            editing = true
+                        }
+                        else -> {
+                            if (!editing && e.nativeKeyEvent.isPrintingKey) {
+                                val ch = e.nativeKeyEvent.unicodeChar
+                                if (ch != 0 && (ch and KeyCharacterMap.COMBINING_ACCENT) == 0 && !Character.isISOControl(ch)) {
+                                    state.setTextAndPlaceCursorAtEnd(state.text.toString() + ch.toChar())
+                                    editing = true
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
+                            return@onPreviewKeyEvent false
+                        }
                     }
                     true
                 }
