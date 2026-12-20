@@ -315,6 +315,15 @@ func init() {
 	enText["二维码已过期，请刷新"] = "QR code expired; refresh"
 	enText["手机上已确认，但小红书没有下发登录态（可能触发了风控）。请刷新二维码重试，或改用「导入 Cookie」"] = "Confirmed on the phone, but Xiaohongshu didn't sign this app in (possibly a risk check). Refresh the code to retry, or use Import Cookie"
 	enText["小红书要求先完成安全验证，暂时不能在这里扫码登录。请刷新二维码重试，或改用「导入 Cookie」"] = "Xiaohongshu asks for a security check first, so QR sign-in can't finish here for now. Refresh the code to retry, or use Import Cookie"
+	// 下载视频 on a plugin's player bar (#1141).
+	enText["插件"] = "Plugin"
+	enText["%s视频"] = "%s video"
+	enText["视频下载中"] = "Downloading video"
+	enText["视频已下载"] = "Video downloaded"
+	enText["已存到 %s"] = "Saved to %s"
+	enText["插件没有打开，打开它后再重试"] = "The plugin isn't open; open it and retry"
+	enText["未解析到可下载的视频地址"] = "No downloadable video address was found"
+	enText["主线路失败，正在换备用地址重试…"] = "Main address failed; retrying with a backup…"
 	// The 导入 Cookie tab beside the code.
 	enText["登录方式"] = "Sign-in method"
 	enText["在电脑浏览器登录%s网页版，按 F12 打开开发者工具「网络」，右键任一请求选「复制为 cURL」，或复制请求头里的 Cookie，粘贴到下面："] = "Sign in to %s on the web in your computer's browser, press F12 for DevTools → Network, right-click any request and choose Copy as cURL, or copy its Cookie header, then paste it below:"
