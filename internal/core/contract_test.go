@@ -60,6 +60,7 @@ func contractFixtures() map[string]any {
 	settings.DoubleTapLike = false
 	settings.BackgroundPlayback = true
 	settings.Incognito = true
+	settings.RefreshOnEnter = true
 	return map[string]any{
 		"startCoreConfig": Config{
 			DeviceID:        "android-tv-uuid",

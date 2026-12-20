@@ -829,6 +829,7 @@ type app struct {
 	hubUI          hubUIState // its 历史 / 全部来源搜索 panel
 	hubRev         int        // counts what was recorded, so the panel reloads after one
 	incognito      bool       // 无痕模式, which pauses the hub's log (#1151)
+	refreshOnEnter bool       // 进入时刷新 (#1154): see refreshesOnEnter
 	hubLast        hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
 	mode                appMode

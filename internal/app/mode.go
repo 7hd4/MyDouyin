@@ -853,6 +853,12 @@ func (a *app) xmClose() {
 	a.xm = nil
 }
 
+// refreshesOnEnter is whether 进入时刷新 has m load anew as it is switched to
+// (#1154): the root's videos for 抖音 and TikTok, another drama for 红果.
+func refreshesOnEnter(m appMode) bool {
+	return m == modeDouyin || m == modeTikTok || m == modeHongguo
+}
+
 // switchMode transitions cleanly between built-in modes and registered plugins,
 // releasing active media from the outgoing mode and lazily initializing the target mode.
 func (a *app) switchMode(next appMode) {
@@ -937,10 +943,18 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 		a.win.SetTitle(tl(a.windowTitle()))
 	}
 	a.syncSplitWindowTitle()
+	fresh := a.refreshOnEnter && refreshesOnEnter(next)
+	if fresh && next == modeHongguo {
+		a.hgFreshEntry()
+	}
 	a.resumeMainMode(next, returning)
 	if a.isShortVideo() && len(a.pages) > 0 {
 		a.paused = a.cur().paused
-		if len(a.pages) == 1 { // back on a root's covers kept from long ago (#1010)
+		switch {
+		case len(a.pages) > 1: // an author's or a search's page goes on where it was left
+		case fresh:
+			a.refreshKey()
+		default: // back on a root's covers kept from long ago (#1010)
 			a.refreshStale(a.cur())
 		}
 		a.fill()

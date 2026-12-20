@@ -1218,6 +1218,7 @@
     "doubleTapLike": false,
     "backgroundPlayback": true,
     "incognito": true,
+    "refreshOnEnter": true,
     "douyinPickTabs": [
       {
         "value": "",

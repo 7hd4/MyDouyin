@@ -1064,6 +1064,9 @@ private fun LazyListScope.generalSettingsItems(
     }
     item { SettingsHeader("浏览与隐私") }
     item {
+        SettingRow("进入抖音 / 红果 / TikTok 时刷新新内容", onOff(s.refreshOnEnter)) { set { it.copy(refreshOnEnter = !it.refreshOnEnter) } }
+    }
+    item {
         SettingRow("无痕模式（停止并隐藏观看记录）", onOff(s.incognito)) { set { it.copy(incognito = !it.incognito) } }
     }
     item { SettingsHeader("版本与更新") }

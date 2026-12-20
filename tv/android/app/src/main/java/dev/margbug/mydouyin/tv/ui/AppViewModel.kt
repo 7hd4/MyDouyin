@@ -378,6 +378,9 @@ internal const val YOUTUBE_WATCH_LATER = "VLWL"
 /** The id of 媒体库's 观看记录 shelf (yt.BrowseHistory). */
 internal const val YOUTUBE_HISTORY = "FEhistory"
 
+/** The modes [TvSettings.refreshOnEnter] loads anew each time one is switched to (#1154). */
+internal val REFRESH_ON_ENTER = setOf(Mode.DOUYIN, Mode.HONGGUO, Mode.TIKTOK)
+
 /** YouTube's 订阅 tab, whose filters are shorts=hide and channel=<ID> (#758). */
 internal const val YOUTUBE_SUBS = "subs"
 internal const val PREF_THEME_MODE = "themeMode"
@@ -1352,6 +1355,8 @@ class AppViewModel internal constructor(
     var page by mutableStateOf(Page.FEED)
         private set
     val feeds = mutableStateMapOf<String, FeedState>()
+    /** Feeds kept from before their mode was switched to again with [TvSettings.refreshOnEnter] on (#1154). */
+    private val staleOnEntry = HashSet<String>()
     var hero by mutableStateOf<MediaCard?>(null)
         private set
     private var heroJob: Job? = null
@@ -2008,6 +2013,12 @@ class AppViewModel internal constructor(
 
     fun selectMode(m: Mode) {
         groupMemory = groupMemory.remember(m)
+        if (m != mode && settings.refreshOnEnter && m in REFRESH_ON_ENTER) {
+            // 进入时刷新 (#1154): each feed kept from the last visit loads once more as it shows, its swipe feed from the top.
+            val prefix = "${m.id}/"
+            feeds.keys.filterTo(staleOnEntry) { it.startsWith(prefix) }
+            embeddedIndex.keys.removeAll { it.startsWith(prefix) }
+        }
         if (m != mode) {
             searchJob?.cancel()
             suggestJob?.cancel()
@@ -2119,7 +2130,8 @@ class AppViewModel internal constructor(
     private fun ensureFeed(m: Mode, channel: String) {
         val key = feedKey(m, channel)
         val st = feeds[key]
-        if (st == null || st.load is Load.Failed || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
+        val stale = staleOnEntry.remove(key)
+        if (st == null || st.load is Load.Failed || stale || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
             loadFeed(m, channel, st?.filter ?: initialFilter(m, channel))
         }
     }

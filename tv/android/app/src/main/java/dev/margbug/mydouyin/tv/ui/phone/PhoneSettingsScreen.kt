@@ -341,6 +341,13 @@ private fun SettingsMainList(
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Play, "红果默认进入页", vm.hongguoStart.label) { openPicker(hongguoStartPicker(vm)) }
                 PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Refresh,
+                    "进入时刷新新内容",
+                    s.refreshOnEnter,
+                    subtitle = if (s.refreshOnEnter) "每次切到抖音、红果短剧、TikTok 都刷新推荐，从新内容开始" else "已关闭 · 切回时接着上次看到的内容",
+                ) { on -> set { it.copy(refreshOnEnter = on) } }
+                PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Maximize, "屏幕方向", vm.touchOrientation.label) { openPicker(orientationPicker(vm)) }
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Tv, "界面模式", vm.interfaceMode.label) { openPicker(interfaceModePicker(vm)) }

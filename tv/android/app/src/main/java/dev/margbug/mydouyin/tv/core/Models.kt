@@ -1203,6 +1203,8 @@ data class TvSettings(
     val backgroundPlayback: Boolean = false,
     /** 无痕模式 (#1151): plays leave no record and 继续观看 / 观看记录 hide what is there until it is off again. */
     val incognito: Boolean = false,
+    /** 抖音, 红果短剧 and TikTok load anew each time one is switched to, not where they were left (#1154). */
+    val refreshOnEnter: Boolean = false,
 )
 
 /** What 继续观看 / 观看记录 say while [TvSettings.incognito] hides them (#1151). */
