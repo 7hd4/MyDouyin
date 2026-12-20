@@ -1558,6 +1558,19 @@ func (a *app) topBar(c *ui.Context, p *page) {
 					}
 				}
 			}
+			if a.canExitShortSearch() {
+				exit := ui.ButtonBase(c.Key("exit-search")).Height(26).PaddingX(7).Radius(8).
+					AlignItems(ui.Center).FocusRing(false).Label(tl("返回首页 / 退出搜索"))
+				exit.Background(onOff(exit.Hovered() || exit.FocusVisible(), pal.press, ui.RGBA(0, 0, 0, 0))).
+					Border(1, onOff(exit.Hovered() || exit.FocusVisible(), pal.hairline, ui.RGBA(0, 0, 0, 0)))
+				exit.Children(func() {
+					ui.Text(c, tl("首页")).FontSize(11.5).FontWeight(600).
+						TextColor(onOff(exit.Hovered(), pal.text, pal.muted)).SingleLine()
+				})
+				if exit.Clicked() {
+					a.exitShortSearch()
+				}
+			}
 			if mine {
 				ui.Text(c, tl("我的")).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
 			} else if a.pages[0] != p || p.grid && p.playing {

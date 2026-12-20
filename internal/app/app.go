@@ -6101,7 +6101,7 @@ func (a *app) search(q string) {
 			return
 		}
 		if a.isTikTok() && a.tt != nil {
-			p := &page{title: "搜索：" + q, next: a.tt.Search(q), grid: true}
+			p := &page{title: "搜索：" + q, query: q, next: a.tt.Search(q), grid: true}
 			a.open(p)
 			go func() {
 				if us, err := a.tt.SearchUsers(q); err == nil {
