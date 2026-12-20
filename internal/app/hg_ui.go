@@ -196,7 +196,7 @@ func (a *app) hgSearchList(c *ui.Context) {
 		return
 	}
 	q := strings.TrimSpace(a.query)
-	left, width := a.searchField(c)
+	left, width, top := a.searchDropdownPosition(c, ui.Element{})
 
 	if q != "" {
 		var words []string
@@ -206,7 +206,7 @@ func (a *app) hgSearchList(c *ui.Context) {
 		if len(words) == 0 && a.hub == nil {
 			return
 		}
-		ui.Column(c.Key("hg-sug-list")).Absolute().Top(52).Left(left).Width(width).Padding(8, 6).Radius(12).
+		ui.Column(c.Key("hg-sug-list")).Absolute().Top(top).Left(left).Width(width).Padding(8, 6).Radius(12).
 			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
 			for _, w := range words {
 				row := ui.Row(c.Key("sug:" + w)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tl(w))
@@ -244,7 +244,7 @@ func (a *app) hgSearchList(c *ui.Context) {
 		return
 	}
 
-	ui.Column(c.Key("hg-hot-list")).Absolute().Top(52).Left(left).Width(width).Padding(10, 8).Gap(6).Radius(12).
+	ui.Column(c.Key("hg-hot-list")).Absolute().Top(top).Left(left).Width(width).Padding(10, 8).Gap(6).Radius(12).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
 		a.hubRecentRows(c, history, func(w string) {
 			a.query = w

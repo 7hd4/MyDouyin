@@ -1092,6 +1092,23 @@ func (a *app) searchField(c *ui.Context) (left, width float32) {
 	return r - width, width
 }
 
+// searchDropdownPosition returns the search dropdown's window coordinates. The
+// fallback matches the top bar's field geometry when its element has not been
+// laid out yet. Browser chrome moves the page stage, so its inset belongs in
+// both coordinates.
+func (a *app) searchDropdownPosition(c *ui.Context, field ui.Element) (left, width, top float32) {
+	left, width = a.searchField(c)
+	chromeW, chromeH := a.browserChromeInset(c)
+	left += chromeW
+	top = chromeH + float32(topBarHeight-4)
+	if field.Valid() {
+		if r := field.Bounds(); r.W > 100 {
+			return r.X, r.W, r.Y + r.H + 4
+		}
+	}
+	return left, width, top
+}
+
 // topLeftMax is the most the top bar's left group (back and the title) takes,
 // so that the search field keeps enough width without forcing the fixed-width
 // brand switcher and refresh button to overflow under the search field.
@@ -1169,8 +1186,8 @@ func (a *app) searchList(c *ui.Context) {
 	if len(words) == 0 && !hasRecent {
 		return
 	}
-	left, width := a.searchField(c)
-	ui.Column(c.Key("hot")).Absolute().Top(52).Left(left).Width(width).Padding(8, 6).Radius(12).
+	left, width, top := a.searchDropdownPosition(c, ui.Element{})
+	ui.Column(c.Key("hot")).Absolute().Top(top).Left(left).Width(width).Padding(8, 6).Radius(12).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).Children(func() {
 		if q == "" {
 			a.hubRecentRows(c, history, func(w string) {
