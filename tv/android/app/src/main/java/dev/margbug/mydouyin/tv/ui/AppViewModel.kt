@@ -3476,7 +3476,7 @@ class AppViewModel internal constructor(
         if (touchRouting && inShortFeed && s.source == Mode.HONGGUO && !settings.autoplayNext) return
         val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = settings.autoplayNext)
         // The embedded feed plays a drama's episodes on, then goes on to its next card as a swipe would.
-        if (inShortFeed && inEmbeddedFeed && action !is EndOfPlaybackAction.Episode) {
+        if (inShortFeed && inEmbeddedFeed && settings.autoplayNext && action !is EndOfPlaybackAction.Episode) {
             stepQueue(+1)
             return
         }

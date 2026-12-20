@@ -1768,19 +1768,26 @@ internal fun biliSponsorSummary(s: TvSettings): String = when {
     else -> "开 · 跳过广告、片头与片尾"
 }
 
-/** The 空降助手 server, saved on the keyboard's 完成. */
+/** The 空降助手 server, saved via the keyboard's 完成 or the 保存 button below it. */
 @Composable
 private fun BiliSponsorServerField(vm: AppViewModel) {
     val saved = vm.settings.biliSponsorServer
     var draft by remember(saved) { mutableStateOf(saved) }
-    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    val dirty = draft.trim() != saved
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SourceInputField(
             label = "空降助手服务器（兼容 SponsorBlock 协议）",
             value = draft,
             placeholder = "https:// 开头；原公共服务器 bsbsb.top 已停服，请填自建或可用的服务器",
             keyboardType = KeyboardType.Uri,
             imeAction = ImeAction.Done,
-            onDone = { if (draft.trim() != saved) vm.saveBiliSponsorServer(draft) },
+            onDone = { if (dirty) vm.saveBiliSponsorServer(draft) },
         ) { draft = it }
+        if (dirty) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton("保存", { vm.saveBiliSponsorServer(draft) }, selected = true)
+                PillButton("还原", { draft = saved })
+            }
+        }
     }
 }
