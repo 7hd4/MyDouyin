@@ -4,7 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"douyin/internal/bili"
 	"douyin/internal/dy"
+	"douyin/internal/hg"
+	"douyin/internal/yt"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -68,6 +71,55 @@ func TestRefreshHistory1181RestoresPositionAndCaps(t *testing.T) {
 	a.clearRefreshHistories()
 	if len(p.refreshBack) != 0 || len(p.refreshForward) != 0 {
 		t.Fatal("disabled refresh history was retained")
+	}
+}
+
+func TestRefreshHistoryOtherRoots1181(t *testing.T) {
+	a := &app{refreshSavesProgress: true, mode: modeBili}
+	b := newBiliApp(bili.Config{})
+	a.bili = b
+	b.homeList(0).items = []bili.Video{{BVID: "old"}}
+	b.homeList(0).list.KeepOffset = true
+	a.pushBiliRefreshSnapshot(b)
+	b.homeList(0).items = []bili.Video{{BVID: "new"}}
+	if !a.biliRefreshHistoryGoBack() || b.homeList(0).items[0].BVID != "old" || !b.homeList(0).list.KeepOffset {
+		t.Fatalf("Bilibili refresh back did not restore list state: %+v", b.homeList(0))
+	}
+	if !a.biliRefreshHistoryGoForward() || b.homeList(0).items[0].BVID != "new" {
+		t.Fatalf("Bilibili refresh forward did not restore new list: %+v", b.homeList(0))
+	}
+
+	y := newYTApp(yt.Config{})
+	a.mode, a.yt = modeYouTube, y
+	y.home.items = []yt.Video{{ID: "old"}}
+	y.home.list.KeepOffset = true
+	a.pushYTRefreshSnapshot(y)
+	y.home.items = []yt.Video{{ID: "new"}}
+	if !a.ytRefreshHistoryGoBack() || y.home.items[0].ID != "old" || !y.home.list.KeepOffset {
+		t.Fatalf("YouTube refresh back did not restore list state: %+v", y.home)
+	}
+	if !a.ytRefreshHistoryGoForward() || y.home.items[0].ID != "new" {
+		t.Fatalf("YouTube refresh forward did not restore new list: %+v", y.home)
+	}
+
+	h := newHGApp(hg.Config{})
+	h.root = hgRootDiscover
+	a.mode, a.hg = modeHongguo, h
+	h.discoverList(h.discChannel).items = []hg.Series{{ID: "old"}}
+	h.discoverList(h.discChannel).list.KeepOffset = true
+	a.pushHGRefreshSnapshot(h)
+	h.discoverList(h.discChannel).items = []hg.Series{{ID: "new"}}
+	if !a.hgRefreshHistoryGoBack() || h.discoverList(h.discChannel).items[0].ID != "old" || !h.discoverList(h.discChannel).list.KeepOffset {
+		t.Fatalf("Hongguo refresh back did not restore list state: %+v", h.discoverList(h.discChannel))
+	}
+	if !a.hgRefreshHistoryGoForward() || h.discoverList(h.discChannel).items[0].ID != "new" {
+		t.Fatalf("Hongguo refresh forward did not restore new list: %+v", h.discoverList(h.discChannel))
+	}
+
+	a.refreshSavesProgress = false
+	a.clearRefreshHistories()
+	if len(b.refreshBack) != 0 || len(y.refreshBack) != 0 || len(h.refreshBack) != 0 {
+		t.Fatal("disabling refresh history left a platform snapshot behind")
 	}
 }
 

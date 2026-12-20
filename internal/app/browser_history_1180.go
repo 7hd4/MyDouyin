@@ -257,6 +257,11 @@ func (a *app) navigationGoBack() bool {
 	if a.refreshHistoryGoBack() {
 		return true
 	}
+	if (a.mode == modeBili && a.biliRefreshHistoryGoBack()) ||
+		(a.mode == modeYouTube && a.ytRefreshHistoryGoBack()) ||
+		(a.mode == modeHongguo && a.hgRefreshHistoryGoBack()) {
+		return true
+	}
 	if a.browser.on {
 		return a.browserTabGoBack()
 	}
@@ -265,6 +270,11 @@ func (a *app) navigationGoBack() bool {
 
 func (a *app) navigationGoForward() bool {
 	if a.refreshHistoryGoForward() {
+		return true
+	}
+	if (a.mode == modeBili && a.biliRefreshHistoryGoForward()) ||
+		(a.mode == modeYouTube && a.ytRefreshHistoryGoForward()) ||
+		(a.mode == modeHongguo && a.hgRefreshHistoryGoForward()) {
 		return true
 	}
 	if a.browser.on {
