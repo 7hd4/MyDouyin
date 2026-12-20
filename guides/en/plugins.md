@@ -55,6 +55,17 @@ Return `has_more` and `next_cursor` for pagination. To extend a section, reuse i
 
 ---
 
+## Instagram (MyIns) plugin
+
+**Instagram** (plugin ID `ins`, CLI aliases `ins` / `instagram` / `ig` / `myins`) brings Instagram photos, carousels, and Reels into the waterfall layout and `short_feed` player:
+
+- **Feeds and channels**: Discovery channels render photos and carousels in a masonry waterfall, while Reels uses the `short_feed` stream with seamless next-item preloading.
+- **Profiles, search, and direct links**: Search by keyword, hashtag, or `@username` to open creator profiles; paste `instagram.com/p/...`, `instagram.com/reel/...`, `instagram.com/reels/...`, `instagram.com/tv/...`, or `instagr.am/p/...` links directly into plugin search, the browser omnibox, or clipboard detection to open the post.
+- **Gallery, video, and interactions**: Photo and carousel posts open in the full-resolution `gallery` viewer, Reels resolve multi-bitrate video lines with automatic fallback, and signed-in sessions support comments, likes, saves, and follows.
+- **Sign-in**: Import cookies from a browser cURL command, JSON export, or raw Cookie header (`sessionid`, `csrftoken`, `ds_user_id`) to unlock your following timeline and personal posts, saved items, and likes.
+
+---
+
 ## CLI plugin management
 
 Manage plugins from the terminal using the desktop CLI:

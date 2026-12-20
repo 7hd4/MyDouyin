@@ -1402,6 +1402,34 @@ func (a *app) pluginLoadDetailAndEpisodes(p *pluginApp, pl *pluginPlayer, startP
 				pl.detail = detail
 				pl.card = detail.Card
 			}
+			if detailErr == nil && (detail.Card.ContentKind == plugin.ContentKindGallery || len(detail.Images) > 0) && len(eps) == 0 {
+				for i := len(p.stack) - 1; i >= 0; i-- {
+					if p.stack[i] != nil && p.stack[i].kind == pluginPagePlayer && p.stack[i].player == pl {
+						pl.releasePlayer()
+						pl.detailGen++
+						pl.dmGen++
+						p.player = nil
+						card := detail.Card
+						card.Remarks = pluginFirstNonEmpty(card.Remarks, pl.card.Remarks)
+						card.Description = pluginFirstNonEmpty(detail.Description, card.Description, pl.card.Description)
+						d := detail
+						g := &pluginGallery{
+							card:   card,
+							images: detail.Images,
+							detail: &d,
+						}
+						if len(detail.Images) == 0 {
+							g.err = tl("这个图文已经没有图片了")
+						}
+						p.stack[i] = &pluginPage{
+							kind:    pluginPageGallery,
+							title:   pluginFirstNonEmpty(detail.Card.Title, detail.Card.ID),
+							gallery: g,
+						}
+						return
+					}
+				}
+			}
 			if epsErr == nil && len(eps) > 0 {
 				activeTok := pl.currentEpisodeToken()
 				activeNum := pl.currentEpisodeNum()
@@ -2262,7 +2290,7 @@ func (a *app) pluginTick(p *pluginApp, pl *pluginPlayer, at, dur time.Duration) 
 		a.pluginFinish(p, pl)
 		return
 	}
-	if p.id == "xhs" && !pl.preloadedNext && at >= time.Second && !pl.loading && pl.pl.vp.Playing() {
+	if pluginIsWaterfall(p) && !pl.preloadedNext && at >= time.Second && !pl.loading && pl.pl.vp.Playing() {
 		a.pluginPreloadNextNote(p, pl)
 	}
 	pl.lastAt = at
