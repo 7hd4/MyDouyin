@@ -129,7 +129,7 @@ func (a *app) pluginGalleryView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 
 func (g *pluginGallery) picture(c *ui.Context, p *pluginApp, prefix string) {
 	n := len(g.images)
-	if !p.inputFocused(c) && !p.authOpen {
+	if !c.FocusTakesText() && !p.authOpen {
 		if c.Shortcut(0, ui.KeyLeft) && g.index > 0 {
 			g.index--
 		}

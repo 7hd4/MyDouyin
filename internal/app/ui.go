@@ -515,7 +515,8 @@ func (a *app) view(c *ui.Context) {
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
 		xmInputFocused && c.Focused(a.xm.searchBox) || pluginInputFocused && c.Focused(a.activePlugin().searchBox)
 	composerFocused := liveInputFocused || dmInputFocused || commentInputFocused || settingsInputFocused || biliPlayerInputFocused || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox) || c.Focused(a.subPanel.box)
-	otherInput := !pageSearch && (rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || pluginInputFocused)
+	// Any other field taking text keeps the keys too, as Hongguo's 弹幕 bar (#1222): no list of boxes stays whole.
+	otherInput := !pageSearch && (rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || pluginInputFocused || c.FocusTakesText())
 	textFocused := composerFocused || pageSearch || otherInput
 	if !modalOpen && !composerFocused && !otherInput {
 		if a.browser.on {
@@ -588,7 +589,7 @@ func (a *app) view(c *ui.Context) {
 		a.escape()
 	})
 	// Before the player's ?, which it takes while 界面快捷键提示 are on (#1004).
-	a.keyHintKeys(c, modalOpen || textFocused || c.FocusTakesText())
+	a.keyHintKeys(c, modalOpen || textFocused)
 	a.playerKeys(c, modalOpen || textFocused, false)
 	// Mouse side buttons use the same page history as the browser navigation
 	// controls when enabled. Keep Esc as the fallback when there is no page
@@ -882,7 +883,7 @@ func (a *app) view(c *ui.Context) {
 		p = nil
 	}
 	if !modalOpen {
-		a.searchKeys(c, textFocused || c.FocusTakesText())
+		a.searchKeys(c, textFocused)
 	}
 	if a.split.search && !a.split.detached { // 副栏搜索 opened the side's picker
 		a.split.search = false
