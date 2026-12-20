@@ -491,7 +491,7 @@ internal fun PhoneWebLoginSheet(vm: AppViewModel) {
         var progress by remember { mutableFloatStateOf(0f) }
         fun cookieHeader(): String = buildSet {
             addAll(collectCookiesForUrl(site.cookieUrl))
-            if (site.allowsNavigation(currentUrl)) addAll(collectCookiesForUrl(currentUrl))
+            if (site.ownsUrl(currentUrl)) addAll(collectCookiesForUrl(currentUrl))
         }.joinToString("; ")
         // Automatic detection: once the site's session cookie differs from what was there when the
         // sheet opened, import it (one attempt per distinct session). A user already signed in who

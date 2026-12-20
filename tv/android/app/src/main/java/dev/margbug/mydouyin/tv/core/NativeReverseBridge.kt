@@ -55,6 +55,7 @@ internal enum class WebLoginSite(
     val cookieUrl: String = "https://www.$domain/",
     val extraDomains: Set<String> = emptySet(),
     val requiredCookies: Set<String> = emptySet(),
+    private val extraNavigationDomains: Set<String> = emptySet(),
 ) {
     DOUYIN(Mode.DOUYIN, "douyin.com", "https://www.douyin.com/user/self", setOf("sessionid")),
     TIKTOK(Mode.TIKTOK, "tiktok.com", "https://www.tiktok.com/login", setOf("sessionid", "sessionid_ss", "sid_tt")),
@@ -84,6 +85,13 @@ internal enum class WebLoginSite(
         cookieUrl = "https://x.com/",
         extraDomains = setOf("twitter.com"),
         requiredCookies = setOf("auth_token", "ct0"),
+    ),
+    INSTAGRAM(
+        Mode.of("ins"),
+        "instagram.com",
+        "https://www.instagram.com/accounts/login/",
+        setOf("sessionid"),
+        extraNavigationDomains = setOf("facebook.com"),
     );
 
     // Douyin normally requires desktop Chrome 70+ for its volume-balancing AudioWorklet.
@@ -95,14 +103,22 @@ internal enum class WebLoginSite(
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
     }
 
-    fun allowsNavigation(url: String): Boolean {
+    fun ownsUrl(url: String): Boolean = matchesUrl(url, includeExtraDomains = false)
+
+    fun allowsNavigation(url: String): Boolean = matchesUrl(url, includeExtraDomains = true)
+
+    private fun matchesUrl(url: String, includeExtraDomains: Boolean): Boolean {
         val target = url.toHttpUrlOrNull() ?: return false
         if (!target.isHttps || target.port != 443 || target.username.isNotEmpty() || target.password.isNotEmpty()) {
             return false
         }
-        return target.host == domain || target.host.endsWith(".$domain") ||
-            extraDomains.any { target.host == it || target.host.endsWith(".$it") }
+        val host = target.host
+        if (matchesDomain(host, domain) || extraDomains.any { matchesDomain(host, it) }) return true
+        return includeExtraDomains && extraNavigationDomains.any { matchesDomain(host, it) }
     }
+
+    private fun matchesDomain(host: String, domain: String): Boolean =
+        host == domain || host.endsWith(".$domain")
 
     fun cookiesForImport(header: String?): List<WebAuthCookie>? {
         val cookies = header.orEmpty().split(';').mapNotNull { pair ->
@@ -447,7 +463,7 @@ class NativeReverseBridge(
             throw IllegalStateException("此电视系统没有可用的 WebView：${t.message}")
         }
         if (pageUrl != key) {
-            val site = WebLoginSite.entries.firstOrNull { it.allowsNavigation(url) }
+            val site = WebLoginSite.entries.firstOrNull { it.ownsUrl(url) }
             val userAgent = site?.desktopUserAgent(systemUserAgent, blank) ?: systemUserAgent
             if (view.settings.userAgentString != userAgent) view.settings.userAgentString = userAgent
             if (!blank && site == WebLoginSite.DOUYIN) {
@@ -577,7 +593,7 @@ internal fun clearDouyinCookies(manager: CookieManager) {
 
 /** Returns true when the page must reload under a different login. Called under evalLock, before page(). */
 internal fun seedWebCookies(manager: CookieManager, url: String, seeds: List<SeedCookie>): Boolean {
-    val site = WebLoginSite.entries.firstOrNull { it.allowsNavigation(url) } ?: return false
+    val site = WebLoginSite.entries.firstOrNull { it.ownsUrl(url) } ?: return false
     if (site != WebLoginSite.DOUYIN && site != WebLoginSite.TIKTOK) return false
     val now = System.currentTimeMillis() / 1000
     val valid = seeds.filter { cookie ->
@@ -667,7 +683,7 @@ internal fun collectCookiesForUrl(
     if (cookieManager == null) return emptyList()
     runCatching { cookieManager.flush() }
     val urls = buildList {
-        val site = WebLoginSite.entries.firstOrNull { it.allowsNavigation(url) }
+        val site = WebLoginSite.entries.firstOrNull { it.ownsUrl(url) }
         if (site != null) {
             for (extra in site.extraDomains) {
                 val extraUrl = "https://$extra/"

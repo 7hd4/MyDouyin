@@ -42,6 +42,7 @@ enum AuthLoginFlow {
         let auth = store.authStates[mode] ?? CoreAuthState()
         let canImport = auth.canImport || mode.capabilities.contains(.cookieAuth) || mode.capabilities.contains(.webLogin)
         let web = WebLoginSiteSpec.forMode(mode)
+        let canImport = auth.canImport || (mode.isPlugin && (mode.capabilities.contains(.cookieAuth) || mode.capabilities.contains(.webLogin)))
         let sheet = UIAlertController(
             title: "登录 \(mode.label)",
             message: mode.needsProxy ? "需要先在上方配置海外代理" : nil,
@@ -230,21 +231,29 @@ struct WebLoginSiteSpec: Sendable {
                 sessionCookies: ["auth_token"],
                 requiredCookies: ["auth_token", "ct0"]
             )
+        case .ins:
+            return WebLoginSiteSpec(
+                domain: "instagram.com",
+                oauthDomains: ["facebook.com"],
+                loginURL: URL(string: "https://www.instagram.com/accounts/login/")!,
+                sessionCookies: ["sessionid"]
+            )
         default:
             return nil
         }
     }
 
     func owns(host: String) -> Bool {
-        let host = host.lowercased()
-        if host == domain || host.hasSuffix("." + domain) { return true }
-        return extraDomains.contains { host == $0 || host.hasSuffix("." + $0) }
+        Self.matches(host: host, domain: domain) || extraDomains.contains { Self.matches(host: host, domain: $0) }
     }
 
     func allowsNavigation(host: String) -> Bool {
-        if owns(host: host) { return true }
+        owns(host: host) || oauthDomains.contains { Self.matches(host: host, domain: $0) }
+    }
+
+    private static func matches(host: String, domain: String) -> Bool {
         let host = host.lowercased()
-        return oauthDomains.contains { host == $0 || host.hasSuffix("." + $0) }
+        return host == domain || host.hasSuffix("." + domain)
     }
 
     /// True when every cookie in `requiredCookies` is present with a non-empty value on a domain owned by this site.
@@ -616,7 +625,9 @@ final class WebLoginViewController: UIViewController, WKNavigationDelegate, WKUI
         if scheme == "about" { return .allow }
         guard scheme == "https" else { return .cancel }
         let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
-        return !mainFrame || site.allowsNavigation(host: url.host ?? "") ? .allow : .cancel
+        if !mainFrame { return .allow }
+        let safeOrigin = (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
+        return safeOrigin && site.allowsNavigation(host: url.host ?? "") ? .allow : .cancel
     }
 
     func webView(
@@ -627,7 +638,8 @@ final class WebLoginViewController: UIViewController, WKNavigationDelegate, WKUI
     ) -> WKWebView? {
         guard navigationAction.targetFrame == nil else { return nil }
         if let url = navigationAction.request.url, let scheme = url.scheme?.lowercased(), scheme != "about" {
-            guard scheme == "https", site.allowsNavigation(host: url.host ?? "") else { return nil }
+            let safeOrigin = (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
+            guard scheme == "https", safeOrigin, site.allowsNavigation(host: url.host ?? "") else { return nil }
         }
         if mode == .twitter {
             configuration.applicationNameForUserAgent = Self.twitterSafariApplicationName

@@ -28,6 +28,8 @@ struct ModeID: RawRepresentable, Hashable, Sendable, Codable, WireDefaultable, E
     static let dongpian: ModeID = "dongpian"
     /// The official 推特 (X) plugin. Named for built-in web login routing and tests: it is a plugin like any other.
     static let twitter: ModeID = "twitter"
+    /// The official Instagram plugin. Named for built-in web login routing and tests: it is a plugin like any other.
+    static let ins: ModeID = "ins"
 
     /// The sites compiled into the core, in the app's default order.
     static let builtins: [ModeID] = [.douyin, .tiktok, .hongguo, .bili, .youtube, .renren, .tvbox, .live, .fanqie, .ximalaya]
