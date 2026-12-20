@@ -365,6 +365,47 @@ func TestXHSImportedCookieReplacesVisitorSession(t *testing.T) {
 	wantOnlySession(t, "after import", site.take(), "member")
 }
 
+// #1153: the cookie can be pasted as the browser gives it: a Copy as cURL
+// (bash or cmd), a Cookie header, or an exported JSON list.
+func TestXHSImportsCookieAsTheBrowserCopiesIt(t *testing.T) {
+	a1 := strings.Repeat("a", 52)
+	for name, paste := range map[string]string{
+		"curl bash": "curl 'https://edith.xiaohongshu.com/api/sns/web/v2/user/me' \\\n  -H 'accept: application/json' \\\n  -b 'a1=" + a1 + "; web_session=member; xsecappid=xhs-pc-web' \\\n  -H 'origin: https://www.xiaohongshu.com'",
+		"curl cmd":  "curl ^\"https://edith.xiaohongshu.com/api/sns/web/v2/user/me^\" ^\n  -H ^\"accept: application/json^\" ^\n  -b ^\"a1=" + a1 + "; web_session=member^\" ^\n  -H ^\"origin: https://www.xiaohongshu.com^\"",
+		"header":    "Cookie: a1=" + a1 + "; web_session=member",
+		"json":      `[{"name":"a1","value":"` + a1 + `"},{"name":"web_session","value":"member"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst := newXHSSite(t, confirmInBody).open(t, t.TempDir())
+			if err := inst.ImportCookie(paste); err != nil {
+				t.Fatal(err)
+			}
+			xhsSignedIn(t, "after import", inst)
+		})
+	}
+}
+
+// A cookie that isn't signed in is refused with the reason, and leaves the
+// plugin signed out rather than believing it.
+func TestXHSRefusesACookieThatIsNotSignedIn(t *testing.T) {
+	for paste, want := range map[string]string{
+		"a1=" + strings.Repeat("a", 52) + "; web_session=visitor-9": "未登录（访客）",
+		"a1=" + strings.Repeat("a", 52) + "; webId=x":               "没有 web_session",
+	} {
+		inst := newXHSSite(t, confirmInBody).open(t, t.TempDir())
+		err := inst.ImportCookie(paste)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("import %q: %v, want %q", paste, err, want)
+		}
+		t.Logf("shown: %v", err)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if a, err := inst.AuthStatus(ctx); err != nil || a.SignedIn {
+			t.Fatalf("auth after a refused cookie: %+v %v", a, err)
+		}
+		cancel()
+	}
+}
+
 // #1098: a security host that takes requests and never answers (dropped by a
 // filter on the user's network) held the cold-start chain, which waits on it
 // six times. The QR code never appeared within the dialog's 20 s and 自检's

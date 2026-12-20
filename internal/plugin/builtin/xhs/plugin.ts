@@ -1052,8 +1052,8 @@ export async function authStatus(): Promise<AuthInfo> {
   };
 }
 
-export function importCookie(raw: string): void {
-  apiImportCookie(raw);
+export async function importCookie(raw: string): Promise<void> {
+  await apiImportCookie(raw);
   resetNotes();
 }
 

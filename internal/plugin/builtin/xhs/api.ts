@@ -1280,29 +1280,64 @@ export async function authStatus(): Promise<AuthSnapshot> {
   }
 }
 
-export function importCookie(raw: string): void {
-  // 兼容 "a1=..; web_session=..;" 单行 cookie 或 JSON {"cookie": "..."}
-  let cookie = (raw || "").trim();
-  const j = cookie.startsWith("{") ? safeJSON(cookie) : null;
-  if (j) cookie = String(j.cookie || j.cookies || "").trim();
-  if (!cookie) return;
-  for (const seg of cookie.split(";")) {
+// cookieFromPaste 是用户从浏览器复制来的登录态里的 Cookie 串：整段「Cookie: …」请求头、
+// k=v; k2=v2、开发者工具「复制为 cURL」（bash 或 cmd，-b 或 -H 'cookie: …'），
+// 或 {cookie} / {cookies:[{name,value}]} / [{name,value}] JSON。
+export function cookieFromPaste(raw: string): string {
+  let s = (raw || "").trim();
+  if (/^curl(\.exe)?\s/i.test(s)) {
+    if (/\^\r?\n/.test(s)) s = s.replace(/\^\r?\n/g, " ").replace(/\^(.)/g, "$1"); // cmd：^ 转义与续行
+    const flat = s.replace(/\\\r?\n/g, " ");
+    const m = flat.match(/(?:-b|--cookie)\s+(['"])(.*?)\1/i) || flat.match(/(?:-H|--header)\s+(['"])cookie:\s*(.*?)\1/i);
+    return m ? m[2].trim() : "";
+  }
+  if (s.startsWith("{") || s.startsWith("[")) {
+    const j = safeJSON(s);
+    const list = Array.isArray(j) ? j : Array.isArray(j?.cookies) ? j.cookies : null;
+    if (list) return list.filter((c: any) => c?.name && c?.value).map((c: any) => `${c.name}=${c.value}`).join("; ");
+    if (typeof j?.cookie === "string") s = j.cookie.trim();
+  }
+  return s.replace(/^cookie:\s*/i, "");
+}
+
+// importCookie 把浏览器里已登录的 Cookie 写进各业务域，盖掉访客的同名 cookie（含
+// .xiaohongshu.com 上的），再用 user/me 核对：没有 web_session、是访客、已失效都报中文原因，
+// 并退回未登录（清掉刚写的）；风控挡住无法核对时保留 Cookie，让用户稍后刷新。
+export async function importCookie(raw: string): Promise<void> {
+  const pairs: [string, string][] = [];
+  for (const seg of cookieFromPaste(raw).split(";")) {
     const i = seg.indexOf("=");
-    if (i < 0) continue;
-    const name = seg.slice(0, i).trim();
-    const value = seg.slice(i + 1).trim();
-    if (!name) continue;
-    // 写入主域 + API 域两个目标（sessionStore 按 host 匹配）
-    for (const target of [EDITH, SO, WWW, AS]) {
-      setCookieKV(name, value, target);
-    }
+    const name = i > 0 ? seg.slice(0, i).trim() : "";
+    if (name) pairs.push([name, seg.slice(i + 1).trim()]);
+  }
+  if (!pairs.some(([name, value]) => name === "web_session" && value)) {
+    throw new Error("这段内容里没有 web_session，请在已登录的小红书网页上复制 Cookie 或 cURL");
+  }
+  for (const [name, value] of pairs) {
+    for (const target of [EDITH, SO, WWW, AS]) setCookieKV(name, value, apiBase(target));
     if (name === "a1") kvSet(K_A1, value);
     if (name === "gid") kvSet(K_GID, value);
     if (name === "webBuild") kvSet(K_WEB_BUILD, value);
     if (name === "loadts") kvSet(K_LOADTS, value);
     if (name === "abRequestId") kvSet(K_ABID, value);
   }
-  kvSet("__session_authenticated", cookieVal(apiBase(EDITH), "web_session") ? "true" : "");
+  let me: any;
+  try {
+    me = await signedRequest("GET", "/api/sns/web/v2/user/me");
+  } catch (e) {
+    if (e instanceof ApiError && e.verify) {
+      throw new Error("Cookie 已保存，但小红书要求安全验证，暂时核对不了登录状态，请稍后刷新");
+    }
+    logoutSession();
+    throw new Error(`这段 Cookie 无效或已过期（${String((e as any)?.message || e).replace(/^xhs: /, "").slice(0, 80)}），请重新复制`);
+  }
+  if (!me || me.guest || !me.user_id) {
+    logoutSession();
+    throw new Error("这段 Cookie 是未登录（访客）状态，请先在小红书网页上登录，再复制");
+  }
+  kvSet(K_USER_ID, String(me.user_id));
+  kvSet(K_NICKNAME, String(me.nickname || ""));
+  kvSet("__session_authenticated", "true");
 }
 
 function safeJSON(s: string): any {
