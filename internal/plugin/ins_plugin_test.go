@@ -973,3 +973,33 @@ func TestInsPluginVerifyAndEndToEndContract(t *testing.T) {
 		}
 	}
 }
+
+func TestInsPluginProxyPolicyAndDefaultDirect(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	reg, _ := installInsPlugin(t)
+	defer reg.Close()
+
+	m, ok := reg.Manifest("ins")
+	if !ok {
+		t.Fatal("ins manifest missing after install")
+	}
+	if m.Network.ProxyPolicy != "proxy" {
+		t.Fatalf("ins Network.ProxyPolicy = %q, want %q", m.Network.ProxyPolicy, "proxy")
+	}
+	if defaultDirectForManifest(m, "") {
+		t.Fatal("defaultDirectForManifest(ins, \"\") = true, want false so OS system proxy is used")
+	}
+	if defaultDirectForManifest(m, "http://127.0.0.1:7890") {
+		t.Fatal("defaultDirectForManifest(ins, proxyURL) = true, want false")
+	}
+	if defaultDirectForManifest(Manifest{Network: NetworkPolicy{ProxyPolicy: "system"}}, "") {
+		t.Fatal("defaultDirectForManifest(system, \"\") = true, want false")
+	}
+	if !defaultDirectForManifest(Manifest{Network: NetworkPolicy{ProxyPolicy: "direct"}}, "http://127.0.0.1:7890") {
+		t.Fatal("defaultDirectForManifest(direct, proxyURL) = false, want true")
+	}
+	if !defaultDirectForManifest(Manifest{}, "") {
+		t.Fatal("defaultDirectForManifest(empty, \"\") = false, want true")
+	}
+}

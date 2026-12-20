@@ -661,6 +661,7 @@ type pluginApp struct {
 	authErr     string
 	qr        pluginQRLogin
 	cookieWeb pluginCookieWebLogin
+	webSign   pluginWebSign
 	// authByCookie / authByWeb: the sign-in dialog of a plugin that takes
 	// cookies shows 导入 Cookie or 网页扫码 in place of its native QR code.
 	authByCookie bool
@@ -998,6 +999,7 @@ func (a *app) pluginSuspend(id string) {
 		p.closeWebLogin()
 		p.stopQR()
 		p.closeCookieWebLogin()
+		a.pluginStopWebSign(p)
 		p.authOpen = false
 		if p.ai.cancel != nil {
 			p.ai.cancel()
@@ -1113,6 +1115,7 @@ func (a *app) pluginEscape() bool {
 		p.closeCookieWebLogin()
 		p.cookieWeb.relogin = false
 		p.cookieWeb.initialized = false
+		a.pluginStopWebSign(p)
 		return true
 	}
 	if a.theater || a.fullScreen() {
@@ -1932,16 +1935,13 @@ func (a *app) pluginReloadAfterAuth(p *pluginApp) {
 	}
 
 	if pluginIsSocialFeed(p) {
-		p.wf.chansAuth = 0
 		for _, l := range p.wf.lists {
 			if l != nil {
 				l.reset()
 			}
 		}
-		p.wf.lists = nil
-		p.wf.scrollOwner = ""
+		pluginResetWaterfallForAuth(p)
 		p.wf.scroll = ui.ScrollState{}
-		p.wf.notes = nil
 		p.tl.transOverride = nil
 		p.tl.transFetched = nil
 		p.tl.transBusy = nil
@@ -2038,7 +2038,7 @@ func (a *app) pluginImportCookieFor(p *pluginApp, raw string) {
 			} else {
 				p.authInfo.SignedIn = true
 			}
-			if pluginQRCapable(p) { // an account's cookie: signed in as a scan signs in
+			if pluginQRCapable(p) || pluginWebSignCapable(p) {
 				a.pluginSignedIn(p, pluginFirstNonEmpty(p.authInfo.Nickname, p.authInfo.UserID))
 				return
 			}
@@ -2061,21 +2061,42 @@ func (a *app) pluginImportCookieFor(p *pluginApp, raw string) {
 	}()
 }
 
+func pluginResetWaterfallForAuth(p *pluginApp) {
+	if p == nil {
+		return
+	}
+	p.wf.chans = nil
+	p.wf.chansAuth = 0
+	p.wf.chansBusy = false
+	p.wf.lists = nil
+	p.wf.notes = nil
+	p.wf.scrollOwner = ""
+	if !p.authInfo.SignedIn && p.wf.chanID == "me" {
+		p.wf.chanID = ""
+	}
+}
+
 func (a *app) pluginLogoutFor(p *pluginApp) {
 	if p == nil || p.inst == nil || p.logoutBusy || !p.hasCap(plugin.CapCookieAuth) {
 		return
 	}
+	a.pluginStopWebSign(p)
 	p.logoutBusy = true
 	p.authErr = ""
 	p.closeCookieWebLogin()
 	inst := p.inst
 	label := p.displayLabel()
+	_, webDomain, hasWebSign := pluginWebSignSpec(p.manifest)
+	proxySess := a.overseas.session
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err := inst.Logout(ctx)
 		cancel()
 		if err == nil {
 			a.pluginClearWebQRAuthCookies(p)
+			if hasWebSign && webDomain != "" {
+				clearOverseasCookies(proxySess, webDomain)
+			}
 		}
 		a.post(func() {
 			if !a.pluginAlive(p) {
@@ -2092,7 +2113,7 @@ func (a *app) pluginLogoutFor(p *pluginApp) {
 			p.cookieWeb.relogin = false
 			p.cookieWeb.initialized = false
 			a.pluginClearCookieWebSessions(p)
-			if p.hasCap(plugin.CapAISearch) {
+			if p.hasCap(plugin.CapAISearch) || pluginWebSignCapable(p) {
 				a.toast = fmt.Sprintf("已退出 %s 会话", label)
 			} else {
 				a.toast = "已退出登录，恢复访客模式"
@@ -2110,8 +2131,9 @@ func (a *app) pluginAccountRow(c *ui.Context, m plugin.Manifest, row func(string
 	id := strings.TrimSpace(m.ID)
 	label := pluginDisplayLabel(m)
 	qr := m.HasCapability(plugin.CapQRLogin) // signs in in its QR dialog (a paste there too with cookie_auth)
+	_, _, hasWebSign := pluginWebSignSpec(m)
 	webCookie := pluginSupportsCookieWebLogin(m)
-	accountLike := qr || webCookie
+	accountLike := qr || webCookie || hasWebSign
 	// Passive read only: never call ensurePlugin() while rendering settings.
 	who := onOff(accountLike, "未登录", onOff(m.HasCapability(plugin.CapAISearch), "匿名直连（免登录可看全库影视与短剧）", "访客模式（可导入 Cookie 解锁完整内容）"))
 	signedIn := false

@@ -78,7 +78,7 @@
 - **信息流与频道**：发现流按瀑布流展示图文与多图轮播，Reels 频道走 `short_feed` 竖屏短视频流，支持在详情页无缝切换同列下一条作品。
 - **博主主页与搜索**：支持关键词与话题搜索，输入 `@username` 可定位博主主页并浏览作品，直接粘贴 `instagram.com/p/...`、`instagram.com/reel/...`、`instagram.com/reels/...`、`instagram.com/tv/...` 或 `instagr.am/p/...` 链接可在搜索框、浏览器地址栏与剪贴板识别中直开。
 - **详情与互动**：多图轮播以 `gallery` 无损原图图集打开，Reels 提供多码率视频播放与自动切线回退，支持查看与发表评论以及点赞、收藏与关注互动。
-- **登录**：支持 Cookie 导入（可粘贴浏览器 cURL、JSON 或包含 `sessionid` / `csrftoken` / `ds_user_id` 的 Cookie 字符串），登录后解锁关注时间线与个人主页（发帖、收藏与点赞）。
+- **登录**：支持应用内**网页登录**（内置官方登录页，支持账号密码、双重验证、通行密钥与 Facebook 等第三方登录，自动跟随海外代理设置并在登录成功后同步会话）与 **导入 Cookie**（可粘贴浏览器 cURL、JSON 或包含 `sessionid` / `csrftoken` / `ds_user_id` 的 Cookie 字符串）双通道，登录后解锁关注时间线与个人主页（发帖、收藏与点赞）。
 
 ---
 

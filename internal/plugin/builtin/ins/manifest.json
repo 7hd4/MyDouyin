@@ -19,7 +19,7 @@
   "network": {
     "baseUrl": "https://www.instagram.com",
     "loginUrl": "https://www.instagram.com/accounts/login/",
-    "proxyPolicy": "system",
+    "proxyPolicy": "proxy",
     "allowedHosts": [
       "*.instagram.com",
       "instagram.com",

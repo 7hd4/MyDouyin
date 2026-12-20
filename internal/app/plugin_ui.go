@@ -452,7 +452,7 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 		} else if p.webSession != nil {
 			ui.Text(c, tl(onOff(signedIn, "已登录", "扫码登录"))).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
 		} else if signedIn {
-			ui.Text(c, tl("已导入会话")).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine()
+			ui.Text(c, tl(onOff(pluginQRCapable(p) || pluginWebSignCapable(p) || pluginSupportsCookieWebLogin(p.manifest), "已登录", "已导入会话"))).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine()
 		} else {
 			// Quota is a session-bound plugin's (懂片帝), not a sign-in's.
 			ui.Text(c, tl(onOff(p.authInfo.QuotaMax > 0, "会话 / 额度", "登录"))).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
@@ -468,9 +468,11 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 			p.closeCookieWebLogin()
 			p.cookieWeb.relogin = false
 			p.cookieWeb.initialized = false
+			a.pluginStopQR(p)
+			a.pluginStopWebSign(p)
 			return
 		}
-		if pluginQRCapable(p) || pluginSupportsCookieWebLogin(p.manifest) {
+		if pluginQRCapable(p) || pluginWebSignCapable(p) || pluginSupportsCookieWebLogin(p.manifest) {
 			a.pluginOpenAuth(p)
 			return
 		}
@@ -496,11 +498,18 @@ func (a *app) pluginDialogs(c *ui.Context) {
 			p.cookieWeb.initialized = false
 		}
 	}
+	if p != nil && !p.authOpen && (p.webSign.cancel != nil || p.webSign.view != nil) {
+		a.pluginStopWebSign(p)
+	}
 	if p == nil || !p.authOpen {
 		return
 	}
 	if pluginQRCapable(p) {
 		a.pluginQRDialog(c, p)
+		return
+	}
+	if pluginWebSignCapable(p) {
+		a.pluginWebSignDialog(c, p)
 		return
 	}
 	if pluginSupportsCookieWebLogin(p.manifest) {

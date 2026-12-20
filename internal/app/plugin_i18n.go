@@ -541,4 +541,15 @@ func init() {
 	enText["波兰语"] = "Polish"
 	enText["乌克兰语"] = "Ukrainian"
 	enText["印地语"] = "Hindi"
+
+	// Embedded WebView sign-in (plugin_websign.go).
+	enText["当前环境不支持内置网页登录，请切换至导入 Cookie 或在浏览器登录"] = "Built-in web sign-in is unavailable here. Switch to Import Cookie or sign in via your browser."
+	enText["需要桌面窗口才能打开内置网页登录，请切换至导入 Cookie"] = "A desktop window is required for built-in web sign-in. Switch to Import Cookie."
+	enText["打开内置网页登录失败，请切换至导入 Cookie 或在浏览器登录"] = "Couldn't open built-in web sign-in. Switch to Import Cookie or sign in via your browser."
+	enText["正在准备网页登录…"] = "Preparing web sign-in…"
+	enText["请在下方页面完成登录（支持密码、双重验证与第三方登录），成功后自动同步"] = "Sign in below (password, 2FA, and third-party sign-in supported). Your session syncs automatically."
+	enText["网页登录加载失败，请检查网络代理后重试，或切换至导入 Cookie"] = "Web sign-in failed to load. Check your proxy and retry, or switch to Import Cookie."
+	enText["登录状态尚未就绪，请继续在页面内完成验证"] = "Sign-in isn't complete yet. Finish verification on the page below."
+	enText["尚未检测到登录态，请先在下方页面完成登录"] = "No signed-in session detected yet. Complete sign-in on the page below first."
+	enText["正在重新加载登录页…"] = "Reloading sign-in page…"
 }

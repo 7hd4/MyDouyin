@@ -10,8 +10,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo"
 
 	"douyin/internal/media"
 	"douyin/internal/plugin"
@@ -360,4 +363,468 @@ func TestPluginInsClipboardAndOmniboxRouting(t *testing.T) {
 		top := ap.top()
 		return top != nil && top.kind == pluginPageGallery && top.gallery != nil && len(top.gallery.images) == 1
 	})
+}
+
+func newInsWebSignFixtureServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	hasSession := func(r *http.Request) bool {
+		ck, err := r.Cookie("sessionid")
+		return err == nil && strings.TrimSpace(ck.Value) != ""
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		signedIn := hasSession(r)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/accounts/current_user/":
+			if !signedIn {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user": map[string]any{
+					"pk":        "9001",
+					"username":  "ig_tester",
+					"full_name": "IG Tester",
+				},
+			})
+
+		case "/api/v1/feed/timeline/":
+			if !signedIn {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"feed_items": []map[string]any{
+					{
+						"media_or_ad": map[string]any{
+							"pk":         "6001",
+							"code":       "DC6followT1",
+							"media_type": 1,
+							"like_count": 777,
+							"caption":    map[string]any{"text": "Following timeline post"},
+							"user": map[string]any{
+								"pk":        "1001",
+								"username":  "natgeo",
+								"full_name": "National Geographic",
+							},
+							"image_versions2": map[string]any{
+								"candidates": []map[string]any{
+									{"url": "https://scontent.cdninstagram.com/p/follow-1.jpg", "width": 1080, "height": 1080},
+								},
+							},
+						},
+					},
+				},
+				"more_available": false,
+			})
+
+		case "/api/v1/discover/web/explore_grid/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sectional_items": []map[string]any{
+					{
+						"layout_content": map[string]any{
+							"medias": []map[string]any{
+								{
+									"media": map[string]any{
+										"pk":         "7001",
+										"code":       "DC7explore1",
+										"media_type": 1,
+										"like_count": 120,
+										"caption":    map[string]any{"text": "Explore post"},
+										"user": map[string]any{
+											"pk":        "1001",
+											"username":  "natgeo",
+											"full_name": "National Geographic",
+										},
+										"image_versions2": map[string]any{
+											"candidates": []map[string]any{
+												{"url": "https://scontent.cdninstagram.com/p/explore-1.jpg", "width": 1080, "height": 1080},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+				"more_available": false,
+			})
+
+		case "/api/v1/users/web_profile_info/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"user": map[string]any{
+						"id":        "1001",
+						"username":  "natgeo",
+						"full_name": "National Geographic",
+						"edge_owner_to_timeline_media": map[string]any{
+							"page_info": map[string]any{"has_next_page": false, "end_cursor": ""},
+							"edges": []map[string]any{
+								{
+									"node": map[string]any{
+										"__typename":  "GraphImage",
+										"id":          "7001",
+										"shortcode":   "DC7explore1",
+										"dimensions":  map[string]any{"width": 1080, "height": 1080},
+										"display_url": "https://scontent.cdninstagram.com/p/explore-1.jpg",
+										"edge_media_to_caption": map[string]any{
+											"edges": []map[string]any{
+												{"node": map[string]any{"text": "Guest explore post"}},
+											},
+										},
+										"edge_media_preview_like": map[string]any{"count": 120},
+										"owner": map[string]any{
+											"id":        "1001",
+											"username":  "natgeo",
+											"full_name": "National Geographic",
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func stubPluginWebSignHooks(
+	t *testing.T,
+	available bool,
+	headless bool,
+	pollInterval time.Duration,
+	readFn func(*mygo.Session, string) ([]mygo.Cookie, error),
+) {
+	t.Helper()
+	oldAvail := pluginWebSignAvailableFn
+	oldHeadless := pluginWebSignHeadlessPoll
+	oldPoll := pluginWebSignPollInterval
+	oldRead := pluginWebSignReadCookiesFn
+	t.Cleanup(func() {
+		pluginWebSignAvailableFn = oldAvail
+		pluginWebSignHeadlessPoll = oldHeadless
+		pluginWebSignPollInterval = oldPoll
+		pluginWebSignReadCookiesFn = oldRead
+	})
+	pluginWebSignAvailableFn = func() bool { return available }
+	pluginWebSignHeadlessPoll = headless
+	pluginWebSignPollInterval = pollInterval
+	if readFn != nil {
+		pluginWebSignReadCookiesFn = readFn
+	}
+}
+
+func hasChannelID(chans []plugin.ChannelSpec, id string) bool {
+	for _, ch := range chans {
+		if ch.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPluginInsWebSignDialogDefaultsAndSettingsRow(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	srv := newInsWebSignFixtureServer(t)
+	defer srv.Close()
+
+	stubPluginWebSignHooks(t, true, true, time.Hour, func(*mygo.Session, string) ([]mygo.Cookie, error) {
+		return nil, nil
+	})
+
+	env := newPluginTestEnv(t)
+	a, tt := env.a, env.tt
+	t.Cleanup(a.pluginsClose)
+	p := installInsAppPlugin(t, a, srv.URL)
+	a.mode = p.mode()
+
+	a.settingsOpen = true
+	a.settingsPage = settingsChannels
+	tt.Frame()
+	for _, want := range []string{"Instagram账号", "未登录", "登录Instagram"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("settings account row missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("登录Instagram"); err != nil {
+		t.Fatalf("click 登录Instagram: %v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	if a.settingsOpen || !p.authOpen || p.authByCookie {
+		t.Fatalf("expected 网页登录 dialog open from settings, settingsOpen=%v authOpen=%v authByCookie=%v",
+			a.settingsOpen, p.authOpen, p.authByCookie)
+	}
+	for _, want := range []string{"登录Instagram", "网页登录", "导入 Cookie"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("dialog missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if _, hasOld := tt.Find("Instagram会话与额度"); hasOld {
+		t.Fatalf("unexpected legacy 会话与额度 dialog; texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("导入 Cookie"); err != nil {
+		t.Fatalf("click 导入 Cookie: %v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !p.authByCookie || p.webSign.cancel != nil {
+		t.Fatalf("expected 导入 Cookie tab to stop webSign, authByCookie=%v cancel=%v", p.authByCookie, p.webSign.cancel != nil)
+	}
+	if _, ok := tt.Find("保存会话"); !ok {
+		t.Fatalf("导入 Cookie tab missing 保存会话; texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("网页登录"); err != nil {
+		t.Fatalf("click 网页登录: %v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	if p.authByCookie || p.webSign.cancel == nil {
+		t.Fatalf("expected switching back to 网页登录 to restart poller, authByCookie=%v cancel=%v", p.authByCookie, p.webSign.cancel != nil)
+	}
+
+	p.authOpen = false
+	tt.Frame()
+	if p.webSign.cancel != nil {
+		t.Fatal("closing dialog must stop webSign")
+	}
+
+	if err := tt.Click("登录"); err != nil {
+		t.Fatalf("click top-right 登录 pill: %v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !p.authOpen || p.authByCookie {
+		t.Fatalf("top-right 登录 pill did not open 网页登录 default, authOpen=%v authByCookie=%v", p.authOpen, p.authByCookie)
+	}
+	for _, want := range []string{"登录Instagram", "网页登录", "导入 Cookie"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("dialog from pill missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if _, hasOld := tt.Find("Instagram会话与额度"); hasOld {
+		t.Fatalf("unexpected legacy 会话与额度 dialog from pill; texts=%q", tt.Texts())
+	}
+}
+
+func TestPluginInsWebSignAutoHarvestAndWaterfallRefresh(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	srv := newInsWebSignFixtureServer(t)
+	defer srv.Close()
+
+	var (
+		cookieMu   sync.Mutex
+		phase      int
+		guestPolls atomic.Int32
+	)
+	stubPluginWebSignHooks(t, true, true, 15*time.Millisecond, func(_ *mygo.Session, domain string) ([]mygo.Cookie, error) {
+		if domain != "instagram.com" {
+			t.Errorf("unexpected webSign cookie domain %q", domain)
+		}
+		cookieMu.Lock()
+		p := phase
+		cookieMu.Unlock()
+		switch p {
+		case 0:
+			return nil, nil
+		case 1:
+			guestPolls.Add(1)
+			return []mygo.Cookie{
+				{Name: "csrftoken", Value: "g1"},
+				{Name: "mid", Value: "m1"},
+			}, nil
+		default:
+			return []mygo.Cookie{
+				{Name: "csrftoken", Value: "c2"},
+				{Name: "mid", Value: "m1"},
+				{Name: "ds_user_id", Value: "9001"},
+				{Name: "sessionid", Value: "9001%3Asecret"},
+			}, nil
+		}
+	})
+
+	env := newPluginTestEnv(t)
+	a, tt := env.a, env.tt
+	t.Cleanup(a.pluginsClose)
+	p := installInsAppPlugin(t, a, srv.URL)
+	a.mode = p.mode()
+
+	p.wf.chanID = "explore"
+	p.wf.tab = map[string]string{"explore": "following"}
+	a.pluginEnsureLoadedFor(p)
+	env.wait(t, "guest following error", func() bool {
+		if !p.authChecked {
+			return false
+		}
+		a.pluginEnsureLoadedFor(p)
+		l := p.wf.lists["explore\x00following"]
+		return l != nil && !l.loading && l.err != "" && !p.wf.chansBusy && p.wf.chansAuth == 1
+	})
+	if hasChannelID(p.wf.chans, "me") {
+		t.Fatalf("guest channels unexpectedly include me: %+v", p.wf.chans)
+	}
+
+	a.pluginOpenAuth(p)
+	env.wait(t, "webSign ready", func() bool {
+		return p.webSign.cancel != nil && p.webSign.status != "正在准备网页登录…"
+	})
+
+	cookieMu.Lock()
+	phase = 1
+	cookieMu.Unlock()
+	env.wait(t, "guest cookie polls", func() bool {
+		return guestPolls.Load() >= 2
+	})
+	tt.Frame()
+	if !p.authOpen || p.authInfo.SignedIn || p.webSign.err != "" || p.webSign.cancel == nil {
+		t.Fatalf("guest cookies must be silently ignored: authOpen=%v signedIn=%v err=%q cancel=%v",
+			p.authOpen, p.authInfo.SignedIn, p.webSign.err, p.webSign.cancel != nil)
+	}
+
+	cookieMu.Lock()
+	phase = 2
+	cookieMu.Unlock()
+	env.wait(t, "auto-harvest sign-in", func() bool {
+		return !p.authOpen && p.authInfo.SignedIn
+	})
+	if p.authInfo.Nickname != "ig_tester" || p.authInfo.UserID != "9001" {
+		t.Fatalf("unexpected signed-in AuthInfo: %+v", p.authInfo)
+	}
+	if p.webSign.cancel != nil || p.webSign.view != nil {
+		t.Fatal("webSign must stop after completing sign-in")
+	}
+	if _, ok := tt.Find("已登录Instagram：ig_tester"); !ok {
+		t.Fatalf("missing signed-in toast; texts=%q", tt.Texts())
+	}
+
+	env.wait(t, "signed-in waterfall refresh", func() bool {
+		l := p.wf.lists["explore\x00following"]
+		return !p.wf.chansBusy && p.wf.chansAuth == 2 && hasChannelID(p.wf.chans, "me") &&
+			l != nil && !l.loading && l.err == "" && len(l.items) == 1
+	})
+	if got := p.wf.lists["explore\x00following"].items[0].ID; got != "ins:DC6followT1" {
+		t.Fatalf("reloaded following item = %q, want ins:DC6followT1", got)
+	}
+}
+
+func TestPluginInsWebSignManualCheckFallbackAndLogout(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	srv := newInsWebSignFixtureServer(t)
+	defer srv.Close()
+
+	stubPluginWebSignHooks(t, true, true, time.Hour, func(*mygo.Session, string) ([]mygo.Cookie, error) {
+		return []mygo.Cookie{
+			{Name: "csrftoken", Value: "g1"},
+			{Name: "mid", Value: "m1"},
+		}, nil
+	})
+
+	env := newPluginTestEnv(t)
+	a, tt := env.a, env.tt
+	t.Cleanup(a.pluginsClose)
+	p := installInsAppPlugin(t, a, srv.URL)
+	a.mode = p.mode()
+
+	a.pluginOpenAuth(p)
+	env.wait(t, "manual check dialog ready", func() bool {
+		return p.webSign.cancel != nil && p.webSign.status != "正在准备网页登录…"
+	})
+	tt.Frame()
+
+	if err := tt.Click("检查登录"); err != nil {
+		t.Fatalf("click 检查登录: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "manual check missing session", func() bool {
+		return !p.webSign.busy && p.webSign.status == "尚未检测到登录态，请先在下方页面完成登录"
+	})
+	tt.Frame()
+	if !p.authOpen || p.authInfo.SignedIn {
+		t.Fatalf("manual check without sessionid should keep dialog open, authOpen=%v signedIn=%v", p.authOpen, p.authInfo.SignedIn)
+	}
+	if _, ok := tt.Find("尚未检测到登录态，请先在下方页面完成登录"); !ok {
+		t.Fatalf("missing manual check guidance; texts=%q", tt.Texts())
+	}
+
+	p.authOpen = false
+	tt.Frame()
+
+	pluginWebSignAvailableFn = func() bool { return false }
+	pluginWebSignHeadlessPoll = false
+	a.pluginOpenAuth(p)
+	tt.Frame()
+	if _, ok := tt.Find("当前环境不支持内置网页登录，请切换至导入 Cookie 或在浏览器登录"); !ok {
+		t.Fatalf("missing unavailable WebView fallback guidance; texts=%q", tt.Texts())
+	}
+	if p.webSign.cancel != nil {
+		t.Fatal("unavailable WebView must not start poller")
+	}
+
+	if err := tt.Click("导入 Cookie"); err != nil {
+		t.Fatalf("switch to 导入 Cookie: %v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	p.cookieDraft = "csrftoken=c2; ds_user_id=9001; sessionid=9001%3Asecret"
+	if err := tt.Click("保存会话"); err != nil {
+		t.Fatalf("click 保存会话: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "cookie import sign-in", func() bool {
+		return !p.authOpen && p.authInfo.SignedIn && !p.wf.chansBusy && p.wf.chansAuth == 2 && hasChannelID(p.wf.chans, "me")
+	})
+	if _, ok := tt.Find("已登录Instagram：ig_tester"); !ok {
+		t.Fatalf("missing cookie import signed-in toast; texts=%q", tt.Texts())
+	}
+
+	oldRead, oldDel := overseasCookies, deleteOverseasCookie
+	t.Cleanup(func() { overseasCookies, deleteOverseasCookie = oldRead, oldDel })
+	var (
+		clearMu      sync.Mutex
+		queriedSites []string
+		deletedNames []string
+	)
+	overseasCookies = func(_ *mygo.Session, site string) ([]mygo.Cookie, error) {
+		clearMu.Lock()
+		queriedSites = append(queriedSites, site)
+		clearMu.Unlock()
+		return []mygo.Cookie{
+			{Name: "sessionid", Value: "9001%3Asecret", Domain: ".instagram.com"},
+			{Name: "csrftoken", Value: "c2", Domain: ".instagram.com"},
+		}, nil
+	}
+	deleteOverseasCookie = func(_ mygo.CookiesModule, ck mygo.Cookie) error {
+		clearMu.Lock()
+		deletedNames = append(deletedNames, ck.Name)
+		clearMu.Unlock()
+		return nil
+	}
+
+	p.wf.chanID = "me"
+	a.pluginLogoutFor(p)
+	env.wait(t, "logout and channel reset", func() bool {
+		return !p.logoutBusy && !p.authInfo.SignedIn && !p.wf.chansBusy && p.wf.chansAuth == 1
+	})
+	if p.wf.chanID == "me" {
+		t.Fatal("logout must reset waterfall chanID away from me")
+	}
+	if hasChannelID(p.wf.chans, "me") {
+		t.Fatalf("logout must drop me channel, got %+v", p.wf.chans)
+	}
+
+	clearMu.Lock()
+	sites := slices.Clone(queriedSites)
+	deleted := slices.Clone(deletedNames)
+	clearMu.Unlock()
+	if !slices.Contains(sites, "instagram.com") {
+		t.Fatalf("logout did not clear instagram.com cookies; queried=%v", sites)
+	}
+	if !slices.Contains(deleted, "sessionid") {
+		t.Fatalf("logout did not delete sessionid cookie; deleted=%v", deleted)
+	}
 }

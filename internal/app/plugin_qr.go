@@ -683,6 +683,7 @@ func (a *app) pluginStartQR(p *pluginApp) {
 // scanned in or imported, and reloads what the account changes.
 func (a *app) pluginSignedIn(p *pluginApp, account string) {
 	a.pluginStopQR(p)
+	a.pluginStopWebSign(p)
 	p.authOpen = false
 	p.authInfo.SignedIn = true
 	p.authChecked = true

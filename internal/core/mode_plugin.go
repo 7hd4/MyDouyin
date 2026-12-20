@@ -260,7 +260,7 @@ func (p *pluginMode) Info(ctx context.Context) ModeInfo {
 		Ready:      true,
 		SignedIn:   p.Auth(ctx).SignedIn,
 		NeedsLogin: false,
-		NeedsProxy: m.Network.ProxyPolicy == "proxy",
+		NeedsProxy: strings.EqualFold(strings.TrimSpace(m.Network.ProxyPolicy), "proxy") && noOverseasProxy(p.e),
 	}
 }
 
