@@ -1,7 +1,7 @@
 package app
 
 func (a *app) refreshAtEscapeRoot() bool {
-	if !a.escapeRefresh || a.clear || a.settingsOpen || len(a.pages) == 0 {
+	if !a.escapeRefresh || a.clear || a.settingsOpen {
 		return false
 	}
 	switch a.mode {
@@ -33,24 +33,32 @@ func (a *app) refreshAtEscapeRoot() bool {
 		if a.fq == nil || len(a.fq.stack) != 0 {
 			return false
 		}
-		return false
+		a.fqReloadMallTab()
+		return true
 	case modeRenren:
 		if a.rr == nil || len(a.rr.stack) != 0 {
 			return false
 		}
-		return false
+		a.rrEnsureActiveLoaded()
+		return true
 	case modeTVBox:
 		if a.tv == nil || len(a.tv.stack) != 0 {
 			return false
 		}
-		return false
+		a.tvEnsureActiveLoaded()
+		return true
 	case modeXimalaya:
 		if a.xm == nil || len(a.xm.stack) != 0 {
 			return false
 		}
-		return false
+		a.xmEnsureActiveLoaded()
+		return true
 	case modeLive:
-		return false
+		if a.ml == nil {
+			return false
+		}
+		a.liveRefreshStatuses()
+		return true
 	default:
 		if a.mode.isPlugin() {
 			if p := a.activePlugin(); p != nil && len(p.stack) == 0 {

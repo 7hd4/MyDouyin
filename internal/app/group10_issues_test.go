@@ -6,6 +6,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/dy"
+	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/yt"
 	"github.com/egoist/mygo/ui"
@@ -120,6 +121,29 @@ func TestRefreshHistoryOtherRoots1181(t *testing.T) {
 	a.clearRefreshHistories()
 	if len(b.refreshBack) != 0 || len(y.refreshBack) != 0 || len(h.refreshBack) != 0 {
 		t.Fatal("disabling refresh history left a platform snapshot behind")
+	}
+}
+
+func TestEscapeRefresh1182OtherRootModes(t *testing.T) {
+	setups := []struct {
+		mode  appMode
+		setup func(*app)
+	}{
+		{modeBili, func(a *app) { a.bili = &biliApp{} }},
+		{modeYouTube, func(a *app) { a.yt = &ytApp{} }},
+		{modeHongguo, func(a *app) { a.hg = &hgApp{} }},
+		{modeFanqie, func(a *app) { a.fq = newFQApp(fq.Config{}) }},
+		{modeRenren, func(a *app) { a.rr = &rrApp{} }},
+		{modeTVBox, func(a *app) { a.tv = &tvApp{} }},
+		{modeXimalaya, func(a *app) { a.xm = &xmApp{} }},
+		{modeLive, func(a *app) { a.ml = &liveApp{} }},
+	}
+	for _, tc := range setups {
+		a := &app{mode: tc.mode, escapeRefresh: true}
+		tc.setup(a)
+		if !a.refreshAtEscapeRoot() {
+			t.Fatalf("mode %v did not refresh at its root", tc.mode)
+		}
 	}
 }
 

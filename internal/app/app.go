@@ -3896,7 +3896,18 @@ func (a *app) escape() {
 		if a.rrPlayerEscape() {
 			return
 		}
+		before := 0
+		if a.rr != nil {
+			before = len(a.rr.stack)
+		}
 		a.rrPop()
+		after := 0
+		if a.rr != nil {
+			after = len(a.rr.stack)
+		}
+		if after == before {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.mode == modeTVBox {
@@ -3930,7 +3941,9 @@ func (a *app) escape() {
 		return
 	}
 	if a.mode == modeLive {
-		a.liveEscape()
+		if !a.liveEscape() {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.mode == modeXimalaya {
