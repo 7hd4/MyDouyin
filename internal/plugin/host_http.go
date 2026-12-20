@@ -371,8 +371,7 @@ func cookieDomainMatches(ck persistedCookie, reqHost, defaultHost string) bool {
 	if !ck.HostOnly && strings.HasSuffix(reqHost, "."+dom) {
 		return true
 	}
-	// If imported for defaultHost or legacy profile and BaseURL was overridden to loopback httptest:
-	if ck.FromImport && reqHost == defaultHost {
+	if ck.FromImport && reqHost == defaultHost && !strings.HasSuffix(dom, ".internal") {
 		return true
 	}
 	return false

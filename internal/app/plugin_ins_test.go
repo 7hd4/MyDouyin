@@ -1298,3 +1298,34 @@ func TestPluginInsWebAlignedPagesAndHashtagMentionNavigation(t *testing.T) {
 		t.Fatalf("expected p.wf.seq populated with 2 reels, got %+v", p.wf.seq)
 	}
 }
+
+func TestInsCoverCacheKeyNormalizesRotatingSignatures(t *testing.T) {
+	u1 := "https://scontent-lax3-1.cdninstagram.com/v/t51.2885-15/456789012_n.jpg?stp=dst-jpg_e35_p480x480_tt6&_nc_ht=scontent-lax3-1.cdninstagram.com&_nc_cat=101&ccb=7-5&oh=00_AY_aaa111&oe=69000001"
+	u2 := "https://scontent-sjc3-1.cdninstagram.com/v/t51.2885-15/456789012_n.jpg?stp=dst-jpg_e35_p480x480_tt6&_nc_ht=scontent-sjc3-1.cdninstagram.com&_nc_cat=108&ccb=7-6&oh=00_AY_bbb222&oe=69009999"
+	uFB := "https://instagram.fsjc1-3.fna.fbcdn.net/v/t51.2885-15/456789012_n.jpg?stp=dst-jpg_e35_p480x480_tt6&_nc_ht=instagram.fsjc1-3.fna.fbcdn.net&_nc_cat=104&ccb=7-5&oh=00_AY_ccc333&oe=6900AAAA"
+
+	k1 := insCoverCacheKey(u1)
+	k2 := insCoverCacheKey(u2)
+	kFB := insCoverCacheKey(uFB)
+	if k1 != k2 {
+		t.Fatalf("cdninstagram rotating query params produced different keys: %q vs %q", k1, k2)
+	}
+	if k1 != kFB {
+		t.Fatalf("cdninstagram and fbcdn.net same path+stp produced different keys: %q vs %q", k1, kFB)
+	}
+
+	uDiffStp := "https://scontent-lax3-1.cdninstagram.com/v/t51.2885-15/456789012_n.jpg?stp=dst-jpg_e35_p1080x1080_tt6&_nc_ht=scontent-lax3-1.cdninstagram.com&_nc_cat=101&ccb=7-5&oh=00_AY_aaa111&oe=69000001"
+	if kDiffStp := insCoverCacheKey(uDiffStp); kDiffStp == k1 {
+		t.Fatalf("different stp must produce distinct key, both got %q", k1)
+	}
+
+	uDiffPath := "https://scontent-lax3-1.cdninstagram.com/v/t51.2885-15/999999999_n.jpg?stp=dst-jpg_e35_p480x480_tt6&_nc_ht=scontent-lax3-1.cdninstagram.com&_nc_cat=101&ccb=7-5&oh=00_AY_aaa111&oe=69000001"
+	if kDiffPath := insCoverCacheKey(uDiffPath); kDiffPath == k1 {
+		t.Fatalf("different path must produce distinct key, both got %q", k1)
+	}
+
+	nonIG := "https://example.com/images/cover.jpg?stp=dst-jpg_e35_p480x480_tt6&oh=123&oe=456"
+	if got := insCoverCacheKey(nonIG); got != nonIG {
+		t.Fatalf("non-Instagram URL mutated: got %q, want %q", got, nonIG)
+	}
+}

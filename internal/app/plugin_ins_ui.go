@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +11,8 @@ import (
 
 	"douyin/internal/plugin"
 )
+
+const insGridCoverEdge = 480
 
 var (
 	iconInsHome         = strokeIcon(`<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/>`)
@@ -25,6 +28,17 @@ var (
 
 func isInsPlugin(p *pluginApp) bool {
 	return p != nil && p.id == "ins"
+}
+
+func insCoverCacheKey(raw string) string {
+	if !strings.Contains(raw, "cdninstagram.com/") && !strings.Contains(raw, "fbcdn.net/") {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Path == "" {
+		return raw
+	}
+	return "@inscover:" + u.Path + ":" + u.Query().Get("stp")
 }
 
 func insCardIsMulti(card plugin.CatalogCard) bool {
@@ -268,7 +282,7 @@ func (a *app) pluginInsFeedArticle(c *ui.Context, p *pluginApp, key string, card
 		hovered := mediaBtn.Hovered()
 		mediaBtn.Children(func() {
 			if p.img != nil && card.PosterURL != "" {
-				if bmp := p.img.getSized(card.PosterURL, coverEdge); bmp != nil {
+				if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, coverEdge); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
 				}
 			}
@@ -456,7 +470,7 @@ func (a *app) pluginInsReelsGrid(c *ui.Context, p *pluginApp, key string, l *plu
 					a.coverMenu(btn, p.img, card.PosterURL, p.id, title, card.ID)
 					btn.Children(func() {
 						if p.img != nil && card.PosterURL != "" {
-							if bmp := p.img.getSized(card.PosterURL, coverEdge); bmp != nil {
+							if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, insGridCoverEdge); bmp != nil {
 								ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
 							}
 						}
@@ -509,7 +523,7 @@ func (a *app) pluginInsGridTile(c *ui.Context, p *pluginApp, key string, card pl
 	hovered := btn.Hovered()
 	btn.Children(func() {
 		if p.img != nil && card.PosterURL != "" {
-			if bmp := p.img.getSized(card.PosterURL, coverEdge); bmp != nil {
+			if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, insGridCoverEdge); bmp != nil {
 				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
 			}
 		}

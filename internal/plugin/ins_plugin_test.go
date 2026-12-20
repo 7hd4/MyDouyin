@@ -1519,3 +1519,447 @@ func TestInsPluginDec2026SSRAuthAndRelayProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestInsPluginPersistedSessionHydrationAndCoverSizing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const coverCode = "DC9fastCov1"
+	coverPK := insShortcodeToPK(coverCode)
+	carouselMedia := map[string]any{
+		"pk":            coverPK,
+		"code":          coverCode,
+		"media_type":    8,
+		"taken_at":      1797600000,
+		"like_count":    910,
+		"comment_count": 14,
+		"caption":       map[string]any{"text": "Fast cover sizing carousel"},
+		"user": map[string]any{
+			"pk":              "1001",
+			"username":        "natgeo",
+			"full_name":       "National Geographic",
+			"profile_pic_url": "https://scontent.cdninstagram.com/avatar/natgeo.jpg",
+		},
+		"image_versions2": map[string]any{
+			"candidates": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/p/fast-320.jpg", "width": 320, "height": 400},
+				{"url": "https://scontent.cdninstagram.com/p/fast-640.jpg", "width": 640, "height": 800},
+				{"url": "https://scontent.cdninstagram.com/p/fast-1080.jpg", "width": 1080, "height": 1350},
+			},
+		},
+		"carousel_media": []map[string]any{
+			{
+				"media_type": 1,
+				"image_versions2": map[string]any{
+					"candidates": []map[string]any{
+						{"url": "https://scontent.cdninstagram.com/p/fast-slide-640.jpg", "width": 640, "height": 800},
+						{"url": "https://scontent.cdninstagram.com/p/fast-slide-1080.jpg", "width": 1080, "height": 1350},
+					},
+				},
+			},
+		},
+	}
+
+	var (
+		mu         sync.Mutex
+		hits       = map[string]int{}
+		leakedMeta bool
+	)
+	snapshotHits := func() map[string]int {
+		mu.Lock()
+		defer mu.Unlock()
+		cp := make(map[string]int, len(hits))
+		for k, v := range hits {
+			cp[k] = v
+		}
+		return cp
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Cookie"), "__ins_meta") {
+			mu.Lock()
+			leakedMeta = true
+			mu.Unlock()
+			t.Errorf("request to %s leaked __ins_meta in Cookie header", r.URL.Path)
+		}
+		mu.Lock()
+		hits[r.URL.Path]++
+		mu.Unlock()
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/accounts/edit/web_form_data/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"form_data": map[string]any{"username": "ig_fast"},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/accounts/onetap/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><script>["LSD",[],{"token":"lsd_fast"}],["DTSGInitialData",[],{"token":"dtsg_fast"}]</script></body></html>`))
+
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql/query":
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if r.PostForm.Get("doc_id") != "30166795733008947" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write([]byte(`for (;;);{"data":{"xdt_api__v1__feed__timeline__connection":{"edges":[],"page_info":{"has_next_page":false,"end_cursor":""}}}}`))
+
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/discover/topical_explore/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sectional_items": []map[string]any{
+					{
+						"layout_content": map[string]any{
+							"medias": []map[string]any{{"media": carouselMedia}},
+						},
+					},
+				},
+				"more_available": false,
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/media/"+coverPK+"/info/":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{carouselMedia},
+			})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	reg, _ := installInsPlugin(t)
+	defer reg.Close()
+
+	sharedDir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	inst1, err := reg.NewInstance("ins", RuntimeConfig{
+		BaseURL:    srv.URL,
+		ProfileDir: sharedDir,
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewInstance(inst1): %v", err)
+	}
+	if err := inst1.ImportCookie("sessionid=sess_fast_1; csrftoken=csrf_fast_1; ds_user_id=77001"); err != nil {
+		inst1.Close()
+		t.Fatalf("inst1.ImportCookie: %v", err)
+	}
+	auth1, err := inst1.AuthStatus(ctx)
+	if err != nil || !auth1.SignedIn || auth1.UserID != "77001" || auth1.Nickname != "ig_fast" {
+		inst1.Close()
+		t.Fatalf("inst1.AuthStatus = %+v, err=%v", auth1, err)
+	}
+	page1, err := inst1.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "home",
+		Filters: map[string]string{"feed": "for_you"},
+		Page:    1,
+	})
+	if err != nil || len(page1.Cards) != 1 {
+		inst1.Close()
+		t.Fatalf("inst1.BrowseCatalog = %+v, err=%v", page1, err)
+	}
+	if !strings.HasSuffix(page1.Cards[0].PosterURL, "-640.jpg") || strings.HasSuffix(page1.Cards[0].PosterURL, "-1080.jpg") {
+		inst1.Close()
+		t.Fatalf("inst1 PosterURL = %q, want suffix -640.jpg", page1.Cards[0].PosterURL)
+	}
+	det1, err := inst1.Detail(ctx, "ins:"+coverCode)
+	if err != nil || len(det1.Images) == 0 || !strings.HasSuffix(det1.Images[0].URL, "-slide-1080.jpg") {
+		inst1.Close()
+		t.Fatalf("inst1.Detail = %+v, err=%v", det1, err)
+	}
+	if err := inst1.Close(); err != nil {
+		t.Fatalf("inst1.Close: %v", err)
+	}
+
+	beforeInst2 := snapshotHits()
+
+	inst2, err := reg.NewInstance("ins", RuntimeConfig{
+		BaseURL:    srv.URL,
+		ProfileDir: sharedDir,
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewInstance(inst2): %v", err)
+	}
+	auth2, err := inst2.AuthStatus(ctx)
+	if err != nil || !auth2.SignedIn || auth2.UserID != "77001" || auth2.Nickname != "ig_fast" {
+		inst2.Close()
+		t.Fatalf("inst2.AuthStatus = %+v, err=%v", auth2, err)
+	}
+	afterAuth2 := snapshotHits()
+	for _, p := range []string{"/api/v1/accounts/edit/web_form_data/", "/api/v1/accounts/current_user/", "/"} {
+		if delta := afterAuth2[p] - beforeInst2[p]; delta != 0 {
+			inst2.Close()
+			t.Fatalf("inst2.AuthStatus hit %s %d times, want 0", p, delta)
+		}
+	}
+
+	page2, err := inst2.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "home",
+		Filters: map[string]string{"feed": "for_you"},
+		Page:    1,
+	})
+	if err != nil || len(page2.Cards) != 1 || !strings.HasSuffix(page2.Cards[0].PosterURL, "-640.jpg") {
+		inst2.Close()
+		t.Fatalf("inst2.BrowseCatalog = %+v, err=%v", page2, err)
+	}
+	afterBrowse2 := snapshotHits()
+	for _, p := range []string{"/accounts/onetap/", "/graphql/query"} {
+		if delta := afterBrowse2[p] - beforeInst2[p]; delta != 0 {
+			inst2.Close()
+			t.Fatalf("inst2.BrowseCatalog hit %s %d times, want 0", p, delta)
+		}
+	}
+	if delta := afterBrowse2["/api/v1/discover/topical_explore/"] - beforeInst2["/api/v1/discover/topical_explore/"]; delta != 1 {
+		inst2.Close()
+		t.Fatalf("inst2.BrowseCatalog hit /api/v1/discover/topical_explore/ %d times, want 1", delta)
+	}
+	if err := inst2.Logout(ctx); err != nil {
+		inst2.Close()
+		t.Fatalf("inst2.Logout: %v", err)
+	}
+	if err := inst2.Close(); err != nil {
+		t.Fatalf("inst2.Close: %v", err)
+	}
+
+	inst3, err := reg.NewInstance("ins", RuntimeConfig{
+		BaseURL:    srv.URL,
+		ProfileDir: sharedDir,
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewInstance(inst3): %v", err)
+	}
+	defer inst3.Close()
+	if si, ok := inst3.(*scriptInstance); ok {
+		_, _, baseHost, _ := si.net.snapshotConfig()
+		if si.net.sessions.isAuthenticated(baseHost) {
+			t.Fatal("inst3.sessions.isAuthenticated = true after Logout, want false")
+		}
+	}
+	auth3, err := inst3.AuthStatus(ctx)
+	if err != nil || auth3.SignedIn {
+		t.Fatalf("inst3.AuthStatus = %+v, err=%v, want SignedIn=false", auth3, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if leakedMeta {
+		t.Fatal("server observed leaked __ins_meta cookie")
+	}
+}
+
+func TestInsPluginSignedInSearchSkipsTopSerpAndConcurrentlyFetchesAccounts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	makePost := func(code, username string) map[string]any {
+		return map[string]any{
+			"pk":         insShortcodeToPK(code),
+			"code":       code,
+			"media_type": 1,
+			"taken_at":   1797600000,
+			"like_count": 100,
+			"caption":    map[string]any{"text": "Post by " + username},
+			"user": map[string]any{
+				"pk":        "1001",
+				"username":  username,
+				"full_name": username,
+			},
+			"image_versions2": map[string]any{
+				"candidates": []map[string]any{
+					{"url": "https://scontent.cdninstagram.com/p/" + code + ".jpg", "width": 640, "height": 800},
+				},
+			},
+		}
+	}
+
+	var (
+		mu          sync.Mutex
+		topSerpHits int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/accounts/onetap/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><script>["LSD",[],{"token":"lsd_s1"}],["DTSGInitialData",[],{"token":"dtsg_s1"}]</script></body></html>`))
+
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/fbsearch/web/top_serp/":
+			mu.Lock()
+			topSerpHits++
+			mu.Unlock()
+			if r.URL.Query().Get("query") != "onlyserp" {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(`<!DOCTYPE html><html><body>SPA shell</body></html>`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"media_grid": map[string]any{
+					"sections": []map[string]any{
+						{
+							"layout_content": map[string]any{
+								"medias": []map[string]any{{"media": makePost("DC9serpFb1A", "serp_user")}},
+							},
+						},
+					},
+					"has_more": false,
+				},
+			})
+
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql/query":
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			docID := r.PostForm.Get("doc_id")
+			var vars map[string]any
+			_ = json.Unmarshal([]byte(r.PostForm.Get("variables")), &vars)
+
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			switch docID {
+			case "40560838120170065":
+				dataObj, _ := vars["data"].(map[string]any)
+				q, _ := dataObj["query"].(string)
+				users := []map[string]any{}
+				if q == "traveler" {
+					users = []map[string]any{
+						{"user": map[string]any{"pk": "11", "username": "alpha", "full_name": "Alpha"}},
+						{"user": map[string]any{"pk": "12", "username": "beta", "full_name": "Beta"}},
+						{"user": map[string]any{"pk": "13", "username": "gamma", "full_name": "Gamma"}},
+					}
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__fbsearch__topsearch_connection": map[string]any{
+							"users":    users,
+							"hashtags": []any{},
+						},
+					},
+				})
+				_, _ = w.Write([]byte("for (;;);"))
+				_, _ = w.Write(raw)
+
+			case "29449724954648667":
+				uname, _ := vars["username"].(string)
+				after, _ := vars["after"].(string)
+				var code string
+				var nextCur string
+				var hasNext bool
+				switch {
+				case uname == "alpha" && after == "":
+					code, nextCur, hasNext = "DC9srchAlp1", "cur_alpha_2", true
+				case uname == "beta" && after == "":
+					code, nextCur, hasNext = "DC9srchBet1", "cur_beta_2", true
+				case uname == "gamma" && after == "":
+					code, nextCur, hasNext = "DC9srchGam1", "cur_gamma_2", true
+				case uname == "alpha" && after == "cur_alpha_2":
+					code = "DC9srchAlp2"
+				case uname == "beta" && after == "cur_beta_2":
+					code = "DC9srchBet2"
+				case uname == "gamma" && after == "cur_gamma_2":
+					code = "DC9srchGam2"
+				default:
+					http.NotFound(w, r)
+					return
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__feed__user_timeline_graphql_connection": map[string]any{
+							"edges": []map[string]any{
+								{"node": makePost(code, uname)},
+							},
+							"page_info": map[string]any{
+								"has_next_page": hasNext,
+								"end_cursor":    nextCur,
+							},
+						},
+					},
+				})
+				_, _ = w.Write([]byte("for (;;);"))
+				_, _ = w.Write(raw)
+
+			default:
+				http.NotFound(w, r)
+			}
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	reg, _ := installInsPlugin(t)
+	defer reg.Close()
+
+	inst, err := reg.NewInstance("ins", RuntimeConfig{
+		BaseURL:    srv.URL,
+		ProfileDir: t.TempDir(),
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewInstance: %v", err)
+	}
+	defer inst.Close()
+
+	if err := inst.ImportCookie("sessionid=sess_srch_1; csrftoken=csrf_srch_1; ds_user_id=77002"); err != nil {
+		t.Fatalf("ImportCookie: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	p1, err := inst.BrowseCatalog(ctx, BrowseQuery{Query: "traveler", Page: 1})
+	if err != nil {
+		t.Fatalf("search page 1: %v", err)
+	}
+	wantP1 := []string{"ins:DC9srchAlp1", "ins:DC9srchBet1", "ins:DC9srchGam1"}
+	if len(p1.Cards) != len(wantP1) || !p1.HasMore {
+		t.Fatalf("search page 1 = %+v, want %v with HasMore=true", p1, wantP1)
+	}
+	for i, w := range wantP1 {
+		if p1.Cards[i].ID != w {
+			t.Fatalf("search page 1 Cards[%d].ID = %q, want %q", i, p1.Cards[i].ID, w)
+		}
+	}
+
+	p2, err := inst.BrowseCatalog(ctx, BrowseQuery{Query: "traveler", Page: 2})
+	if err != nil {
+		t.Fatalf("search page 2: %v", err)
+	}
+	wantP2 := []string{"ins:DC9srchAlp2", "ins:DC9srchBet2", "ins:DC9srchGam2"}
+	if len(p2.Cards) != len(wantP2) || p2.HasMore {
+		t.Fatalf("search page 2 = %+v, want %v with HasMore=false", p2, wantP2)
+	}
+	for i, w := range wantP2 {
+		if p2.Cards[i].ID != w {
+			t.Fatalf("search page 2 Cards[%d].ID = %q, want %q", i, p2.Cards[i].ID, w)
+		}
+	}
+
+	mu.Lock()
+	hitsBeforeFallback := topSerpHits
+	mu.Unlock()
+	if hitsBeforeFallback != 0 {
+		t.Fatalf("signed-in topsearch path hit top_serp %d times, want 0", hitsBeforeFallback)
+	}
+
+	fb, err := inst.BrowseCatalog(ctx, BrowseQuery{Query: "onlyserp", Page: 1})
+	if err != nil || len(fb.Cards) != 1 || fb.Cards[0].ID != "ins:DC9serpFb1A" {
+		t.Fatalf("top_serp fallback = %+v, err=%v", fb, err)
+	}
+	mu.Lock()
+	hitsAfterFallback := topSerpHits
+	mu.Unlock()
+	if hitsAfterFallback != 1 {
+		t.Fatalf("top_serp fallback hits = %d, want 1", hitsAfterFallback)
+	}
+}

@@ -915,6 +915,8 @@ func (p *pluginApp) initImages(a *app) {
 	im.releasePixels = a.win != nil
 	if pluginIsSocialFeed(p) || pluginIsFeed(p) {
 		im.keep, im.budget = pluginWaterfallPictureKeep, pluginWaterfallPictureBudget
+		im.slots = make(chan struct{}, 20)
+		im.decoding = make(chan struct{}, 6)
 	}
 	p.img = im
 }
