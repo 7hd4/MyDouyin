@@ -882,6 +882,15 @@ internal fun dedupCards(base: List<MediaCard>, extra: List<MediaCard>): List<Med
     return if (fresh.isEmpty()) base else base + fresh
 }
 
+internal const val BILI_HOME_REFRESH_CAP = 700
+
+/** Puts a freshly fetched B站首页推荐 batch above the cards already loaded in this session. */
+internal fun mergeBiliHomeRefresh(previous: FeedPage, fresh: FeedPage, cap: Int = BILI_HOME_REFRESH_CAP): FeedPage {
+    val head = dedupCards(emptyList(), fresh.items)
+    val merged = dedupCards(head, previous.items).take(cap.coerceAtLeast(0))
+    return fresh.copy(items = merged)
+}
+
 internal fun SearchSection.mergePage(next: SearchSection): SearchSection =
     copy(
         items = dedupCards(items, next.items),
@@ -2133,13 +2142,21 @@ class AppViewModel internal constructor(
         val key = feedKey(m, channel)
         val st = feeds[key] ?: return
         if (st.refreshing) return
+        val previous = st.load.valueOrNull
         // Dropping loadingMore makes an append still in flight stand down instead of landing on the new page.
         feeds[key] = st.copy(refreshing = true, loadingMore = false)
         viewModelScope.launch {
             val r = runCatching { c.feed(m, channel, "", st.filter) }
             val now = feeds[key]?.takeIf { it.refreshing } ?: return@launch
             feeds[key] = r.fold(
-                { now.ready(key, it) },
+                {
+                    val page = if (m == Mode.BILI && channel == "home" && st.filter.isEmpty() && previous != null) {
+                        mergeBiliHomeRefresh(previous, it)
+                    } else {
+                        it
+                    }
+                    now.ready(key, page)
+                },
                 {
                     showError(it)
                     now.copy(refreshing = false)
@@ -2155,6 +2172,10 @@ class AppViewModel internal constructor(
     /** Whether the current top tab is re-fetching behind the page on screen. */
     val browseRefreshing: Boolean
         get() = currentChannel()?.let { feeds[feedKey(mode, it.id)] }?.refreshing == true
+
+    /** Increments when a browse refresh starts so the visible editorial list can return to item zero. */
+    var browseRefreshGeneration by mutableIntStateOf(0)
+        private set
 
     /** Steps to the neighbouring top tab, [step] -1 for the previous and +1 for the next; false at either end. */
     fun stepChannel(step: Int): Boolean {
@@ -2266,11 +2287,19 @@ class AppViewModel internal constructor(
                 // Exclude repeats of the removed cards even if this page predates the write.
                 dedupCards(pageNow.items, next?.items.orEmpty()).drop(pageNow.items.size)
             }
-            val merged = if (next == null) base else base.copy(
-                items = dedupCards(base.items, additions),
-                nextCursor = next.nextCursor,
-                hasMore = next.hasMore,
-            )
+            val merged = if (next == null) base else {
+                val items = dedupCards(base.items, additions)
+                val boundedItems = if (m == Mode.BILI && channel == "home" && st.filter.isEmpty()) {
+                    items.take(BILI_HOME_REFRESH_CAP)
+                } else {
+                    items
+                }
+                base.copy(
+                    items = boundedItems,
+                    nextCursor = next.nextCursor,
+                    hasMore = next.hasMore,
+                )
+            }
             feeds[key] = st.copy(load = Load.Ready(merged))
             val shown = shownCards(key, additions)
             playbackQueue?.let { q -> if (q.feedKey == key && shown.isNotEmpty()) playbackQueue = q.append(shown) }
@@ -2855,6 +2884,11 @@ class AppViewModel internal constructor(
 
     /** Refreshes the active browse/history/search/creator list (#466). */
     fun refreshCurrentBrowseList() {
+        if (page == Page.FEED) {
+            currentChannel()?.takeUnless { it.kind == ChannelKind.SOURCES || it.kind == ChannelKind.DISK }?.let {
+                browseRefreshGeneration++
+            }
+        }
         when {
             remote == RemoteState.DetailSheet -> detail?.card?.let(::fetchDetail)
             remote == RemoteState.CreatorSheet -> reloadCreator()
