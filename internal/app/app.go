@@ -214,6 +214,26 @@ const (
 // bottom, and search results or a user's videos opened over it. A grid page
 // shows covers until one is clicked, then plays as the feed does, until
 // Escape brings the covers back.
+const maxRefreshSnapshots = 5
+
+type pageRefreshSnapshot struct {
+	list         []*slot
+	next         dy.Pager[dy.Video]
+	idx          int
+	gridList     ui.ListState
+	playing      bool
+	done         bool
+	msg          string
+	loadedAt     time.Time
+	emptyBatches int
+	skipRun      int
+	paused       bool
+}
+
+func (s pageRefreshSnapshot) contains(slot *slot) bool {
+	return slices.Contains(s.list, slot)
+}
+
 type page struct {
 	title        string
 	next         dy.Pager[dy.Video]
@@ -241,6 +261,10 @@ type page struct {
 	worksDetour  bool         // stepped into from the page under it while TA的作品 showed: off that tab, a step goes back to it (#1003)
 	covers       coverShape   // the shape of the covers Douyin serves this list, which its cards take
 	related      *relatedSpot // 相关推荐 played from its list there: what it fetches goes through that spot's filter (#1041)
+
+	refreshBack     []pageRefreshSnapshot
+	refreshForward  []pageRefreshSnapshot
+	refreshKeepList bool
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
 	// loadedAt is when the list's first batch came since it was last
@@ -3757,7 +3781,18 @@ func (a *app) escape() {
 			a.hg.orbit.hotOpen = false
 			return
 		}
+		before := 0
+		if a.hg != nil {
+			before = len(a.hg.stack)
+		}
 		a.hgPop()
+		after := 0
+		if a.hg != nil {
+			after = len(a.hg.stack)
+		}
+		if after == before {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.mode == modeBili {
@@ -3923,7 +3958,11 @@ func (a *app) escape() {
 		a.orbit.hotOpen = false
 		return
 	}
+	before := len(a.pages)
 	a.back()
+	if len(a.pages) == before {
+		a.refreshAtEscapeRoot()
+	}
 }
 
 func (a *app) cur() *page { return a.pages[len(a.pages)-1] }
@@ -4356,7 +4395,7 @@ func (a *app) fill() {
 		for i, s := range p.list {
 			if s == a.searchInline || a.previews(p, i) {
 				a.prepare(s)
-			} else if s != a.held {
+			} else if s != a.held && !a.refreshSnapshotReferenced(p, s) {
 				a.release(s)
 			}
 		}
@@ -4367,7 +4406,7 @@ func (a *app) fill() {
 		return
 	}
 	for i, s := range p.list {
-		if i != p.idx && s != a.held {
+		if i != p.idx && s != a.held && !a.refreshSnapshotReferenced(p, s) {
 			a.release(s)
 		}
 	}
@@ -4418,7 +4457,7 @@ func (a *app) open(p *page) {
 		a.pages = append(a.pages, p)
 	}
 	for _, s := range old.list {
-		if s != a.held {
+		if s != a.held && !a.refreshSnapshotReferenced(old, s) {
 			a.release(s)
 		}
 	}
@@ -4596,6 +4635,9 @@ func (a *app) exitTheaterIfNotPlaying() {
 // what comes is new, as Douyin's lists are recommendations (2026-11-19,
 // 精选 and 关注 shared nothing with the page before).
 func (a *app) refresh(p *page) {
+	if a.refreshSavesProgress {
+		a.pushRefreshSnapshot(p)
+	}
 	a.empty(p)
 	a.sheet, a.paused = nil, false
 	if p.plays() && a.mode == modeDouyin {
@@ -4644,9 +4686,12 @@ func (a *app) empty(p *page) {
 	p.emptyBatches = 0
 	p.skipRun = 0
 	p.loadedAt = time.Time{}
-	for _, s := range p.list {
-		a.release(s)
+	if !p.refreshKeepList {
+		for _, s := range p.list {
+			a.release(s)
+		}
 	}
+	p.refreshKeepList = false
 	if p.restart != nil {
 		p.next = p.restart()
 	}
@@ -4659,6 +4704,7 @@ func (a *app) play(p *page, i int) {
 	// The stage takes over the same slot and playback position.
 	a.searchInline = nil
 	p.idx, p.playing, a.paused, a.sheet = i, true, false, nil
+	a.applyDefaultVideoPanel(p.list[i])
 	if a.mode == modeDouyin {
 		a.resetModeSpeedToDefault(modeDouyin)
 	}
@@ -5769,6 +5815,8 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 		} else if a.sheet.tab == sheetTabAuthor && a.sheet.author != nil && a.sheet.author.page == p {
 			syncWorksScroll(a.sheet.author, i)
 		}
+	} else if i < len(p.list) {
+		a.applyDefaultVideoPanel(p.list[i])
 	}
 	a.fill()
 }

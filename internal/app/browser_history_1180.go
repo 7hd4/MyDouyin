@@ -254,6 +254,9 @@ func (a *app) classicGoForward() bool {
 }
 
 func (a *app) navigationGoBack() bool {
+	if a.refreshHistoryGoBack() {
+		return true
+	}
 	if a.browser.on {
 		return a.browserTabGoBack()
 	}
@@ -261,6 +264,9 @@ func (a *app) navigationGoBack() bool {
 }
 
 func (a *app) navigationGoForward() bool {
+	if a.refreshHistoryGoForward() {
+		return true
+	}
 	if a.browser.on {
 		return a.browserTabGoForward()
 	}

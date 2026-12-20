@@ -1,0 +1,114 @@
+package app
+
+import (
+	"testing"
+	"time"
+
+	"douyin/internal/dy"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestSpaceDouble1179DisabledIsImmediatePlayPause(t *testing.T) {
+	p := stub("推荐", 1)
+	p.list[0].v = dy.Video{ID: "v1179", Author: "作者"}
+	ready(t, p.list[0])
+	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 4), doubleSpaceLikeConfigured: true, doubleSpaceLike: false})
+	tt := newTester(a)
+	tt.Frame()
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if !a.paused {
+		t.Fatal("first Space did not pause immediately")
+	}
+	tt.Advance(20 * time.Millisecond)
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if a.paused || p.list[0].v.Liked || a.likeHeartSeq != 0 {
+		t.Fatalf("disabled double Space changed like state: paused=%v liked=%v hearts=%d", a.paused, p.list[0].v.Liked, a.likeHeartSeq)
+	}
+}
+
+func TestGroup10SettingsPersist(t *testing.T) {
+	a := settingsApp(t, `{}`)
+	if !a.doubleSpaceLike || a.refreshSavesProgress || a.escapeRefresh || a.defaultVideoPanel != "" {
+		t.Fatalf("defaults: double-space=%v progress=%v esc=%v panel=%q", a.doubleSpaceLike, a.refreshSavesProgress, a.escapeRefresh, a.defaultVideoPanel)
+	}
+	a.doubleSpaceLikeConfigured = true
+	a.doubleSpaceLike = false
+	a.refreshSavesProgress = true
+	a.escapeRefresh = true
+	a.defaultVideoPanel = "author"
+	flushTestSettings(t, a)
+	b := &app{}
+	b.loadSettings(a.settingsFile)
+	if b.doubleSpaceLike || !b.refreshSavesProgress || !b.escapeRefresh || b.defaultVideoPanel != "author" {
+		t.Fatalf("persisted values: double-space=%v progress=%v esc=%v panel=%q", b.doubleSpaceLike, b.refreshSavesProgress, b.escapeRefresh, b.defaultVideoPanel)
+	}
+}
+
+func TestRefreshHistory1181RestoresPositionAndCaps(t *testing.T) {
+	p := &page{title: "推荐"}
+	a := withRoots(&app{pages: []*page{p}, refreshSavesProgress: true})
+	for i := 0; i < maxRefreshSnapshots+1; i++ {
+		p.list = []*slot{{v: dy.Video{ID: string(rune('a' + i))}}}
+		p.idx = i
+		a.pushRefreshSnapshot(p)
+	}
+	if len(p.refreshBack) != maxRefreshSnapshots {
+		t.Fatalf("snapshot count=%d, want %d", len(p.refreshBack), maxRefreshSnapshots)
+	}
+	old := p.refreshBack[len(p.refreshBack)-1]
+	p.list = []*slot{{v: dy.Video{ID: "new"}}}
+	p.idx = 0
+	a.restoreRefreshSnapshot(p, old)
+	if p.idx != old.idx || p.list[0].v.ID != old.list[0].v.ID {
+		t.Fatalf("restore idx=%d/%d id=%q/%q", p.idx, old.idx, p.list[0].v.ID, old.list[0].v.ID)
+	}
+	a.refreshSavesProgress = false
+	a.clearRefreshHistories()
+	if len(p.refreshBack) != 0 || len(p.refreshForward) != 0 {
+		t.Fatal("disabled refresh history was retained")
+	}
+}
+
+func TestEscapeRefresh1182OnlyAtRoot(t *testing.T) {
+	calls := 0
+	p := &page{title: "推荐", restart: func() dy.Pager[dy.Video] {
+		calls++
+		return nil
+	}}
+	a := withRoots(&app{pages: []*page{p}, mode: modeDouyin, escapeRefresh: true})
+	if !a.refreshAtEscapeRoot() || calls != 1 {
+		t.Fatalf("root Esc refresh=%v calls=%d", calls > 0, calls)
+	}
+	p2 := &page{title: "子页", restart: func() dy.Pager[dy.Video] {
+		calls++
+		return nil
+	}}
+	a.pages = []*page{p, p2}
+	if a.refreshAtEscapeRoot() || calls != 1 {
+		t.Fatalf("child Esc refresh calls=%d", calls)
+	}
+}
+
+func TestDefaultVideoPanel1185MapsAndSkips(t *testing.T) {
+	p := stub("推荐", 1)
+	p.list[0].v = dy.Video{ID: "v1185", AuthorID: "author"}
+	a := withRoots(&app{pages: []*page{p}, mode: modeDouyin, defaultVideoPanel: "comments"})
+	a.applyDefaultVideoPanel(p.list[0])
+	if a.sheet == nil || a.sheet.tab != sheetTabComments {
+		t.Fatalf("comments panel=%v", a.sheet)
+	}
+	a.sheet = nil
+	a.defaultVideoPanel = "related"
+	a.applyDefaultVideoPanel(p.list[0])
+	if a.sheet == nil || a.sheet.tab != sheetTabRelated {
+		t.Fatalf("related panel=%v", a.sheet)
+	}
+	p.list[0].v.Live = &dy.Live{RoomID: "live"}
+	a.sheet = nil
+	a.applyDefaultVideoPanel(p.list[0])
+	if a.sheet != nil {
+		t.Fatal("live video opened a default side panel")
+	}
+}
