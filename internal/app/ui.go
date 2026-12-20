@@ -547,6 +547,7 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 		a.appMuteKeys(c) // #981
+		a.tabMuteKeys(c) // #1173
 		if a.hgPlaying() && a.hg.player != nil {
 			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
 		}
@@ -3350,6 +3351,7 @@ func (a *app) pipView(c *ui.Context) {
 	})
 	a.playerKeys(c, false, true)
 	a.appMuteKeys(c)
+	a.tabMuteKeys(c)
 	if lcell != nil {
 		a.volumeKeys(c, false, func(d float64) { a.liveNudgeCellVolume(ls, d) })
 	}

@@ -46,7 +46,7 @@ func (a *app) browserApplyTabVolume(t *browserTab) {
 	}
 	active := a.browser.activeID == t.id
 	muted := a.globalMute || a.muted || t.muted || (!active && a.trayHushed())
-	if active && (t.mode == modeDouyin || t.mode == modeTikTok) && a.shownVideoMuted() {
+	if active && a.shownVideoMuted() {
 		muted = true
 	}
 	gain := a.volume * browserTabVolumeScale(t)
