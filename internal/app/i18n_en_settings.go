@@ -64,7 +64,7 @@ var enTextSettings = map[string]string{
 	"标签栏末尾":            "End of tab bar",
 	"新标签页打开位置选择":       "New tab placement choice",
 	"鼠标侧键作为浏览器前进 / 后退": "Use mouse side buttons for browser back / forward",
-	"开启后鼠标后退键和前进键操作当前页面历史，经典单窗口与多标签页都支持；关闭后侧键交给系统或其它快捷键，不再由 MyDouyin 拦截": "Use the mouse back and forward buttons for page history in both classic and Browser Tab Mode. When off, MyDouyin leaves them to the system or other shortcuts",
+	"开启后鼠标后退键和前进键操作当前页面历史，经典单窗口与多标签页都支持；关闭后侧键交给系统或其它快捷键，不再由 MyDouyin 拦截": "Use the mouse back and forward buttons for page history in both single-window and Browser Tab Mode. When off, MyDouyin leaves them to the system or other shortcuts",
 	"鼠标侧键导航开关":          "Mouse side-button navigation switch",
 	"快速打开分区 / 模式":       "Quickly open a section / mode",
 	"快速打开抖音":            "Quickly open Douyin",

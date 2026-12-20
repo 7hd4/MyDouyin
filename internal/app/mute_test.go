@@ -324,3 +324,29 @@ func TestMute1173TemporaryMuteFollowsNonShortVideo(t *testing.T) {
 		t.Fatal("temporary mute leaked to the next B 站 video")
 	}
 }
+
+func TestMute1173ReboundVideoMuteWorksInBili(t *testing.T) {
+	t.Parallel()
+	a := withRoots(&app{
+		pages:  []*page{stub("推荐", 1)},
+		mode:   modeBili,
+		volume: 0.8,
+		bili: &biliApp{
+			stack:  []*biliPage{{kind: biliPagePlayer}},
+			player: &biliPlayer{video: bili.Video{BVID: "BV-one"}},
+		},
+	})
+	rebound := keyCombo{ui.Alt, ui.KeyM}
+	a.bindKey(actVideoMute, rebound)
+	tt := ui.NewTester(func(c *ui.Context) {
+		testViewMu.Lock()
+		defer testViewMu.Unlock()
+		a.playerKeys(c, false, false)
+	}, 600, 400)
+	tt.Frame()
+	tt.Key(rebound.mods, rebound.key)
+	tt.Frame()
+	if !a.shownVideoMuted() || a.muted {
+		t.Fatalf("rebound videoMute in B 站: shownVideoMuted=%v muted=%v; want true, false", a.shownVideoMuted(), a.muted)
+	}
+}

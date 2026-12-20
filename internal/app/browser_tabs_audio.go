@@ -1182,7 +1182,12 @@ func (a *app) browserTabGoBack() bool {
 	switch cur.mode {
 	case modeDouyin, modeTikTok:
 		if p := a.cur(); p != nil && p.grid && p.playing {
-			browserPushForward(cur, browserTabForwardEntry{shortPage: cloneShortHistoryPage(p, a.paused)})
+			browserPushForward(cur, browserTabForwardEntry{
+				shortGridPlay:   true,
+				shortGridPage:   p,
+				shortGridIdx:    p.idx,
+				shortGridPaused: a.paused,
+			})
 			a.back()
 			a.browserCaptureCurrentIntoTab(cur)
 			a.redraw()
@@ -1286,6 +1291,23 @@ func (a *app) browserTabGoForward() bool {
 
 	switch cur.mode {
 	case modeDouyin, modeTikTok:
+		if entry.shortGridPlay {
+			p := a.cur()
+			if p == nil || !p.grid || p.playing || (entry.shortGridPage != nil && p != entry.shortGridPage) {
+				return false
+			}
+			if entry.shortGridIdx >= 0 && (len(p.list) == 0 || entry.shortGridIdx < len(p.list)) {
+				p.idx = entry.shortGridIdx
+			}
+			p.playing = true
+			p.paused = entry.shortGridPaused
+			a.sheet = nil
+			a.paused = entry.shortGridPaused
+			a.fill()
+			a.browserCaptureCurrentIntoTab(cur)
+			a.redraw()
+			return true
+		}
 		if entry.shortPage == nil {
 			return false
 		}

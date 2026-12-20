@@ -35,7 +35,7 @@ func TestBrowserHistory1180GridVideoRestoresOnForward(t *testing.T) {
 			a.browser.on = browserMode
 			a.paused = true
 			playing := &page{title: "推荐", grid: true, playing: true, idx: 3, paused: true}
-			a.pages = []*page{{title: "推荐", grid: true}, playing}
+			a.pages = []*page{playing}
 			if browserMode {
 				a.browser.tabs = []*browserTab{{id: 1, kind: browserTabMode, mode: modeDouyin}}
 				a.browser.activeID = 1
@@ -49,11 +49,13 @@ func TestBrowserHistory1180GridVideoRestoresOnForward(t *testing.T) {
 				goForward = a.browserTabGoForward
 				canForward = func() bool { return a.browserTabCanGoForward(a.browserActiveTab()) }
 			}
-			if !goBack() || !canForward() || a.cur().playing {
-				t.Fatalf("grid back: playing=%v canForward=%v", a.cur().playing, canForward())
-			}
-			if !goForward() || !a.cur().playing || a.cur().idx != 3 || !a.cur().paused {
-				t.Fatalf("grid forward: page=%+v", a.cur())
+			for round := range 2 {
+				if !goBack() || !canForward() || a.cur().playing || len(a.pages) != 1 {
+					t.Fatalf("round %d grid back: pages=%d playing=%v canForward=%v", round, len(a.pages), a.cur().playing, canForward())
+				}
+				if !goForward() || !a.cur().playing || a.cur().idx != 3 || !a.cur().paused || len(a.pages) != 1 || a.cur() != playing {
+					t.Fatalf("round %d grid forward: pages=%d page=%+v", round, len(a.pages), a.cur())
+				}
 			}
 		})
 	}

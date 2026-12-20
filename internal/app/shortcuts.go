@@ -1345,7 +1345,7 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 		case actDanmaku:
 			active = active || s == nil && a.pluginDanmakuKeyActive()
 		case actVideoMute:
-			active = scope != scopeBili && (s != nil || a.temporaryMuteKey() != "")
+			active = s != nil || a.temporaryMuteKey() != ""
 		case actRotateVideo, actResetRotation, actMirrorH, actMirrorV:
 			active = a.videoRotation.player != nil
 		case actLocalCategory, actLocalTrash:
@@ -1358,6 +1358,9 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 			continue
 		}
 		for _, k := range a.bound(id).combos {
+			if id == actVideoMute && scope == scopeBili && slices.Contains(a.bound(actBiliMute).combos, k) {
+				continue
+			}
 			c.OnShortcut(k.mods, k.key, a.onKey(c, id, func() { run(a, s) }))
 		}
 	}

@@ -71,15 +71,19 @@ type browserSavedTab struct {
 }
 
 type browserTabForwardEntry struct {
-	shortPage  *page
-	biliPage   *biliPage
-	ytPage     *ytPage
-	hgPage     *hgPage
-	fqPage     *fqPage
-	rrPage     *rrPage
-	tvPage     *tvPage
-	xmPage     *xmPage
-	pluginPage *pluginPage
+	shortPage       *page
+	shortGridPlay   bool
+	shortGridPage   *page
+	shortGridIdx    int
+	shortGridPaused bool
+	biliPage        *biliPage
+	ytPage          *ytPage
+	hgPage          *hgPage
+	fqPage          *fqPage
+	rrPage          *rrPage
+	tvPage          *tvPage
+	xmPage          *xmPage
+	pluginPage      *pluginPage
 }
 
 type browserTabPreviewInfo struct {
