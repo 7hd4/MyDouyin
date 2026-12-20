@@ -1213,6 +1213,7 @@
       0
     ],
     "hideDouyinHot": true,
+    "hideTvboxDisk": true,
     "tapToPause": "single",
     "doubleTapLike": false,
     "backgroundPlayback": true,

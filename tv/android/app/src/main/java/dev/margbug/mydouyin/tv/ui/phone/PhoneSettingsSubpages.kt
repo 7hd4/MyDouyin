@@ -113,6 +113,9 @@ import java.net.URI
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** The switch that shows or hides MyTV's 网盘 tab (#1152). */
+internal const val TVBOX_DISK_TAB_SETTING = "MyTV（影视）显示网盘页"
+
 /** The pages 设置 pushes, each with its iOS title. */
 internal enum class SettingsSubpage(val title: String) {
     DANMAKU("弹幕与双语字幕"),
@@ -899,6 +902,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                 }
                 if (Mode.HONGGUO !in hidden) add {
                     SettingsValueRow(PhoneIcons.Play, "红果偏好分辨率", hongguoResolutionLabel(s.hongguoResolution)) { openPicker(hongguoResolutionPicker(vm)) }
+                }
+                if (Mode.TVBOX !in hidden) add {
+                    SettingsSwitchRow(
+                        PhoneIcons.Tv,
+                        TVBOX_DISK_TAB_SETTING,
+                        !s.hideTvboxDisk,
+                        subtitle = if (s.hideTvboxDisk) "已隐藏 · 网盘仍可在「片源」里添加和管理" else "影视频道栏显示「网盘」页",
+                    ) { show -> set { it.copy(hideTvboxDisk = !show) } }
                 }
                 if (Mode.BILI !in hidden) add {
                     SettingsValueRow(PhoneIcons.Headphones, "B 站默认最高音质", biliAudioTierLabel(s.biliAudioQuality)) { openPicker(biliAudioPicker(vm)) }

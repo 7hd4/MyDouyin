@@ -851,6 +851,8 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var proxyUrl: String = ""
     @Lenient var tvboxUseProxy: Bool = false
     @Lenient var tvboxLocalT3: Bool = false
+    /// MyTV's tabs leave out 网盘; its drives stay in 片源 (#1152).
+    @Lenient var hideTvboxDisk: Bool = false
     @Lenient var skipLive: Bool = false
     /// Douyin tabs left out of its top bar, by channel id (#753).
     @Lenient var hiddenDouyinChannels: [String] = []

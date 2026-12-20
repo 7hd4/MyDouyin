@@ -99,6 +99,9 @@ type Settings struct {
 	HiddenDouyinPickTabs []int `json:"hiddenDouyinPickTabs,omitempty"`
 	// HideDouyinHot leaves 热搜 out of 抖音's search (#753).
 	HideDouyinHot bool `json:"hideDouyinHot,omitempty"`
+	// HideTVBoxDisk leaves 网盘 out of MyTV's tabs for those who play no
+	// drives (#1152); drives stay in 片源.
+	HideTVBoxDisk bool `json:"hideTvboxDisk,omitempty"`
 	// TapToPause is the phone player's pause tap: double | single.
 	TapToPause string `json:"tapToPause"`
 	// DoubleTapLike makes a double tap like a phone short video that has likes,

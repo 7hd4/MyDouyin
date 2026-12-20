@@ -99,6 +99,7 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneCompanionScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneLibraryScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSettingsScreen
+import dev.margbug.mydouyin.tv.ui.phone.TVBOX_DISK_TAB_SETTING
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -1236,7 +1237,14 @@ private fun LazyListScope.platformAccountSettingsItems(
             set { it.copy(tvboxUseProxy = !it.tvboxUseProxy) }
         }
     }
-    if (Mode.TVBOX !in hidden) item { LocalT3Setting(vm) }
+    if (Mode.TVBOX !in hidden) {
+        item { LocalT3Setting(vm) }
+        item {
+            SettingRow(TVBOX_DISK_TAB_SETTING, if (s.hideTvboxDisk) "关 · 网盘仍在片源里管理" else "开") {
+                set { it.copy(hideTvboxDisk = !it.hideTvboxDisk) }
+            }
+        }
+    }
     if (vis.accountModes.isNotEmpty()) {
         item { SettingsHeader("平台账号") }
         items(vis.accountModes, key = { "acct-${it.id}" }) { m -> // MyTV has no account

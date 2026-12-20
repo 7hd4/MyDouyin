@@ -52,6 +52,7 @@ func contractFixtures() map[string]any {
 	settings.HiddenDouyinChannels = []string{"picks"}
 	settings.HiddenDouyinPickTabs = []int{0}
 	settings.HideDouyinHot = true
+	settings.HideTVBoxDisk = true
 	settings.HiddenModes = []Mode{ModeTikTok}
 	settings.NewModesDisabled = true
 	settings.KnownModes = append([]Mode(nil), AllModes...)

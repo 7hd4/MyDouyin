@@ -506,6 +506,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(app.preferredQuality, "1080P")
         XCTAssertEqual(app.biliAudioTier, "Hi-Res 无损")
         XCTAssertEqual(app.shortVideoScale, .fitCenter)
+        XCTAssertTrue(app.hideTVBoxDisk)
         XCTAssertEqual(CoreMediaRepository.coreSettings(from: app, base: core), core, "core → app → core keeps every field")
 
         var edited = AppSettings()
@@ -521,6 +522,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(written.biliAudioQuality, "192k")
         XCTAssertEqual(written.hiddenModes, ["youtube", "renren"])
         XCTAssertEqual(written.shortVideoScale, "crop_zoom")
+        XCTAssertFalse(written.hideTvboxDisk, "网盘 shows again (#1152)")
         XCTAssertEqual(written.danmakuBlock, ["剧透"], "fields the app does not show survive")
         XCTAssertEqual(CoreMediaRepository.appSettings(from: written, local: edited), edited, "app → core → app keeps every field")
     }
