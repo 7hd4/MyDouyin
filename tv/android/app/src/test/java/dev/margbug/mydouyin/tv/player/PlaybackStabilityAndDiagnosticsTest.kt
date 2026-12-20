@@ -81,6 +81,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.MediaCodecInfoBuilder
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowMediaCodecList
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowToast
 
 @OptIn(ExperimentalTestApi::class)
@@ -295,6 +296,53 @@ class PlaybackStabilityAndDiagnosticsTest {
         ShadowLooper.idleMainLooper()
         assertEquals(beforeAuto + 1, plays.size)
         assertTrue("error=${vm.playback.error} switching=${vm.playback.switching} plays=$plays diagnostics=${vm.playback.diagnostics.report(RuntimeEnvironment.getApplication())}", vm.playback.error.orEmpty().contains("ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED"))
+    }
+
+    @Test fun tvboxStreamCutOffAfterSeekReparsesAtThePositionAndStopsAfterTheBudget() {
+        val request = PlayRequest(Mode.TVBOX, "quark-video", routeId = "line-1", episodeIndex = 2, episodeId = "ep-2")
+        vm.play(request, live = false)
+        waitFor { !vm.playback.switching && vm.playback.session?.id == "quark-video" }
+        fun cutOff() = PlaybackException(
+            "Source error",
+            java.io.IOException(java.net.ProtocolException("unexpected end of stream")),
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        )
+        fun report() = vm.playback.diagnostics.report(RuntimeEnvironment.getApplication())
+
+        // A connection failure with no cut-off stream under it is not a stream to resolve again.
+        vm.playback.onFirstFrameRendered()
+        val beforeDns = plays.size
+        vm.playback.handlePlayerError(
+            PlaybackException("dns", java.net.UnknownHostException("core"), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
+        )
+        ShadowLooper.idleMainLooper()
+        assertEquals(beforeDns, plays.size)
+        assertEquals("播放失败：ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", vm.playback.error)
+
+        // Each cut-off after the stream played resolves the direct URL again where it stopped.
+        repeat(PlaybackController.MAX_VOD_STREAM_RECOVERIES) { i ->
+            vm.playback.onFirstFrameRendered()
+            checkNotNull(vm.playback.player).seekTo(362_000L + i)
+            val before = plays.size
+            vm.playback.handlePlayerError(cutOff())
+            waitFor { plays.size == before + 1 && !vm.playback.switching && vm.playback.session?.id == "quark-video" }
+            assertNull(vm.playback.error)
+            assertTrue(report().contains("stream_recovery ERROR_CODE_IO_NETWORK_CONNECTION_FAILED @${362_000L + i}ms"))
+        }
+
+        // Past the budget it stops and says how to retry, instead of resolving in a loop.
+        vm.playback.onFirstFrameRendered()
+        val exhausted = plays.size
+        vm.playback.handlePlayerError(cutOff())
+        ShadowLooper.idleMainLooper()
+        assertEquals(exhausted, plays.size)
+        assertEquals("播放中断：网络连接断开（ERROR_CODE_IO_NETWORK_CONNECTION_FAILED），按确认键重试", vm.playback.error)
+
+        // The budget comes back once the window has passed.
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(PlaybackController.VOD_STREAM_RECOVERY_WINDOW_MS))
+        vm.playback.handlePlayerError(cutOff())
+        waitFor { plays.size == exhausted + 1 && !vm.playback.switching }
+        assertEquals(request, vm.playback.request)
     }
 
     @Test fun decoderFailureAfterRebuildStepsDownAndKeepsTheQualityForTheSource() {
