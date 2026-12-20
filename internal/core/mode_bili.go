@@ -621,6 +621,9 @@ func (b *biliMode) dynamicPostCard(v bili.Video) (MediaCard, bool) {
 		"dynamicType": kind,
 		"dynamicId":   postID,
 	}
+	if post != nil && post.CommentType > 0 && post.CommentOID > 0 {
+		extra["commentTarget"] = fmt.Sprintf("comment:%d:%d", post.CommentType, post.CommentOID)
+	}
 	if post != nil && post.BodyRef.OpusID != "" {
 		extra["opusId"] = post.BodyRef.OpusID
 		if post.BodyRef.CVID != "" {
@@ -797,11 +800,13 @@ func (b *biliMode) liveCard(r bili.LiveRoom) MediaCard {
 }
 
 type biliTarget struct {
-	collection bili.Collection
-	bvid       string
-	season     int64
-	ep         int64
-	room       int64
+	collection  bili.Collection
+	bvid        string
+	season      int64
+	ep          int64
+	room        int64
+	commentType int
+	commentOID  int64
 }
 
 func parseBiliID(id string) (biliTarget, error) {
@@ -826,6 +831,15 @@ func parseBiliID(id string) (biliTarget, error) {
 		n, _ := strconv.ParseInt(id[2:], 10, 64)
 		if n > 0 {
 			return biliTarget{ep: n}, nil
+		}
+	case strings.HasPrefix(id, "comment:"):
+		parts := strings.Split(id, ":")
+		if len(parts) == 3 {
+			commentType, typeErr := strconv.Atoi(parts[1])
+			commentOID, oidErr := strconv.ParseInt(parts[2], 10, 64)
+			if typeErr == nil && oidErr == nil && commentType > 0 && commentOID > 0 {
+				return biliTarget{commentType: commentType, commentOID: commentOID}, nil
+			}
 		}
 	default:
 		if bv := bili.ExtractBVID(id); bv != "" {
@@ -1064,6 +1078,18 @@ func (b *biliMode) commentImages(pictures []bili.CommentPicture) []string {
 
 // commentAID is the aid (and uploader MID, when known) whose comment thread id
 // (a video, a season or an episode) shows.
+func (b *biliMode) commentTarget(ctx context.Context, id string) (commentType int, oid, ownerMID int64, err error) {
+	t, err := parseBiliID(id)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if t.commentOID > 0 {
+		return t.commentType, t.commentOID, 0, nil
+	}
+	aid, ownerMID, err := b.commentAID(ctx, id)
+	return 1, aid, ownerMID, err
+}
+
 func (b *biliMode) commentAID(ctx context.Context, id string) (int64, int64, error) {
 	t, err := parseBiliID(id)
 	if err != nil {
@@ -1101,11 +1127,18 @@ func (b *biliMode) commentAID(ctx context.Context, id string) (int64, int64, err
 }
 
 func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {
-	aid, ownerMID, err := b.commentAID(ctx, id)
+	commentType, oid, ownerMID, err := b.commentTarget(ctx, id)
 	if err != nil {
 		return CommentPage{}, err
 	}
-	p, err := b.service().Comments(ctx, aid, cursor, 3)
+	var p bili.CommentPage
+	if commentType == 1 {
+		p, err = b.service().Comments(ctx, oid, cursor, 3)
+	} else if svc, ok := b.service().(bili.DynamicCommentService); ok {
+		p, err = svc.CommentsByType(ctx, commentType, oid, cursor, 3)
+	} else {
+		return CommentPage{}, ErrUnsupported("B站动态评论暂不可用")
+	}
 	if err != nil {
 		return CommentPage{}, err
 	}
@@ -1166,12 +1199,19 @@ func (b *biliMode) CommentReplies(ctx context.Context, id, replyID, cursor strin
 	if root <= 0 {
 		return CommentPage{}, errBadRequest("replyId 无效")
 	}
-	aid, ownerMID, err := b.commentAID(ctx, id)
+	commentType, oid, ownerMID, err := b.commentTarget(ctx, id)
 	if err != nil {
 		return CommentPage{}, err
 	}
 	page := max(1, adaptAtoi(cursor))
-	p, err := b.service().Replies(ctx, aid, root, page)
+	var p bili.CommentPage
+	if commentType == 1 {
+		p, err = b.service().Replies(ctx, oid, root, page)
+	} else if svc, ok := b.service().(bili.DynamicCommentService); ok {
+		p, err = svc.RepliesByType(ctx, commentType, oid, root, page)
+	} else {
+		return CommentPage{}, ErrUnsupported("B站动态评论回复暂不可用")
+	}
 	if err != nil {
 		return CommentPage{}, err
 	}
@@ -1194,11 +1234,18 @@ func (b *biliMode) LikeComment(ctx context.Context, req CommentLikeRequest) erro
 	if rpid <= 0 {
 		return errBadRequest("commentId 无效")
 	}
-	aid, _, err := b.commentAID(ctx, req.ID)
+	commentType, oid, _, err := b.commentTarget(ctx, req.ID)
 	if err != nil {
 		return err
 	}
-	return svc.LikeComment(ctx, aid, rpid, req.Like)
+	if commentType == 1 {
+		return svc.LikeComment(ctx, oid, rpid, req.Like)
+	}
+	interactions, ok := svc.(bili.DynamicCommentInteractions)
+	if !ok {
+		return ErrUnsupported("B站动态评论点赞暂不可用")
+	}
+	return interactions.LikeCommentByType(ctx, commentType, oid, rpid, req.Like)
 }
 
 func (b *biliMode) Emotes(ctx context.Context) ([]EmotePackage, error) {
@@ -1228,7 +1275,7 @@ func (b *biliMode) PostComment(ctx context.Context, req CommentPostRequest) (Com
 	if !svc.LoggedIn() {
 		return Comment{}, ErrNeedLogin("登录哔哩哔哩后才能发表评论")
 	}
-	aid, ownerMID, err := b.commentAID(ctx, req.ID)
+	commentType, oid, ownerMID, err := b.commentTarget(ctx, req.ID)
 	if err != nil {
 		return Comment{}, err
 	}
@@ -1237,7 +1284,14 @@ func (b *biliMode) PostComment(ctx context.Context, req CommentPostRequest) (Com
 	if parent == 0 && root > 0 {
 		parent = root
 	}
-	c, err := svc.PostComment(ctx, aid, root, parent, req.Text)
+	var c bili.Comment
+	if commentType == 1 {
+		c, err = svc.PostComment(ctx, oid, root, parent, req.Text)
+	} else if interactions, ok := svc.(bili.DynamicCommentInteractions); ok {
+		c, err = interactions.PostCommentByType(ctx, commentType, oid, root, parent, req.Text)
+	} else {
+		return Comment{}, ErrUnsupported("B站动态评论发布暂不可用")
+	}
 	if err != nil {
 		return Comment{}, err
 	}
