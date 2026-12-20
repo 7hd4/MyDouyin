@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -758,6 +759,9 @@ func (a *app) ensureFQ() *fqApp {
 		f.svc = svc
 		f.initImages(a)
 		f.reloadLocal()
+		if moved := svc.RecoveredFiles(); len(moved) > 0 {
+			a.toast = fmt.Sprintf("番茄本地数据已损坏，已重置并备份为 %s", filepath.Base(moved[0]))
+		}
 	}
 	return f
 }
