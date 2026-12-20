@@ -384,17 +384,21 @@ func (a *app) browserWrapContent(c *ui.Context, inner func()) {
 		a.browserGroupRenameOverlay(c)
 	})
 
-	if a.browser.on && !a.browser.panelTabsActive && len(a.browser.tabs) > 1 && !a.browser.switcherOpen && a.browser.groupRenameID == 0 && !a.settingsOpen {
-		c.OnWindowShortcut(ui.Ctrl, ui.KeyTab, func() {
-			if !c.ShortcutRepeated() {
-				a.cycleBrowserTab(1)
-			}
-		})
-		c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyTab, func() {
-			if !c.ShortcutRepeated() {
-				a.cycleBrowserTab(-1)
-			}
-		})
+	if a.browser.on && len(a.browser.tabs) > 1 && !a.browser.switcherOpen && a.browser.groupRenameID == 0 && !a.settingsOpen {
+		if !a.browser.panelTabsActive || !a.panelTabShortcutBound(actPanelTabNext, ui.Ctrl, ui.KeyTab) {
+			c.OnWindowShortcut(ui.Ctrl, ui.KeyTab, func() {
+				if !c.ShortcutRepeated() {
+					a.cycleBrowserTab(1)
+				}
+			})
+		}
+		if !a.browser.panelTabsActive || !a.panelTabShortcutBound(actPanelTabPrev, ui.Ctrl|ui.Shift, ui.KeyTab) {
+			c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyTab, func() {
+				if !c.ShortcutRepeated() {
+					a.cycleBrowserTab(-1)
+				}
+			})
+		}
 	}
 }
 
