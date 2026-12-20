@@ -16,12 +16,14 @@ export const IMAGE_REFERER = "https://www.instagram.com/";
 export const IG_APP_ID = "936619743392459";
 export const IG_ASBD_ID = "129477";
 export const UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 
 const SHORTCODE_ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 const K_WWW_CLAIM = "ins_www_claim";
+const K_LSD = "ins_lsd";
+const K_FB_DTSG = "ins_fb_dtsg";
 const K_CACHE_EPOCH = "ins_cache_epoch";
 const K_AUTH_USER_ID = "ins_auth_user_id";
 const K_AUTH_NICKNAME = "ins_auth_nickname";
@@ -115,6 +117,16 @@ export interface AuthSnapshot {
   nickname?: string;
 }
 
+export interface BootstrapPageResult {
+  status: number;
+  url: string;
+  html: string;
+  lsd: string;
+  fbDtsg: string;
+  viewerUser: { id: string; username: string; fullName: string } | null;
+  explicitLoggedOut: boolean;
+}
+
 export class InsApiError extends Error {
   status: number;
   loginRequired: boolean;
@@ -175,9 +187,19 @@ export function isDigits(s: string): boolean {
 }
 
 function safeJSON(text: string): any {
+  const cleaned = text.trimStart().replace(/^for\s*\(;;\);\s*/, "");
+  if (!cleaned) return null;
   try {
-    return JSON.parse(text);
+    return JSON.parse(cleaned);
   } catch {
+    const nl = cleaned.indexOf("\n");
+    if (nl > 0 && cleaned.startsWith("{")) {
+      try {
+        return JSON.parse(cleaned.slice(0, nl).trim());
+      } catch {
+        return null;
+      }
+    }
     return null;
   }
 }
@@ -481,6 +503,9 @@ function buildApiHeaders(method: string, contentType?: string, extra?: Record<st
     "User-Agent": UA,
     "Accept": "*/*",
     "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
     "X-IG-App-ID": IG_APP_ID,
     "X-ASBD-ID": IG_ASBD_ID,
     "X-Requested-With": "XMLHttpRequest",
@@ -529,7 +554,6 @@ export async function igRequestJSON(path: string, opts: FetchJSONOptions = {}): 
   const resp = await fetch(url, { method, headers, body });
   captureClaimHeader(resp.headers);
   const text = await resp.text();
-  const ct = (resp.headers.get("content-type") || "").toLowerCase();
 
   if (resp.status === 429) {
     throw new InsApiError("ins: 请求过于频繁 (HTTP 429)，请稍后重试", 429, { rateLimited: true });
@@ -537,18 +561,17 @@ export async function igRequestJSON(path: string, opts: FetchJSONOptions = {}): 
 
   const parsed = text ? safeJSON(text) : null;
   if (!parsed || typeof parsed !== "object") {
-    const looksHtml = ct.includes("text/html") || text.trimStart().startsWith("<");
-    if (resp.status === 401 || resp.status === 403 || looksHtml) {
-      throw new InsApiError(
-        `ins: 接口需要登录或受限 (HTTP ${resp.status})`,
-        resp.status,
-        { loginRequired: true },
-      );
+    const loginRequired =
+      resp.status === 401 ||
+      (resp.url || "").includes("/accounts/login/") ||
+      /"xdt_viewer"\s*:\s*\{\s*"user"\s*:\s*null\s*\}/.test(text);
+    if (loginRequired) {
+      throw new InsApiError("ins: 请先登录 Instagram", resp.status || 401, { loginRequired: true });
     }
-    if (resp.status >= 400) {
-      throw new InsApiError(`ins: 请求失败 (HTTP ${resp.status})`, resp.status);
+    if (!text.trim() && resp.status < 400) {
+      return {};
     }
-    return {};
+    throw new InsApiError(`ins: 接口不可用 (HTTP ${resp.status})`, resp.status);
   }
 
   const msg = trimStr(parsed.message || parsed.error_message || parsed.feedback_message);
@@ -569,6 +592,122 @@ export async function igRequestJSON(path: string, opts: FetchJSONOptions = {}): 
       { loginRequired: resp.status === 403, rateLimited: resp.status === 429 },
     );
   }
+  return parsed;
+}
+
+export async function igBootstrapPage(path = "/"): Promise<BootstrapPageResult> {
+  const base = baseUrl();
+  const url = buildUrl(path);
+  const resp = await fetch(url, {
+    method: "GET",
+    headers: {
+      "User-Agent": UA,
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+      "Sec-Fetch-Dest": "document",
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Site": "none",
+      "Referer": base + "/",
+    },
+  });
+  captureClaimHeader(resp.headers);
+  const html = await resp.text();
+  const finalUrl = resp.url || url;
+
+  const lsd = trimStr(/"LSD",\[\],\{"token":"([^"]+)"\}/.exec(html)?.[1]);
+  const fbDtsg = trimStr(/"DTSGInitialData",\[\],\{"token":"([^"]+)"\}/.exec(html)?.[1]);
+  if (lsd) kvSet(K_LSD, lsd);
+  if (fbDtsg) kvSet(K_FB_DTSG, fbDtsg);
+
+  const viewer = findNamedJSONObject(html, "xdt_viewer");
+  let viewerUser: { id: string; username: string; fullName: string } | null = null;
+  if (viewer?.user && typeof viewer.user === "object") {
+    viewerUser = {
+      id: trimStr(String(viewer.user.id || viewer.user.pk || "")),
+      username: trimStr(viewer.user.username),
+      fullName: trimStr(viewer.user.full_name),
+    };
+  }
+  const explicitLoggedOut = Boolean(
+    (viewer && viewer.user === null) || finalUrl.includes("/accounts/login/"),
+  );
+
+  return {
+    status: resp.status,
+    url: finalUrl,
+    html,
+    lsd,
+    fbDtsg,
+    viewerUser,
+    explicitLoggedOut,
+  };
+}
+
+export async function igRelayQuery(
+  docId: string,
+  friendlyName: string,
+  variables: Record<string, unknown>,
+): Promise<any> {
+  let lsd = kvGet(K_LSD);
+  let fbDtsg = kvGet(K_FB_DTSG);
+  const signedIn = hasSessionCookie();
+  if (!lsd || (signedIn && !fbDtsg)) {
+    await igBootstrapPage("/").catch(() => null);
+    lsd = kvGet(K_LSD);
+    fbDtsg = kvGet(K_FB_DTSG);
+  }
+
+  const send = async (curLsd: string, curDtsg: string): Promise<any> => {
+    return igRequestJSON("/graphql/query", {
+      method: "POST",
+      form: {
+        av: getCookie("ds_user_id") || "0",
+        __d: "www",
+        __user: "0",
+        __a: "1",
+        __req: "1",
+        lsd: curLsd,
+        fb_dtsg: signedIn ? curDtsg : "",
+        fb_api_caller_class: "RelayModern",
+        fb_api_req_friendly_name: friendlyName,
+        variables: JSON.stringify(variables),
+        server_timestamps: "true",
+        doc_id: docId,
+      },
+      extraHeaders: {
+        "X-FB-LSD": curLsd,
+        "X-FB-Friendly-Name": friendlyName,
+        "X-IG-D": "www",
+      },
+    });
+  };
+
+  let parsed = await send(lsd, fbDtsg);
+  if (parsed?.__ar === 1 && parsed?.error === 1357054) {
+    await igBootstrapPage("/").catch(() => null);
+    lsd = kvGet(K_LSD);
+    fbDtsg = kvGet(K_FB_DTSG);
+    parsed = await send(lsd, fbDtsg);
+  }
+
+  if (parsed?.__ar === 1 && parsed?.error) {
+    const errText = trimStr(parsed.errorDescription || parsed.errorSummary) || `error ${parsed.error}`;
+    throw new InsApiError(`ins: ${errText}`, 0);
+  }
+
+  if (Array.isArray(parsed?.errors) && parsed.errors.length > 0 && !parsed?.data) {
+    const errText = parsed.errors
+      .map((e: any) => trimStr(e?.message || e?.summary || e?.description))
+      .filter(Boolean)
+      .join("; ");
+    const loginRequired = /login_required|not logged in/i.test(errText);
+    const rateLimited = /rate limit/i.test(errText);
+    throw new InsApiError(`ins: ${errText || "GraphQL 请求失败"}`, 0, {
+      loginRequired,
+      rateLimited,
+    });
+  }
+
   return parsed;
 }
 
@@ -925,6 +1064,84 @@ export function extractMediasFromPayload(payload: any): NormalizedMedia[] {
   pushSectionList(payload.recent?.sections);
   pushSectionList(payload.top?.sections);
 
+  const pushRelayEdges = (edges: any, checkExploreStory = false) => {
+    if (!Array.isArray(edges)) return;
+    for (const e of edges) {
+      const node = e?.node ?? e;
+      if (!node || typeof node !== "object") continue;
+      if (node.layout_content) {
+        pushSectionList([node]);
+        continue;
+      }
+      const candidate = node.media && typeof node.media === "object" ? node.media : node;
+      if (node.ad_id || node.ad || candidate.ad_id || candidate.injected?.ad_id || node.media_or_ad?.ad_id) {
+        continue;
+      }
+      if (
+        checkExploreStory &&
+        node.explore_story &&
+        !candidate.code &&
+        !candidate.shortcode &&
+        !candidate.pk
+      ) {
+        continue;
+      }
+      if (
+        !candidate.code &&
+        !candidate.shortcode &&
+        !candidate.image_versions2 &&
+        !candidate.display_url &&
+        !candidate.thumbnail_src &&
+        !candidate.display_resources &&
+        !candidate.carousel_media &&
+        !candidate.video_versions &&
+        !candidate.video_url &&
+        !candidate.media_or_ad
+      ) {
+        continue;
+      }
+      rawItems.push(candidate);
+    }
+  };
+
+  if (Array.isArray(payload.edges)) {
+    pushRelayEdges(payload.edges, true);
+  }
+
+  const timelineConn =
+    payload.xdt_api__v1__feed__timeline__connection ||
+    payload.data?.xdt_api__v1__feed__timeline__connection;
+  pushRelayEdges(timelineConn?.edges, true);
+
+  const clipsConn =
+    payload.xdt_api__v1__clips__home__connection_v2 ||
+    payload.data?.xdt_api__v1__clips__home__connection_v2;
+  pushRelayEdges(clipsConn?.edges, false);
+
+  const userTimelineConn =
+    payload.xdt_api__v1__feed__user_timeline_graphql_connection ||
+    payload.data?.xdt_api__v1__feed__user_timeline_graphql_connection;
+  pushRelayEdges(userTimelineConn?.edges, false);
+
+  const shortcodeInfo =
+    payload.xdt_api__v1__media__shortcode__web_info ||
+    payload.data?.xdt_api__v1__media__shortcode__web_info;
+  if (Array.isArray(shortcodeInfo?.items)) {
+    for (const it of shortcodeInfo.items) rawItems.push(it?.media ?? it);
+  }
+
+  for (const exploreConn of [
+    payload.xdt_api__v1__explore__grid_connection,
+    payload.data?.xdt_api__v1__explore__grid_connection,
+    payload.xdt_api__v1__discover__web__explore_grid__connection,
+    payload.data?.xdt_api__v1__discover__web__explore_grid__connection,
+  ]) {
+    if (!exploreConn || typeof exploreConn !== "object") continue;
+    pushRelayEdges(exploreConn.edges, false);
+    pushSectionList(exploreConn.sectional_items);
+    pushSectionList(exploreConn.sections);
+  }
+
   const edgesSources = [
     payload.data?.user?.edge_owner_to_timeline_media?.edges,
     payload.user?.edge_owner_to_timeline_media?.edges,
@@ -1000,6 +1217,11 @@ function findNamedJSONObject(html: string, key: string): any {
   return null;
 }
 
+export function extractNamedSSRData(html: string, key: string): any {
+  if (!html || !key) return null;
+  return findNamedJSONObject(html, key);
+}
+
 export function extractEmbedMedia(html: string, fallbackShortcode: string): NormalizedMedia | null {
   if (!html) return null;
 
@@ -1011,7 +1233,6 @@ export function extractEmbedMedia(html: string, fallbackShortcode: string): Norm
     if (media) return media;
   }
 
-  // Escaped "contextJSON":"{\"gql_data\":...}" inside PolarisEmbedPostController
   const ctxMatch = /"contextJSON"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(html);
   if (ctxMatch) {
     const unescaped = safeJSON(`"${ctxMatch[1]}"`);
@@ -1096,6 +1317,35 @@ export async function fetchMediaDetail(
     }
   }
 
+  if (hasSessionCookie() && effectiveCode) {
+    try {
+      const data = await igRelayQuery(
+        "29484480264496033",
+        "PolarisPostActionLoadPostQueryShortcodeQuery",
+        {
+          shortcode: effectiveCode,
+          include_relay_post: true,
+          __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
+          __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: false,
+          __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
+          __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
+          __relay_internal__pv__PolarisLegalReportEnabledrelayprovider: false,
+          __relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider: false,
+          __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
+          __relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider: false,
+        },
+      );
+      const first = data?.data?.xdt_api__v1__media__shortcode__web_info?.items?.[0];
+      const m = normalizeMedia(first);
+      if (m) {
+        putCachedMedia(m, true);
+        return m;
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+
   if (effectiveCode) {
     try {
       const data = await igRequestJSON("/graphql/query", {
@@ -1116,6 +1366,20 @@ export async function fetchMediaDetail(
   }
 
   if (effectiveCode) {
+    try {
+      const boot = await igBootstrapPage(`/p/${encodeURIComponent(effectiveCode)}/`);
+      if (boot.status >= 200 && boot.status < 400) {
+        const ssr = extractNamedSSRData(boot.html, "xdt_api__v1__media__shortcode__web_info");
+        const m = normalizeMedia(ssr?.items?.[0]);
+        if (m) {
+          putCachedMedia(m, true);
+          return m;
+        }
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+
     try {
       const page = await igFetchText(`/p/${encodeURIComponent(effectiveCode)}/embed/captioned/`);
       if (page.status >= 200 && page.status < 400) {
@@ -1144,10 +1408,21 @@ export async function fetchMediaDetail(
 
 function sessionFingerprint(): string {
   const sid = getCookie("sessionid");
-  return sid ? sid.slice(0, 24) : "";
+  if (!sid) return "";
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < sid.length; i++) {
+    const ch = sid.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `${sid.length}:${h1.toString(16)}:${h2.toString(16)}`;
 }
 
 export async function apiAuthStatus(): Promise<AuthSnapshot> {
+  if (!hasSessionCookie()) {
+    return { signed_in: false };
+  }
   const fp = sessionFingerprint();
   if (!fp) {
     return { signed_in: false };
@@ -1168,39 +1443,7 @@ export async function apiAuthStatus(): Promise<AuthSnapshot> {
   }
 
   const dsUserId = getCookie("ds_user_id");
-  let userObj: any = null;
-  let explicitUnauth = false;
-
-  try {
-    const res = await igRequestJSON("/api/v1/accounts/current_user/", {
-      query: { edit: "true" },
-    });
-    userObj = res?.user || null;
-  } catch (e) {
-    if (e instanceof InsApiError && e.loginRequired) {
-      explicitUnauth = true;
-    }
-  }
-
-  if (!userObj && !explicitUnauth && dsUserId && isDigits(dsUserId)) {
-    try {
-      const res = await igRequestJSON(`/api/v1/users/${dsUserId}/info/`);
-      userObj = res?.user || null;
-    } catch (e) {
-      if (e instanceof InsApiError && e.loginRequired) {
-        explicitUnauth = true;
-      }
-    }
-  }
-
-  if (explicitUnauth) {
-    kvSet(K_AUTH_CHECKED_AT, null);
-    return { signed_in: false };
-  }
-
-  if (userObj && typeof userObj === "object") {
-    const uid = trimStr(String(userObj.pk || userObj.id || dsUserId || ""));
-    const nick = trimStr(userObj.username || userObj.full_name);
+  const cacheAndReturn = (uid: string, nick: string): AuthSnapshot => {
     if (uid) kvSet(K_AUTH_USER_ID, uid);
     if (nick) kvSet(K_AUTH_NICKNAME, nick);
     kvSet(K_AUTH_SESSION_FP, fp);
@@ -1210,16 +1453,64 @@ export async function apiAuthStatus(): Promise<AuthSnapshot> {
       user_id: uid || undefined,
       nickname: nick || undefined,
     };
+  };
+
+  const boot = await igBootstrapPage("/").catch(() => null);
+  if (boot?.viewerUser && (boot.viewerUser.id || boot.viewerUser.username)) {
+    const uid = boot.viewerUser.id || dsUserId;
+    const nick = boot.viewerUser.username || boot.viewerUser.fullName;
+    return cacheAndReturn(uid, nick);
+  }
+  if (boot?.explicitLoggedOut) {
+    kvSet(K_AUTH_CHECKED_AT, null);
+    return { signed_in: false };
   }
 
-  if (dsUserId) {
-    return {
-      signed_in: true,
-      user_id: dsUserId,
-      nickname: kvGet(K_AUTH_NICKNAME) || undefined,
-    };
+  try {
+    const res = await igRequestJSON("/api/v1/accounts/current_user/", {
+      query: { edit: "true" },
+    });
+    if (res?.user && typeof res.user === "object") {
+      const uid = trimStr(String(res.user.pk || res.user.id || dsUserId || ""));
+      const nick = trimStr(res.user.username || res.user.full_name);
+      return cacheAndReturn(uid, nick);
+    }
+  } catch (e) {
+    if (e instanceof InsApiError && e.loginRequired) {
+      kvSet(K_AUTH_CHECKED_AT, null);
+      return { signed_in: false };
+    }
   }
-  return { signed_in: true };
+
+  try {
+    const res = await igRequestJSON("/api/v1/accounts/edit/web_form_data/");
+    if (res?.form_data && typeof res.form_data === "object") {
+      const nick = trimStr(res.form_data.username || res.form_data.first_name);
+      return cacheAndReturn(dsUserId, nick);
+    }
+  } catch (e) {
+    if (e instanceof InsApiError && e.loginRequired) {
+      kvSet(K_AUTH_CHECKED_AT, null);
+      return { signed_in: false };
+    }
+  }
+
+  try {
+    const res = await igRequestJSON("/api/v1/feed/saved/posts/", {
+      query: { count: 1 },
+    });
+    if (res?.status === "ok" || Array.isArray(res?.items)) {
+      return cacheAndReturn(dsUserId, kvGet(K_AUTH_NICKNAME));
+    }
+  } catch (e) {
+    if (e instanceof InsApiError && e.loginRequired) {
+      kvSet(K_AUTH_CHECKED_AT, null);
+      return { signed_in: false };
+    }
+  }
+
+  kvSet(K_AUTH_CHECKED_AT, null);
+  return { signed_in: false };
 }
 
 export function apiImportCookie(raw: string): void {
@@ -1229,6 +1520,8 @@ export function apiImportCookie(raw: string): void {
   }
   host.importCookie(header, baseUrl());
   kvSet(K_WWW_CLAIM, null);
+  kvSet(K_LSD, null);
+  kvSet(K_FB_DTSG, null);
   kvSet(K_AUTH_SESSION_FP, null);
   kvSet(K_AUTH_CHECKED_AT, null);
   kvSet(K_AUTH_USER_ID, map.ds_user_id || null);
@@ -1239,6 +1532,8 @@ export function apiImportCookie(raw: string): void {
 export function apiLogout(): void {
   for (const k of [
     K_WWW_CLAIM,
+    K_LSD,
+    K_FB_DTSG,
     K_AUTH_USER_ID,
     K_AUTH_NICKNAME,
     K_AUTH_SESSION_FP,

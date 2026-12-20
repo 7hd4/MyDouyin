@@ -1003,3 +1003,519 @@ func TestInsPluginProxyPolicyAndDefaultDirect(t *testing.T) {
 		t.Fatal("defaultDirectForManifest(empty, \"\") = false, want true")
 	}
 }
+
+func TestInsPluginDec2026SSRAuthAndRelayProtocol(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const (
+		ssrHomeCode     = "DC9ssrHome1"
+		relayHome2Code  = "DC9relayHm2"
+		exploreP1Code   = "DC9explPg1A"
+		exploreP2Code   = "DC9explPg2B"
+		reelRelayCode   = "DC9reelRly1"
+		profilePostCode = "DC9profPst1"
+		detailRelayCode = "DC9detRly1A"
+	)
+	ssrHomePK := insShortcodeToPK(ssrHomeCode)
+	relayHome2PK := insShortcodeToPK(relayHome2Code)
+	exploreP1PK := insShortcodeToPK(exploreP1Code)
+	exploreP2PK := insShortcodeToPK(exploreP2Code)
+	reelRelayPK := insShortcodeToPK(reelRelayCode)
+	profilePostPK := insShortcodeToPK(profilePostCode)
+	detailRelayPK := insShortcodeToPK(detailRelayCode)
+
+	makePhoto := func(pk, code, caption, username, fullName string) map[string]any {
+		return map[string]any{
+			"pk":            pk,
+			"code":          code,
+			"media_type":    1,
+			"taken_at":      1797500000,
+			"like_count":    320,
+			"comment_count": 12,
+			"caption":       map[string]any{"text": caption},
+			"user": map[string]any{
+				"pk":              "1001",
+				"username":        username,
+				"full_name":       fullName,
+				"profile_pic_url": "https://scontent.cdninstagram.com/avatar/" + username + ".jpg",
+			},
+			"image_versions2": map[string]any{
+				"candidates": []map[string]any{
+					{"url": "https://scontent.cdninstagram.com/p/" + code + ".jpg", "width": 1080, "height": 1350},
+				},
+			},
+		}
+	}
+
+	makeReel := func(pk, code, caption string) map[string]any {
+		return map[string]any{
+			"pk":             pk,
+			"code":           code,
+			"media_type":     2,
+			"taken_at":       1797500100,
+			"like_count":     4100,
+			"comment_count":  65,
+			"video_duration": 18.0,
+			"caption":        map[string]any{"text": caption},
+			"user": map[string]any{
+				"pk":              "1001",
+				"username":        "natgeo",
+				"full_name":       "National Geographic",
+				"profile_pic_url": "https://scontent.cdninstagram.com/avatar/natgeo.jpg",
+			},
+			"image_versions2": map[string]any{
+				"candidates": []map[string]any{
+					{"url": "https://scontent.cdninstagram.com/p/" + code + ".jpg", "width": 1080, "height": 1920},
+				},
+			},
+			"video_versions": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/v/" + code + "-1080.mp4", "width": 1080, "height": 1920},
+			},
+		}
+	}
+
+	var (
+		mu              sync.Mutex
+		relayDocHits    = map[string]int{}
+		exploreMaxIDs   []string
+		timelineAfter   string
+		likeMediaID     string
+		saveMediaID     string
+		relayMissingLSD bool
+	)
+
+	writeRelayJSON := func(w http.ResponseWriter, payload any) {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Errorf("marshal relay payload: %v", err)
+			http.Error(w, "marshal error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write([]byte("for (;;);"))
+		_, _ = w.Write(raw)
+	}
+
+	writeSPAShell := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`<!DOCTYPE html><html><body>SPA shell</body></html>`))
+	}
+
+	ssrConnRaw, err := json.Marshal(map[string]any{
+		"edges": []map[string]any{
+			{"node": map[string]any{"media": makePhoto(ssrHomePK, ssrHomeCode, "SSR home post #photography @natgeo", "natgeo", "National Geographic")}},
+		},
+		"page_info": map[string]any{
+			"has_next_page": true,
+			"end_cursor":    "tl_cur_2",
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal ssrConn: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, ckErr := r.Cookie("sessionid")
+		signedIn := ckErr == nil && strings.TrimSpace(c.Value) != ""
+		path := r.URL.Path
+
+		switch {
+		case path == "/":
+			viewer := `{"user":null}`
+			if signedIn {
+				viewer = `{"user":{"id":"52103","username":"ig_modern","full_name":"Modern User"}}`
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(
+				`<!DOCTYPE html><html><body><script>` +
+					`["LSD",[],{"token":"lsd_tok_1"}],` +
+					`["DTSGInitialData",[],{"token":"dtsg_tok_1"}],` +
+					`{"xdt_viewer":` + viewer + `,"xdt_api__v1__feed__timeline__connection":` + string(ssrConnRaw) + `}` +
+					`</script></body></html>`,
+			))
+
+		case path == "/natgeo/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><script>{"profile_id":"1001"}</script></body></html>`))
+
+		case path == "/ig_modern/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><script>{"profile_id":"52103"}</script></body></html>`))
+
+		case path == "/api/v1/accounts/current_user/",
+			path == "/api/v1/feed/timeline/",
+			path == "/api/v1/clips/home/",
+			path == "/api/v1/discover/web/explore_grid/",
+			path == "/api/v1/web/search/topsearch/",
+			path == "/api/v1/users/web_profile_info/",
+			strings.HasPrefix(path, "/api/v1/web/likes/"),
+			strings.HasPrefix(path, "/api/v1/web/save/"),
+			strings.HasPrefix(path, "/api/v1/media/"),
+			strings.HasPrefix(path, "/api/v1/feed/user/"),
+			strings.HasPrefix(path, "/api/v1/users/"):
+			writeSPAShell(w)
+
+		case path == "/api/v1/discover/topical_explore/":
+			maxID := r.URL.Query().Get("max_id")
+			mu.Lock()
+			exploreMaxIDs = append(exploreMaxIDs, maxID)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if maxID == "exp_cur_2" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"sectional_items": []map[string]any{
+						{
+							"layout_content": map[string]any{
+								"medias": []map[string]any{
+									{"media": makePhoto(exploreP2PK, exploreP2Code, "Explore page 2", "natgeo", "National Geographic")},
+								},
+							},
+						},
+					},
+					"more_available": false,
+				})
+				return
+			}
+			if maxID != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"status":"fail","message":"unexpected max_id"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sectional_items": []map[string]any{
+					{
+						"layout_content": map[string]any{
+							"medias": []map[string]any{
+								{"media": makePhoto(exploreP1PK, exploreP1Code, "Explore page 1", "natgeo", "National Geographic")},
+							},
+						},
+					},
+				},
+				"more_available": true,
+				"next_max_id":    0,
+				"max_id":         "exp_cur_2",
+			})
+
+		case path == "/graphql/query" && r.Method == http.MethodPost:
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			docID := r.PostForm.Get("doc_id")
+			if r.PostForm.Get("lsd") != "lsd_tok_1" || r.Header.Get("X-FB-LSD") != "lsd_tok_1" {
+				mu.Lock()
+				relayMissingLSD = true
+				mu.Unlock()
+			}
+			var vars map[string]any
+			_ = json.Unmarshal([]byte(r.PostForm.Get("variables")), &vars)
+
+			mu.Lock()
+			relayDocHits[docID]++
+			mu.Unlock()
+
+			switch docID {
+			case "41037008622611514":
+				after, _ := vars["after"].(string)
+				mu.Lock()
+				timelineAfter = after
+				mu.Unlock()
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__feed__timeline__connection": map[string]any{
+							"edges": []map[string]any{
+								{"node": map[string]any{"media": makePhoto(relayHome2PK, relayHome2Code, "Relay home page 2", "natgeo", "National Geographic")}},
+							},
+							"page_info": map[string]any{
+								"has_next_page": false,
+								"end_cursor":    "",
+							},
+						},
+					},
+				})
+
+			case "30141411642117599":
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__clips__home__connection_v2": map[string]any{
+							"edges": []map[string]any{
+								{"node": map[string]any{"media": makeReel(reelRelayPK, reelRelayCode, "Relay reel video #nature")}},
+							},
+							"page_info": map[string]any{
+								"has_next_page": false,
+								"end_cursor":    "",
+							},
+						},
+					},
+				})
+
+			case "29449724954648667":
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__feed__user_timeline_graphql_connection": map[string]any{
+							"edges": []map[string]any{
+								{"node": makePhoto(profilePostPK, profilePostCode, "Profile tab relay post", "natgeo", "National Geographic")},
+							},
+							"page_info": map[string]any{
+								"has_next_page": false,
+								"end_cursor":    "",
+							},
+						},
+					},
+				})
+
+			case "40560838120170065":
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__fbsearch__topsearch_connection": map[string]any{
+							"users": []map[string]any{
+								{"user": map[string]any{"pk": "1001", "username": "natgeo", "full_name": "National Geographic"}},
+							},
+							"hashtags": []map[string]any{
+								{"hashtag": map[string]any{"name": "photography", "search_result_subtitle": "1B posts"}},
+							},
+						},
+					},
+				})
+
+			case "29442174885450179":
+				idStr, _ := vars["id"].(string)
+				if idStr == "52103" {
+					writeRelayJSON(w, map[string]any{
+						"data": map[string]any{
+							"user": map[string]any{
+								"pk":              "52103",
+								"username":        "ig_modern",
+								"full_name":       "Modern User",
+								"biography":       "Modern profile bio",
+								"media_count":     14,
+								"follower_count":  88,
+								"following_count": 22,
+							},
+						},
+					})
+					return
+				}
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"user": map[string]any{
+							"pk":              "1001",
+							"username":        "natgeo",
+							"full_name":       "National Geographic",
+							"biography":       "Further exploration.",
+							"media_count":     32000,
+							"follower_count":  5000,
+							"following_count": 120,
+						},
+					},
+				})
+
+			case "29484480264496033":
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__media__shortcode__web_info": map[string]any{
+							"items": []map[string]any{
+								makePhoto(detailRelayPK, detailRelayCode, "Relay detail post #photography @natgeo", "natgeo", "National Geographic"),
+							},
+						},
+					},
+				})
+
+			case "29239450962377927":
+				input, _ := vars["input"].(map[string]any)
+				mid, _ := input["media_id"].(string)
+				mu.Lock()
+				likeMediaID = mid
+				mu.Unlock()
+				writeRelayJSON(w, map[string]any{"data": map[string]any{"xdt_mark_media_like": map[string]any{"status": "ok"}}})
+
+			case "27365486596441074":
+				input, _ := vars["input"].(map[string]any)
+				mid, _ := input["media_id"].(string)
+				mu.Lock()
+				saveMediaID = mid
+				mu.Unlock()
+				writeRelayJSON(w, map[string]any{"data": map[string]any{"xdt_save_media": map[string]any{"status": "ok"}}})
+
+			default:
+				http.NotFound(w, r)
+			}
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	reg, _ := installInsPlugin(t)
+	defer reg.Close()
+
+	inst, err := reg.NewInstance("ins", RuntimeConfig{
+		BaseURL:    srv.URL,
+		ProfileDir: t.TempDir(),
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("NewInstance(ins): %v", err)
+	}
+	defer inst.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	guestAuth, err := inst.AuthStatus(ctx)
+	if err != nil || guestAuth.SignedIn {
+		t.Fatalf("guest AuthStatus = %+v, err=%v", guestAuth, err)
+	}
+
+	if err := inst.ImportCookie("sessionid=sess_dec2026; csrftoken=csrf_dec2026; ds_user_id=52103"); err != nil {
+		t.Fatalf("ImportCookie: %v", err)
+	}
+
+	auth, err := inst.AuthStatus(ctx)
+	if err != nil || !auth.SignedIn || auth.UserID != "52103" || auth.Nickname != "ig_modern" {
+		t.Fatalf("signed-in SSR AuthStatus = %+v, err=%v", auth, err)
+	}
+
+	chs, err := inst.Channels(ctx)
+	if err != nil {
+		t.Fatalf("Channels: %v", err)
+	}
+	wantChs := []struct {
+		id    string
+		title string
+	}{
+		{"home", "首页"},
+		{"explore", "探索"},
+		{"video", "Reels"},
+		{"me", "主页"},
+	}
+	if len(chs) != len(wantChs) {
+		t.Fatalf("Channels count = %d, want %d: %+v", len(chs), len(wantChs), chs)
+	}
+	for i, w := range wantChs {
+		if chs[i].ID != w.id || chs[i].Title != w.title {
+			t.Fatalf("Channels[%d] = {%q, %q}, want {%q, %q}", i, chs[i].ID, chs[i].Title, w.id, w.title)
+		}
+	}
+
+	home1, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "home",
+		Filters: map[string]string{"feed": "for_you"},
+		Page:    1,
+	})
+	if err != nil || len(home1.Cards) != 1 || home1.Cards[0].ID != "ins:"+ssrHomeCode || !home1.HasMore {
+		t.Fatalf("home page 1 (SSR) = %+v, err=%v", home1, err)
+	}
+
+	home2, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "home",
+		Filters: map[string]string{"feed": "for_you"},
+		Page:    2,
+	})
+	if err != nil || len(home2.Cards) != 1 || home2.Cards[0].ID != "ins:"+relayHome2Code || home2.HasMore {
+		t.Fatalf("home page 2 (Relay) = %+v, err=%v", home2, err)
+	}
+
+	exp1, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "explore",
+		Filters: map[string]string{"category": "recommend"},
+		Page:    1,
+	})
+	if err != nil || len(exp1.Cards) != 1 || exp1.Cards[0].ID != "ins:"+exploreP1Code || !exp1.HasMore {
+		t.Fatalf("explore page 1 = %+v, err=%v", exp1, err)
+	}
+
+	exp2, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Kind:    "explore",
+		Filters: map[string]string{"category": "recommend"},
+		Page:    2,
+	})
+	if err != nil || len(exp2.Cards) != 1 || exp2.Cards[0].ID != "ins:"+exploreP2Code || exp2.HasMore {
+		t.Fatalf("explore page 2 = %+v, err=%v", exp2, err)
+	}
+
+	reels, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "video", Page: 1})
+	if err != nil || len(reels.Cards) != 1 || reels.Cards[0].ID != "ins:"+reelRelayCode || !reels.Cards[0].Playable {
+		t.Fatalf("Reels via Relay = %+v, err=%v", reels, err)
+	}
+
+	userPosts, err := inst.BrowseCatalog(ctx, BrowseQuery{
+		Filters: map[string]string{"list": "user:natgeo:1001"},
+		Page:    1,
+	})
+	if err != nil || len(userPosts.Cards) != 1 || userPosts.Cards[0].ID != "ins:"+profilePostCode {
+		t.Fatalf("profile posts via Relay = %+v, err=%v", userPosts, err)
+	}
+
+	sugs, err := inst.Suggest(ctx, "nat")
+	if err != nil || len(sugs) < 2 || sugs[0].Label != "@natgeo" || sugs[1].Label != "#photography" {
+		t.Fatalf("Suggest via Relay = %+v, err=%v", sugs, err)
+	}
+
+	profInst, ok := inst.(Profiler)
+	if !ok {
+		t.Fatal("ins instance does not implement Profiler")
+	}
+	natgeoProf, err := profInst.UserProfile(ctx, "natgeo")
+	if err != nil {
+		t.Fatalf("UserProfile(natgeo): %v", err)
+	}
+	if natgeoProf.Posts != 32000 || natgeoProf.Fans != 5000 || natgeoProf.Follows != 120 || natgeoProf.RedID != "@natgeo" {
+		t.Fatalf("UserProfile(natgeo) = %+v", natgeoProf)
+	}
+
+	meProf, err := profInst.UserProfile(ctx, "me")
+	if err != nil {
+		t.Fatalf("UserProfile(me): %v", err)
+	}
+	if meProf.ID != "ig_modern" || meProf.Name != "Modern User" || meProf.Posts != 14 {
+		t.Fatalf("UserProfile(me) = %+v", meProf)
+	}
+
+	det, err := inst.Detail(ctx, "ins:"+detailRelayCode)
+	if err != nil || det.Card.ID != "ins:"+detailRelayCode || len(det.Images) != 1 {
+		t.Fatalf("Detail via Relay = %+v, err=%v", det, err)
+	}
+
+	inter, ok := inst.(Interactor)
+	if !ok {
+		t.Fatal("ins instance does not implement Interactor")
+	}
+	if err := inter.Interact(ctx, "ins:"+detailRelayCode, InteractLike, true); err != nil {
+		t.Fatalf("Interact(like) via Relay: %v", err)
+	}
+	if err := inter.Interact(ctx, "ins:"+detailRelayCode, InteractCollect, true); err != nil {
+		t.Fatalf("Interact(collect) via Relay: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if relayMissingLSD {
+		t.Fatal("Relay request missing lsd_tok_1 token or X-FB-LSD header")
+	}
+	if timelineAfter != "tl_cur_2" {
+		t.Fatalf("PolarisFeedRootPaginationCachedQuery_subscribe after = %q, want tl_cur_2", timelineAfter)
+	}
+	if len(exploreMaxIDs) != 2 || exploreMaxIDs[0] != "" || exploreMaxIDs[1] != "exp_cur_2" {
+		t.Fatalf("topical_explore max_id sequence = %v, want [\"\" \"exp_cur_2\"]", exploreMaxIDs)
+	}
+	if likeMediaID != detailRelayPK || saveMediaID != detailRelayPK {
+		t.Fatalf("Relay mutations media_id = (like=%q, save=%q), want %q", likeMediaID, saveMediaID, detailRelayPK)
+	}
+	for _, docID := range []string{
+		"41037008622611514",
+		"30141411642117599",
+		"29449724954648667",
+		"40560838120170065",
+		"29442174885450179",
+		"29484480264496033",
+		"29239450962377927",
+		"27365486596441074",
+	} {
+		if relayDocHits[docID] == 0 {
+			t.Errorf("Relay doc_id %s was never called", docID)
+		}
+	}
+}

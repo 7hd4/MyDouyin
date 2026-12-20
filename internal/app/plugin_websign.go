@@ -130,6 +130,15 @@ func allowPluginWebSignPopup(rawURL, domain string) bool {
 	return false
 }
 
+func isVolatileWebSignCookie(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "wd", "dpr", "rur":
+		return true
+	default:
+		return false
+	}
+}
+
 func pluginWebSignCookieHeader(list []mygo.Cookie, now time.Time) (header, fp string) {
 	if len(list) == 0 {
 		return "", ""
@@ -154,11 +163,19 @@ func pluginWebSignCookieHeader(list []mygo.Cookie, now time.Time) (header, fp st
 	}
 	slices.Sort(names)
 	parts := make([]string, 0, len(names))
+	fpParts := make([]string, 0, len(names))
 	for _, name := range names {
-		parts = append(parts, name+"="+byName[name])
+		pair := name + "=" + byName[name]
+		parts = append(parts, pair)
+		if !isVolatileWebSignCookie(name) {
+			fpParts = append(fpParts, pair)
+		}
 	}
 	header = strings.Join(parts, "; ")
-	sum := sha256.Sum256([]byte(header))
+	if len(fpParts) == 0 {
+		return header, ""
+	}
+	sum := sha256.Sum256([]byte(strings.Join(fpParts, "; ")))
 	return header, hex.EncodeToString(sum[:])
 }
 
@@ -341,7 +358,7 @@ func (a *app) pluginStartWebSign(p *pluginApp) {
 				continue
 			}
 			cookieStr, fp := pluginWebSignCookieHeader(list, time.Now())
-			if cookieStr == "" || fp == initialFP || fp == lastFailedFP {
+			if cookieStr == "" || fp == "" || fp == initialFP || fp == lastFailedFP {
 				continue
 			}
 

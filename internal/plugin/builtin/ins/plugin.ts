@@ -8,10 +8,13 @@ import {
   apiLogout,
   clearMediaCache,
   extractMediasFromPayload,
+  extractNamedSSRData,
   fetchMediaDetail,
   getCachedMedia,
   getCookie,
   hasSessionCookie,
+  igBootstrapPage,
+  igRelayQuery,
   igRequestJSON,
   isDigits,
   isPostReference,
@@ -31,6 +34,8 @@ export interface CatalogCard {
   content_kind?: string;
   genres?: string[];
   actors?: string[];
+  area?: string;
+  score?: string;
   poster_url?: string;
   remarks?: string;
   description?: string;
@@ -40,6 +45,7 @@ export interface CatalogCard {
   avatar_url?: string;
   author_id?: string;
   author_token?: string;
+  read_at?: number;
 }
 
 export interface FeedSection {
@@ -196,6 +202,7 @@ export interface UserProfile {
   red_id?: string;
   location?: string;
   desc?: string;
+  posts?: number;
   follows?: number;
   fans?: number;
   liked?: number;
@@ -244,9 +251,25 @@ export interface AuthInfo {
   nickname?: string;
 }
 
+const HOME_CHANNEL = {
+  id: "home",
+  title: "首页",
+  kind: "grid",
+  filters: [
+    {
+      key: "feed",
+      label: "动态",
+      options: [
+        { value: "for_you", label: "为你推荐" },
+        { value: "following", label: "已关注" },
+      ],
+    },
+  ],
+};
+
 const EXPLORE_CHANNEL = {
   id: "explore",
-  title: "发现",
+  title: "探索",
   kind: "grid",
   filters: [
     {
@@ -274,15 +297,15 @@ const VIDEO_CHANNEL = {
 
 const ME_CHANNEL = {
   id: "me",
-  title: "我的",
+  title: "主页",
   kind: "grid",
   filters: [
     {
       key: "tab",
       label: "栏目",
       options: [
-        { value: "posts", label: "作品" },
-        { value: "saved", label: "收藏" },
+        { value: "posts", label: "帖子" },
+        { value: "saved", label: "收藏夹" },
         { value: "liked", label: "赞过" },
       ],
     },
@@ -296,6 +319,30 @@ const CATEGORY_TAGS: Record<string, string> = {
   sports: "sports",
   art: "art",
   tech: "technology",
+};
+
+const SEARCH_CATEGORY_MAP: Record<string, string> = {
+  travel: "travel",
+  "旅行": "travel",
+  "旅游": "travel",
+  photography: "photography",
+  photo: "photography",
+  "摄影": "photography",
+  nature: "nature",
+  "自然": "nature",
+  "风景": "nature",
+  sports: "sports",
+  sport: "sports",
+  "运动": "sports",
+  "体育": "sports",
+  art: "art",
+  design: "art",
+  "艺术": "art",
+  "设计": "art",
+  tech: "tech",
+  technology: "tech",
+  "科技": "tech",
+  "数码": "tech",
 };
 
 const CURATED_ACCOUNTS: Record<string, string[]> = {
@@ -372,7 +419,11 @@ function mediaToCard(m: NormalizedMedia): CatalogCard {
   const w = m.cover?.width || 0;
   const h = m.cover?.height || 0;
   const aspect = w > 0 && h > 0 ? Math.round((w / h) * 1000) / 1000 : undefined;
-  const authorName = m.user.fullName || m.user.username;
+  const actors = m.user.username
+    ? (m.user.fullName && m.user.fullName !== m.user.username
+      ? [m.user.username, m.user.fullName]
+      : [m.user.username])
+    : (m.user.fullName ? [m.user.fullName] : undefined);
   const authorId = m.user.username || m.user.pk || undefined;
   const authorToken = m.user.pk || m.user.username || undefined;
   const remarks = m.hasVideo
@@ -387,12 +438,15 @@ function mediaToCard(m: NormalizedMedia): CatalogCard {
     poster_url: m.cover?.url || undefined,
     poster_aspect: aspect,
     avatar_url: m.user.avatarUrl || undefined,
-    actors: authorName ? [authorName] : undefined,
+    actors,
+    area: m.location || undefined,
+    score: m.commentCount > 0 ? String(m.commentCount) : undefined,
     author_id: authorId,
     author_token: authorToken,
     heat_value: m.likeCount || undefined,
     description: m.caption || undefined,
     remarks,
+    read_at: m.takenAtSec > 0 ? m.takenAtSec * 1000 : undefined,
   };
 }
 
@@ -531,15 +585,231 @@ function mapRawRestComment(raw: any): CommentItem | null {
   return item;
 }
 
-async function fetchPublicAccountMedias(username: string): Promise<{ medias: NormalizedMedia[]; nextCursor: string; hasMore: boolean }> {
-  const data = await igRequestJSON("/api/v1/users/web_profile_info/", {
-    query: { username },
-  });
+async function fetchRelayUserPosts(
+  username: string,
+  cursor: string,
+): Promise<{ medias: NormalizedMedia[]; nextCursor: string; hasMore: boolean }> {
+  const data = await igRelayQuery(
+    "29449724954648667",
+    "PolarisProfilePostsTabContentQuery_connection",
+    {
+      after: cursor || null,
+      before: null,
+      data: {
+        count: 12,
+        include_relationship_info: true,
+        latest_besties_reel_media: true,
+        latest_reel_media: true,
+      },
+      first: 12,
+      include_multi_captions: false,
+      last: null,
+      pass_links_in_media_enabled: false,
+      pass_product_tag_indicator_enabled: false,
+      username,
+      __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisSEOIsCrawlerrelayprovider: false,
+      __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
+    },
+  );
   const medias = extractMediasFromPayload(data);
-  const pageInfo = data?.data?.user?.edge_owner_to_timeline_media?.page_info || {};
-  const nextCursor = trimStr(pageInfo.end_cursor);
-  const hasMore = pageInfo.has_next_page === true && Boolean(nextCursor);
-  return { medias, nextCursor, hasMore };
+  const next = nextCursorOf(data);
+  return { medias, nextCursor: next.cursor, hasMore: next.hasMore };
+}
+
+async function fetchPublicAccountMedias(username: string): Promise<{ medias: NormalizedMedia[]; nextCursor: string; hasMore: boolean }> {
+  let restErr: unknown = null;
+  try {
+    const data = await igRequestJSON("/api/v1/users/web_profile_info/", {
+      query: { username },
+    });
+    const medias = extractMediasFromPayload(data);
+    const pageInfo = data?.data?.user?.edge_owner_to_timeline_media?.page_info || {};
+    const nextCursor = trimStr(pageInfo.end_cursor);
+    const hasMore = pageInfo.has_next_page === true && Boolean(nextCursor);
+    if (medias.length > 0 || !hasSessionCookie()) {
+      return { medias, nextCursor, hasMore };
+    }
+  } catch (e) {
+    restErr = e;
+    if (!hasSessionCookie()) throw e;
+  }
+
+  try {
+    return await fetchRelayUserPosts(username, "");
+  } catch (e) {
+    throw restErr || e;
+  }
+}
+
+function mergeTopsearchPayloads(a: any, b: any): any {
+  const users = [
+    ...(Array.isArray(a?.users) ? a.users : []),
+    ...(Array.isArray(b?.users) ? b.users : []),
+  ];
+  const hashtags = [
+    ...(Array.isArray(a?.hashtags) ? a.hashtags : []),
+    ...(Array.isArray(b?.hashtags) ? b.hashtags : []),
+  ];
+  const seeMoreList = [
+    ...(Array.isArray(a?.see_more?.list) ? a.see_more.list : []),
+    ...(Array.isArray(b?.see_more?.list) ? b.see_more.list : []),
+  ];
+  return {
+    users,
+    hashtags,
+    see_more: { list: seeMoreList },
+  };
+}
+
+async function fetchTopsearch(kw: string): Promise<any> {
+  let restErr: unknown = null;
+  try {
+    const data = await igRequestJSON("/api/v1/web/search/topsearch/", {
+      query: { context: "blended", query: kw },
+    });
+    if (
+      (Array.isArray(data?.users) && data.users.length > 0) ||
+      (Array.isArray(data?.hashtags) && data.hashtags.length > 0) ||
+      (Array.isArray(data?.see_more?.list) && data.see_more.list.length > 0)
+    ) {
+      return data;
+    }
+  } catch (e) {
+    if (e instanceof InsApiError && e.loginRequired) throw e;
+    restErr = e;
+  }
+
+  let primary: any = null;
+  let relayErr: unknown = null;
+  try {
+    const res = await igRelayQuery("40560838120170065", "PolarisAPITopsearchQuery", {
+      data: {
+        context: "blended",
+        include_reel: "true",
+        query: kw,
+        rank_token: "",
+        search_surface: "web_top_search",
+      },
+    });
+    primary = res?.data?.xdt_api__v1__fbsearch__topsearch_connection || res?.data || res;
+    if (extractTopsearchEntities(primary).users.length > 0) {
+      return primary;
+    }
+  } catch (e) {
+    if (e instanceof InsApiError && e.loginRequired) throw e;
+    relayErr = e;
+  }
+
+  let secondary: any = null;
+  try {
+    const res = await igRelayQuery("27706427925724183", "PolarisSearchBoxRefetchableQuery", {
+      data: {
+        context: "blended",
+        include_reel: "true",
+        query: kw,
+        rank_token: "",
+        search_surface: "web_top_search",
+      },
+      hasQuery: true,
+    });
+    secondary =
+      res?.data?.xdt_api__v1__fbsearch__topsearch_connection ||
+      res?.data?.xdt_api__v1__web__search__topsearch ||
+      res?.data ||
+      res;
+  } catch (e) {
+    if (e instanceof InsApiError && e.loginRequired) throw e;
+    if (!relayErr) relayErr = e;
+  }
+
+  if (primary || secondary) {
+    return mergeTopsearchPayloads(primary, secondary);
+  }
+  throw restErr || relayErr;
+}
+
+function extractTopsearchEntities(data: any): {
+  users: Array<{ username: string; fullName: string; pk: string }>;
+  hashtags: Array<{ name: string; subtitle: string }>;
+} {
+  const users: Array<{ username: string; fullName: string; pk: string }> = [];
+  const hashtags: Array<{ name: string; subtitle: string }> = [];
+  const seenUsers = new Set<string>();
+  const seenTags = new Set<string>();
+
+  const pushUser = (raw: any) => {
+    const u = raw?.user && typeof raw.user === "object" ? raw.user : raw;
+    const username = trimStr(u?.username);
+    if (!username) return;
+    const key = username.toLowerCase();
+    if (seenUsers.has(key)) return;
+    seenUsers.add(key);
+    users.push({
+      username,
+      fullName: trimStr(u?.full_name),
+      pk: trimStr(String(u?.pk ?? u?.id ?? "")),
+    });
+  };
+
+  const pushTag = (raw: any) => {
+    const h = raw?.hashtag && typeof raw.hashtag === "object" ? raw.hashtag : raw;
+    const name = trimStr(h?.name);
+    if (!name) return;
+    const key = name.toLowerCase();
+    if (seenTags.has(key)) return;
+    seenTags.add(key);
+    hashtags.push({
+      name,
+      subtitle: trimStr(h?.search_result_subtitle),
+    });
+  };
+
+  if (Array.isArray(data?.users)) {
+    for (const item of data.users) pushUser(item);
+  }
+  if (Array.isArray(data?.hashtags)) {
+    for (const item of data.hashtags) pushTag(item);
+  }
+  if (Array.isArray(data?.see_more?.list)) {
+    for (const item of data.see_more.list) {
+      if (item?.user || item?.username) pushUser(item);
+      if (item?.hashtag) pushTag(item);
+    }
+  }
+
+  return { users, hashtags };
+}
+
+async function resolveUserPkByUsername(username: string): Promise<string> {
+  const clean = trimStr(username).replace(/^@/, "");
+  if (!clean) return "";
+  if (isDigits(clean)) return clean;
+
+  try {
+    const boot = await igBootstrapPage(`/${encodeURIComponent(clean)}/`);
+    const m = /"profile_id":"(\d+)"|"page_id":"profilePage_(\d+)"|"target_id":"(\d+)"/.exec(boot.html);
+    const hit = m?.[1] || m?.[2] || m?.[3] || "";
+    if (hit && isDigits(hit)) return hit;
+  } catch {
+  }
+
+  try {
+    const top = await fetchTopsearch(clean);
+    const { users } = extractTopsearchEntities(top);
+    const exact = users.find((u) => u.username.toLowerCase() === clean.toLowerCase() && isDigits(u.pk));
+    if (exact) return exact.pk;
+    const first = users.find((u) => isDigits(u.pk));
+    if (first) return first.pk;
+  } catch {
+  }
+
+  return "";
 }
 
 async function fetchCuratedCategoryMedias(
@@ -587,21 +857,154 @@ async function fetchCuratedCategoryMedias(
   };
 }
 
+function nonZeroCursor(v: unknown): string {
+  if (v === null || v === undefined || v === 0) return "";
+  const s = typeof v === "number" ? String(v) : trimStr(v);
+  if (!s || s === "0") return "";
+  return s;
+}
+
 function nextCursorOf(data: any): { cursor: string; hasMore: boolean } {
+  const relayPageInfos = [
+    data?.page_info,
+    data?.xdt_api__v1__feed__timeline__connection?.page_info,
+    data?.data?.xdt_api__v1__feed__timeline__connection?.page_info,
+    data?.xdt_api__v1__clips__home__connection_v2?.page_info,
+    data?.data?.xdt_api__v1__clips__home__connection_v2?.page_info,
+    data?.xdt_api__v1__feed__user_timeline_graphql_connection?.page_info,
+    data?.data?.xdt_api__v1__feed__user_timeline_graphql_connection?.page_info,
+    data?.xdt_api__v1__explore__grid_connection?.page_info,
+    data?.data?.xdt_api__v1__explore__grid_connection?.page_info,
+    data?.xdt_api__v1__discover__web__explore_grid__connection?.page_info,
+    data?.data?.xdt_api__v1__discover__web__explore_grid__connection?.page_info,
+    data?.data?.user?.edge_owner_to_timeline_media?.page_info,
+  ];
+  for (const pi of relayPageInfos) {
+    if (!pi || typeof pi !== "object") continue;
+    const endCursor = trimStr(pi.end_cursor);
+    if (pi.has_next_page === true && endCursor) {
+      return { cursor: endCursor, hasMore: true };
+    }
+    if (pi.has_next_page === false) {
+      return { cursor: "", hasMore: false };
+    }
+  }
+
   const paging = data?.paging_info || data?.media_grid || {};
-  const cursor = trimStr(
-    data?.next_max_id ||
-    paging?.max_id ||
-    paging?.next_max_id ||
-    data?.data?.user?.edge_owner_to_timeline_media?.page_info?.end_cursor,
-  );
+  const cursor =
+    nonZeroCursor(data?.next_max_id) ||
+    nonZeroCursor(data?.max_id) ||
+    nonZeroCursor(paging?.max_id) ||
+    nonZeroCursor(paging?.next_max_id);
   const moreFlag =
     data?.more_available === true ||
     paging?.more_available === true ||
     paging?.has_more === true ||
-    data?.has_more === true ||
-    data?.data?.user?.edge_owner_to_timeline_media?.page_info?.has_next_page === true;
+    data?.has_more === true;
   return { cursor, hasMore: Boolean(cursor) && moreFlag };
+}
+
+async function loadTimelineMedias(
+  cursorKey: (p: number) => string,
+  page: number,
+  variant: "home" | "following" = "home",
+): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
+  const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
+  if (page > 1 && !cursor) return { medias: [], hasMore: false };
+
+  let lastErr: unknown = null;
+  let sawCleanEmpty = false;
+  try {
+    const form: Record<string, string> = {
+      is_async_ads_rti: "0",
+      is_async_ads_double_request: "0",
+      rti_delivery_backend: "0",
+      is_async_ads_in_headload_enabled: "0",
+    };
+    if (cursor) form.max_id = cursor;
+    const data = await igRequestJSON("/api/v1/feed/timeline/", { method: "POST", form });
+    const medias = extractMediasFromPayload(data);
+    const next = nextCursorOf(data);
+    if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+    if (medias.length > 0) {
+      return { medias, hasMore: next.hasMore };
+    }
+    if (Array.isArray(data?.feed_items)) {
+      sawCleanEmpty = true;
+    }
+  } catch (e) {
+    if (e instanceof InsApiError && e.loginRequired) throw e;
+    lastErr = e;
+  }
+
+  if (page === 1) {
+    try {
+      const boot = await igBootstrapPage(variant === "following" ? "/?variant=following" : "/");
+      if (boot.explicitLoggedOut) {
+        throw new InsApiError("ins: 请先登录 Instagram", 401, { loginRequired: true });
+      }
+      const conn = extractNamedSSRData(boot.html, "xdt_api__v1__feed__timeline__connection");
+      if (conn) {
+        const medias = extractMediasFromPayload(conn);
+        const next = nextCursorOf(conn);
+        if (next.cursor) kvSet(cursorKey(2), next.cursor);
+        if (medias.length > 0) {
+          return { medias, hasMore: next.hasMore };
+        }
+        sawCleanEmpty = true;
+      }
+    } catch (e) {
+      if (e instanceof InsApiError && e.loginRequired) throw e;
+      lastErr = e;
+    }
+  }
+
+  try {
+    const docId = cursor ? "41037008622611514" : "30166795733008947";
+    const friendly = cursor
+      ? "PolarisFeedRootPaginationCachedQuery_subscribe"
+      : "PolarisFeedTimelineRootV2Query";
+    const data = await igRelayQuery(docId, friendly, {
+      after: cursor || null,
+      before: null,
+      first: 12,
+      last: null,
+      variant,
+      data: {
+        device_id: getCookie("ig_did") || "",
+        is_async_ads_double_request: "0",
+        is_async_ads_in_headload_enabled: "0",
+        is_async_ads_rti: "0",
+        rti_delivery_backend: "0",
+      },
+      __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisLegalReportEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider: false,
+    });
+    const medias = extractMediasFromPayload(data);
+    const next = nextCursorOf(data);
+    if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+    if (data?.data !== undefined) {
+      return { medias, hasMore: medias.length > 0 ? next.hasMore : false };
+    }
+    if (medias.length > 0 || sawCleanEmpty) {
+      return { medias, hasMore: medias.length > 0 ? next.hasMore : false };
+    }
+    return { medias: [], hasMore: false };
+  } catch (e) {
+    if (e instanceof InsApiError && e.loginRequired) throw e;
+    if (sawCleanEmpty) {
+      return { medias: [], hasMore: false };
+    }
+    throw lastErr || e;
+  }
 }
 
 async function loadReelsMedias(page: number): Promise<{ medias: NormalizedMedia[]; hasMore: boolean }> {
@@ -621,6 +1024,32 @@ async function loadReelsMedias(page: number): Promise<{ medias: NormalizedMedia[
         const medias = extractMediasFromPayload(data).filter((m) => m.hasVideo);
         const next = nextCursorOf(data);
         if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+        if (medias.length > 0) {
+          return { medias, hasMore: next.hasMore };
+        }
+      } catch {
+      }
+
+      try {
+        const data = await igRelayQuery(
+          page > 1 ? "28847797918230734" : "30141411642117599",
+          page > 1 ? "PolarisClipsTabRootPaginationQuery" : "PolarisClipsHomeRootQuery",
+          {
+            after: cursor || null,
+            before: null,
+            data: { container_module: "clips_tab_desktop_page" },
+            first: 12,
+            last: null,
+            __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
+          },
+        );
+        const medias = extractMediasFromPayload(data).filter((m) => m.hasVideo);
+        const next = nextCursorOf(data);
+        if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
         if (medias.length > 0 || page > 1) {
           return { medias, hasMore: next.hasMore };
         }
@@ -628,17 +1057,25 @@ async function loadReelsMedias(page: number): Promise<{ medias: NormalizedMedia[
       }
     }
 
+    if (page === 1) {
+      try {
+        const boot = await igBootstrapPage("/reels/");
+        const conn = extractNamedSSRData(boot.html, "xdt_api__v1__clips__home__connection_v2");
+        if (conn) {
+          const medias = extractMediasFromPayload(conn).filter((m) => m.hasVideo);
+          const next = nextCursorOf(conn);
+          if (next.cursor) kvSet(cursorKey(2), next.cursor);
+          if (medias.length > 0) {
+            return { medias, hasMore: next.hasMore };
+          }
+        }
+      } catch {
+      }
+    }
+
     try {
-      const data = await igRequestJSON("/api/v1/feed/timeline/", {
-        method: "POST",
-        form: {
-          is_async_ads_rti: "0",
-          is_async_ads_double_request: "0",
-          rti_delivery_backend: "0",
-          is_async_ads_in_headload_enabled: "0",
-        },
-      });
-      const medias = extractMediasFromPayload(data).filter((m) => m.hasVideo);
+      const timeline = await loadTimelineMedias((p) => `ins_reels_tl_cursor:${p}`, 1);
+      const medias = timeline.medias.filter((m) => m.hasVideo);
       if (medias.length > 0) {
         return { medias, hasMore: false };
       }
@@ -656,22 +1093,7 @@ async function loadExploreMedias(category: string, page: number): Promise<{ medi
     if (!hasSessionCookie()) {
       throw new Error("ins: 请先导入 Instagram Cookie 登录以查看关注动态");
     }
-    const cursorKey = (p: number) => `ins_following_cursor:${p}`;
-    const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
-    if (page > 1 && !cursor) return { medias: [], hasMore: false };
-
-    const form: Record<string, string> = {
-      is_async_ads_rti: "0",
-      is_async_ads_double_request: "0",
-      rti_delivery_backend: "0",
-      is_async_ads_in_headload_enabled: "0",
-    };
-    if (cursor) form.max_id = cursor;
-    const data = await igRequestJSON("/api/v1/feed/timeline/", { method: "POST", form });
-    const medias = extractMediasFromPayload(data);
-    const next = nextCursorOf(data);
-    if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
-    return { medias, hasMore: next.hasMore };
+    return loadTimelineMedias((p) => `ins_following_cursor:${p}`, page, "following");
   }
 
   if (hasSessionCookie()) {
@@ -680,6 +1102,25 @@ async function loadExploreMedias(category: string, page: number): Promise<{ medi
 
     if (cat === "recommend") {
       if (page === 1 || cursor) {
+        try {
+          const data = await igRequestJSON("/api/v1/discover/topical_explore/", {
+            query: {
+              is_prefetch: "false",
+              omit_cover_media: "false",
+              use_sectional_payload: "true",
+              include_fixed_destinations: "true",
+              max_id: cursor || undefined,
+            },
+          });
+          const medias = extractMediasFromPayload(data);
+          const next = nextCursorOf(data);
+          if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+          if (medias.length > 0 || page > 1) {
+            return { medias, hasMore: next.hasMore };
+          }
+        } catch {
+        }
+
         try {
           const data = await igRequestJSON("/api/v1/discover/web/explore_grid/", {
             query: {
@@ -701,21 +1142,10 @@ async function loadExploreMedias(category: string, page: number): Promise<{ medi
         } catch {
         }
       }
+
       try {
-        const data = await igRequestJSON("/api/v1/feed/timeline/", {
-          method: "POST",
-          form: {
-            is_async_ads_rti: "0",
-            is_async_ads_double_request: "0",
-            rti_delivery_backend: "0",
-            is_async_ads_in_headload_enabled: "0",
-            max_id: cursor || undefined,
-          },
-        });
-        const medias = extractMediasFromPayload(data);
-        const next = nextCursorOf(data);
-        if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
-        if (medias.length > 0) return { medias, hasMore: next.hasMore };
+        const tl = await loadTimelineMedias(cursorKey, page);
+        if (tl.medias.length > 0) return tl;
       } catch {
       }
     } else {
@@ -799,6 +1229,29 @@ async function userPostsPage(list: string, page: number, mediaType: string): Pro
 
   if (hasSessionCookie()) {
     const res = await tryRestFeed();
+    if (res && res.cards.length > 0) return res;
+
+    if (!username && pk) {
+      const prof = await userProfile(pk).catch(() => null);
+      const fromRedId = trimStr(prof?.red_id).replace(/^@/, "");
+      const fromId = prof?.id && !isDigits(prof.id) ? trimStr(prof.id) : "";
+      username = fromRedId || fromId;
+    }
+
+    if (username) {
+      try {
+        const relay = await fetchRelayUserPosts(username, cursor);
+        if (relay.nextCursor) kvSet(cursorKey(page + 1), relay.nextCursor);
+        return {
+          cards: filterCardsByMediaType(cacheAndMapCards(relay.medias), mediaType),
+          page,
+          has_more: relay.hasMore,
+        };
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+
     if (res) return res;
   }
 
@@ -837,36 +1290,77 @@ async function mePage(tabRaw: string, page: number, mediaType: string): Promise<
   const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
   if (page > 1 && !cursor) return { cards: [], page, has_more: false };
 
-  let endpoint = "";
-  if (tab === "saved") {
-    endpoint = "/api/v1/feed/saved/posts/";
-  } else if (tab === "liked") {
-    endpoint = "/api/v1/feed/liked/";
-  } else {
-    let uid = getCookie("ds_user_id") || kvGet("ins_auth_user_id");
-    if (!uid) {
-      const auth = await apiAuthStatus();
-      uid = auth.user_id || "";
-    }
-    if (!uid) throw new Error("ins: 无法识别当前账号 ID，请重新导入完整 Cookie");
-    endpoint = `/api/v1/feed/user/${uid}/`;
+  if (tab === "saved" || tab === "liked") {
+    const endpoint = tab === "saved" ? "/api/v1/feed/saved/posts/" : "/api/v1/feed/liked/";
+    const data = await igRequestJSON(endpoint, {
+      query: { count: 12, max_id: cursor || undefined },
+    });
+    const medias = extractMediasFromPayload(data);
+    const next = nextCursorOf(data);
+    if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+    return {
+      cards: filterCardsByMediaType(cacheAndMapCards(medias), mediaType),
+      page,
+      has_more: next.hasMore,
+    };
   }
 
-  const data = await igRequestJSON(endpoint, {
-    query: { count: 12, max_id: cursor || undefined },
-  });
-  const medias = extractMediasFromPayload(data);
-  const next = nextCursorOf(data);
-  if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
-  return {
-    cards: filterCardsByMediaType(cacheAndMapCards(medias), mediaType),
-    page,
-    has_more: next.hasMore,
-  };
+  let uid = getCookie("ds_user_id") || kvGet("ins_auth_user_id");
+  let username = kvGet("ins_auth_nickname");
+  if (!uid || !username) {
+    const auth = await apiAuthStatus();
+    if (!uid) uid = auth.user_id || "";
+    if (!username) username = auth.nickname || "";
+  }
+
+  let restErr: unknown = null;
+  if (uid) {
+    try {
+      const data = await igRequestJSON(`/api/v1/feed/user/${uid}/`, {
+        query: { count: 12, max_id: cursor || undefined },
+      });
+      const medias = extractMediasFromPayload(data);
+      const next = nextCursorOf(data);
+      if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
+      return {
+        cards: filterCardsByMediaType(cacheAndMapCards(medias), mediaType),
+        page,
+        has_more: next.hasMore,
+      };
+    } catch (e) {
+      if (e instanceof InsApiError && e.loginRequired) throw e;
+      restErr = e;
+    }
+  }
+
+  if (!username && uid) {
+    const prof = await userProfile(uid).catch(() => null);
+    const fromRedId = trimStr(prof?.red_id).replace(/^@/, "");
+    const fromId = prof?.id && !isDigits(prof.id) ? trimStr(prof.id) : "";
+    username = fromRedId || fromId;
+  }
+
+  if (username) {
+    const relay = await fetchRelayUserPosts(username, cursor);
+    if (relay.nextCursor) kvSet(cursorKey(page + 1), relay.nextCursor);
+    return {
+      cards: filterCardsByMediaType(cacheAndMapCards(relay.medias), mediaType),
+      page,
+      has_more: relay.hasMore,
+    };
+  }
+
+  if (restErr) throw restErr;
+  throw new Error("ins: 无法识别当前账号 ID，请重新导入完整 Cookie");
 }
 
 async function searchPage(query: string, page: number, mediaType: string): Promise<BrowsePage> {
-  const cursorKey = (p: number) => `ins_search_cursor:${query}:${p}`;
+  const cleanQuery = query.replace(/^#+/, "").trim();
+  if (!cleanQuery) return { cards: [], page, has_more: false };
+
+  const matchedCat = SEARCH_CATEGORY_MAP[cleanQuery.toLowerCase()] || "";
+  const cursorKey = (p: number) => `ins_search_cursor:${cleanQuery}:${p}`;
+  const accountsKey = `ins_search_accounts:${cleanQuery}`;
   const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
   let lastErr: unknown = null;
 
@@ -875,14 +1369,14 @@ async function searchPage(query: string, page: number, mediaType: string): Promi
       const data = await igRequestJSON("/api/v1/fbsearch/web/top_serp/", {
         query: {
           enable_metadata: "true",
-          query,
+          query: cleanQuery,
           next_max_id: cursor || undefined,
         },
       });
       const medias = extractMediasFromPayload(data);
       const next = nextCursorOf(data);
       if (next.cursor) kvSet(cursorKey(page + 1), next.cursor);
-      if (medias.length > 0 || page > 1) {
+      if (medias.length > 0 || cursor) {
         return {
           cards: filterCardsByMediaType(cacheAndMapCards(medias), mediaType),
           page,
@@ -894,55 +1388,105 @@ async function searchPage(query: string, page: number, mediaType: string): Promi
     }
   }
 
+  const collected: NormalizedMedia[] = [];
+  const seen = new Set<string>();
+  const pushMedias = (list: NormalizedMedia[]) => {
+    for (const m of list) {
+      if (!seen.has(m.canonicalId)) {
+        seen.add(m.canonicalId);
+        collected.push(m);
+      }
+    }
+  };
+
+  let usernames: string[] = [];
   if (page === 1) {
     try {
-      const top = await igRequestJSON("/api/v1/web/search/topsearch/", {
-        query: { context: "blended", query },
-      });
-      const users: any[] = Array.isArray(top?.users) ? top.users : [];
-      const usernames = users
-        .map((u) => trimStr(u?.user?.username || u?.username))
-        .filter(Boolean)
-        .slice(0, 2);
-      const collected: NormalizedMedia[] = [];
-      const seen = new Set<string>();
-      for (const uname of usernames) {
-        try {
-          const res = await fetchPublicAccountMedias(uname);
-          for (const m of res.medias) {
-            if (!seen.has(m.canonicalId)) {
-              seen.add(m.canonicalId);
-              collected.push(m);
-            }
-          }
-        } catch {
-        }
-      }
-      if (collected.length > 0) {
-        return {
-          cards: filterCardsByMediaType(cacheAndMapCards(collected), mediaType),
-          page,
-          has_more: false,
-        };
-      }
+      const top = await fetchTopsearch(cleanQuery);
+      const { users } = extractTopsearchEntities(top);
+      usernames = users.map((u) => u.username);
+      kvSet(accountsKey, usernames.length > 0 ? JSON.stringify(usernames) : null);
     } catch (e) {
       lastErr = e;
     }
-
-    if (/^[A-Za-z0-9._]{2,30}$/.test(query)) {
+  } else {
+    const rawList = kvGet(accountsKey);
+    if (rawList) {
       try {
-        const res = await fetchPublicAccountMedias(query);
-        if (res.medias.length > 0) {
-          return {
-            cards: filterCardsByMediaType(cacheAndMapCards(res.medias), mediaType),
-            page,
-            has_more: false,
-          };
+        const parsed = JSON.parse(rawList);
+        if (Array.isArray(parsed)) {
+          usernames = parsed.filter((x): x is string => typeof x === "string" && x.length > 0);
         }
-      } catch (e) {
-        lastErr = e;
+      } catch {
       }
     }
+  }
+
+  let hasMore = false;
+  const pageSize = 3;
+  const startIdx = (page - 1) * pageSize;
+  const sliceHandles = usernames.slice(startIdx, startIdx + pageSize);
+  if (sliceHandles.length > 0) {
+    for (const uname of sliceHandles) {
+      try {
+        const res = await fetchPublicAccountMedias(uname);
+        pushMedias(res.medias);
+        if (res.nextCursor) {
+          kvSet(`ins_search_acct_cursor:${cleanQuery}:${uname}:${page + 1}`, res.nextCursor);
+          if (hasSessionCookie()) hasMore = true;
+        }
+      } catch {
+      }
+    }
+    if (startIdx + pageSize < usernames.length) {
+      hasMore = true;
+    }
+  } else if (page > 1 && usernames.length > 0 && hasSessionCookie()) {
+    for (const uname of usernames.slice(0, pageSize)) {
+      const acctCursor = kvGet(`ins_search_acct_cursor:${cleanQuery}:${uname}:${page}`);
+      if (!acctCursor) continue;
+      try {
+        const relay = await fetchRelayUserPosts(uname, acctCursor);
+        pushMedias(relay.medias);
+        if (relay.nextCursor) {
+          kvSet(`ins_search_acct_cursor:${cleanQuery}:${uname}:${page + 1}`, relay.nextCursor);
+          if (relay.hasMore) hasMore = true;
+        }
+      } catch {
+      }
+    }
+  }
+
+  if (page === 1 && collected.length === 0 && /^[A-Za-z0-9._]{2,30}$/.test(cleanQuery)) {
+    try {
+      const res = await fetchPublicAccountMedias(cleanQuery);
+      pushMedias(res.medias);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+
+  if (matchedCat && (collected.length === 0 || page > 1)) {
+    try {
+      const curated = await fetchCuratedCategoryMedias(matchedCat, page, mediaType === "video");
+      pushMedias(curated.medias);
+      if (curated.hasMore) hasMore = true;
+    } catch (e) {
+      if (collected.length === 0) lastErr = e;
+    }
+  } else if (matchedCat && page === 1 && collected.length > 0) {
+    const handles = CURATED_ACCOUNTS[matchedCat] || [];
+    if (handles.length > (mediaType === "video" ? 2 : 1)) {
+      hasMore = true;
+    }
+  }
+
+  if (collected.length > 0) {
+    return {
+      cards: filterCardsByMediaType(cacheAndMapCards(collected), mediaType),
+      page,
+      has_more: hasMore,
+    };
   }
 
   if (lastErr instanceof InsApiError && lastErr.loginRequired) {
@@ -954,8 +1498,8 @@ async function searchPage(query: string, page: number, mediaType: string): Promi
 export async function channels(): Promise<any[]> {
   const auth = await apiAuthStatus();
   return auth.signed_in
-    ? [EXPLORE_CHANNEL, VIDEO_CHANNEL, ME_CHANNEL]
-    : [EXPLORE_CHANNEL, VIDEO_CHANNEL];
+    ? [HOME_CHANNEL, EXPLORE_CHANNEL, VIDEO_CHANNEL, ME_CHANNEL]
+    : [HOME_CHANNEL, EXPLORE_CHANNEL, VIDEO_CHANNEL];
 }
 
 export async function homeFeed(cursor: string): Promise<HomeFeed> {
@@ -990,6 +1534,46 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
 
   if (!query && list.startsWith("user:")) {
     return userPostsPage(list, page, mediaType);
+  }
+  if (!query && q?.kind === "home") {
+    const feed = trimStr(q?.filters?.feed) || "for_you";
+    if (feed === "following") {
+      if (!hasSessionCookie()) {
+        throw new Error("ins: 请先登录 Instagram 以查看已关注动态");
+      }
+      const res = await loadTimelineMedias((p) => `ins_home_following_cursor:${p}`, page, "following");
+      const filtered = filterMediasByMediaType(res.medias, mediaType);
+      return {
+        cards: cacheAndMapCards(filtered),
+        page,
+        has_more: res.hasMore,
+      };
+    }
+    const fallbackKey = `ins_home_foryou_fallback:${getCookie("ds_user_id") || "me"}`;
+    if (hasSessionCookie() && !(page > 1 && kvGet(fallbackKey) === "1")) {
+      try {
+        const res = await loadTimelineMedias((p) => `ins_home_foryou_cursor:${p}`, page, "home");
+        if (res.medias.length > 0) {
+          if (page === 1) kvSet(fallbackKey, null);
+          const filtered = filterMediasByMediaType(res.medias, mediaType);
+          return {
+            cards: cacheAndMapCards(filtered),
+            page,
+            has_more: res.hasMore,
+          };
+        }
+      } catch (e) {
+        if (e instanceof InsApiError && e.loginRequired) throw e;
+      }
+      if (page === 1) kvSet(fallbackKey, "1");
+    }
+    const fallback = await loadExploreMedias("recommend", page);
+    const filtered = filterMediasByMediaType(fallback.medias, mediaType);
+    return {
+      cards: cacheAndMapCards(filtered),
+      page,
+      has_more: fallback.hasMore,
+    };
   }
   if (!query && q?.kind === "me") {
     return mePage(trimStr(q?.filters?.tab), page, mediaType);
@@ -1065,37 +1649,21 @@ export async function suggest(prefix: string): Promise<Suggestion[]> {
   const kw = trimStr(prefix);
   if (!kw) return [];
   try {
-    const data = await igRequestJSON("/api/v1/web/search/topsearch/", {
-      query: { context: "blended", query: kw },
-    });
+    const data = await fetchTopsearch(kw);
+    const { users, hashtags } = extractTopsearchEntities(data);
     const out: Suggestion[] = [];
-    const seen = new Set<string>();
-    const users: any[] = Array.isArray(data?.users) ? data.users : [];
-    for (const item of users) {
-      const u = item?.user || item;
-      const username = trimStr(u?.username);
-      if (!username) continue;
-      const label = "@" + username;
-      if (seen.has(label.toLowerCase())) continue;
-      seen.add(label.toLowerCase());
+    for (const u of users) {
       out.push({
-        label,
-        subtitle: trimStr(u?.full_name) || undefined,
+        label: "@" + u.username,
+        subtitle: u.fullName || undefined,
         playable: true,
       });
       if (out.length >= 12) return out;
     }
-    const hashtags: any[] = Array.isArray(data?.hashtags) ? data.hashtags : [];
-    for (const item of hashtags) {
-      const h = item?.hashtag || item;
-      const name = trimStr(h?.name);
-      if (!name) continue;
-      const label = "#" + name;
-      if (seen.has(label.toLowerCase())) continue;
-      seen.add(label.toLowerCase());
+    for (const h of hashtags) {
       out.push({
-        label,
-        subtitle: trimStr(h?.search_result_subtitle) || undefined,
+        label: "#" + h.name,
+        subtitle: h.subtitle || undefined,
         playable: true,
       });
       if (out.length >= 12) return out;
@@ -1259,19 +1827,62 @@ export async function userProfile(userID: string): Promise<UserProfile> {
     raw = trimStr(raw.slice(5).split(":")[0]);
   }
   raw = raw.replace(/^@/, "");
+  if (raw.toLowerCase() === "me") {
+    let resolved = kvGet("ins_auth_nickname") || getCookie("ds_user_id");
+    if (!resolved) {
+      const auth = await apiAuthStatus();
+      resolved = auth.nickname || auth.user_id || "";
+    }
+    raw = trimStr(resolved);
+  }
   if (!raw) throw new Error("ins: 无效的用户 ID");
 
   let u: any = null;
-  if (isDigits(raw)) {
-    const res = await igRequestJSON(`/api/v1/users/${raw}/info/`);
-    u = res?.user || null;
-  } else {
-    const res = await igRequestJSON("/api/v1/users/web_profile_info/", {
-      query: { username: raw },
-    });
-    u = res?.data?.user || res?.user || null;
+  let lastErr: unknown = null;
+  try {
+    if (isDigits(raw)) {
+      const res = await igRequestJSON(`/api/v1/users/${raw}/info/`);
+      u = res?.user || null;
+    } else {
+      const res = await igRequestJSON("/api/v1/users/web_profile_info/", {
+        query: { username: raw },
+      });
+      u = res?.data?.user || res?.user || null;
+    }
+  } catch (e) {
+    lastErr = e;
   }
+
   if (!u || typeof u !== "object") {
+    const targetId = isDigits(raw) ? raw : await resolveUserPkByUsername(raw);
+    if (targetId) {
+      try {
+        const res = await igRelayQuery(
+          "29442174885450179",
+          "PolarisProfilePageContentQuery",
+          {
+            enable_integrity_filters: true,
+            id: targetId,
+            render_surface: "PROFILE",
+            __relay_internal__pv__PolarisCannesGuardianExperienceEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisProfileInformTreatmentBannerEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisWebSchoolsEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisProfileRingsGradientEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisLegalReportEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider: false,
+            __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
+          },
+        );
+        u = res?.data?.user || null;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+  }
+
+  if (!u || typeof u !== "object") {
+    if (lastErr instanceof InsApiError && lastErr.loginRequired) throw lastErr;
     throw new Error("ins: 未找到该 Instagram 用户");
   }
 
@@ -1281,6 +1892,7 @@ export async function userProfile(userID: string): Promise<UserProfile> {
   const avatar = trimStr(
     u.profile_pic_url_hd || u.hd_profile_pic_url_info?.url || u.profile_pic_url,
   );
+  const posts = toInt(u.media_count ?? u.edge_owner_to_timeline_media?.count);
   const follows = toInt(u.following_count ?? u.edge_follow?.count);
   const fans = toInt(u.follower_count ?? u.edge_followed_by?.count);
   const following = u.friendship_status?.following === true || u.followed_by_viewer === true;
@@ -1291,6 +1903,7 @@ export async function userProfile(userID: string): Promise<UserProfile> {
     avatar: avatar || undefined,
     red_id: username ? `@${username}` : undefined,
     desc: trimStr(u.biography) || undefined,
+    posts: posts || undefined,
     follows: follows || undefined,
     fans: fans || undefined,
     following: following || undefined,
@@ -1435,20 +2048,57 @@ export async function interact(workID: string, action: string, on: boolean): Pro
     case "like": {
       const { pk } = parseWorkID(workID);
       if (!pk) throw new Error("ins: 无效的帖子 ID");
-      await igRequestJSON(`/api/v1/web/likes/${pk}/${on ? "like" : "unlike"}/`, {
-        method: "POST",
-      });
+      try {
+        await igRequestJSON(`/api/v1/web/likes/${pk}/${on ? "like" : "unlike"}/`, {
+          method: "POST",
+        });
+      } catch (e) {
+        if (e instanceof InsApiError && e.loginRequired) throw e;
+        await igRelayQuery(
+          on ? "29239450962377927" : "29985658267787028",
+          on ? "usePolarisLikeMediaXIGLikeMutation" : "usePolarisLikeMediaXIGUnlikeMutation",
+          {
+            include_hidden_likes_string_variant: false,
+            input: { media_id: pk },
+          },
+        );
+      }
       break;
     }
     case "collect": {
       const { pk } = parseWorkID(workID);
       if (!pk) throw new Error("ins: 无效的帖子 ID");
-      await igRequestJSON(`/api/v1/web/save/${pk}/${on ? "save" : "unsave"}/`, {
-        method: "POST",
-      });
+      try {
+        await igRequestJSON(`/api/v1/web/save/${pk}/${on ? "save" : "unsave"}/`, {
+          method: "POST",
+        });
+      } catch (e) {
+        if (e instanceof InsApiError && e.loginRequired) throw e;
+        await igRelayQuery(
+          on ? "27365486596441074" : "27371251859134880",
+          on ? "usePolarisSaveMediaSaveMutation" : "usePolarisSaveMediaUnsaveMutation",
+          {
+            input: { collection_id: null, media_id: pk },
+          },
+        );
+      }
       break;
     }
     case "follow": {
+      const lookupAuthorPk = async (username: string): Promise<string> => {
+        const clean = trimStr(username).replace(/^@/, "");
+        if (!clean) return "";
+        try {
+          const prof = await igRequestJSON("/api/v1/users/web_profile_info/", {
+            query: { username: clean },
+          });
+          const hit = trimStr(String(prof?.data?.user?.id ?? prof?.user?.pk ?? ""));
+          if (hit && isDigits(hit)) return hit;
+        } catch {
+        }
+        return resolveUserPkByUsername(clean);
+      };
+
       let authorPk = "";
       if (workID.startsWith("user:")) {
         const parts = workID.slice(5).split(":");
@@ -1459,20 +2109,14 @@ export async function interact(workID: string, action: string, on: boolean): Pro
         } else if (isDigits(p1)) {
           authorPk = p1;
         } else if (p0) {
-          const prof = await igRequestJSON("/api/v1/users/web_profile_info/", {
-            query: { username: p0.replace(/^@/, "") },
-          });
-          authorPk = trimStr(String(prof?.data?.user?.id ?? prof?.user?.pk ?? ""));
+          authorPk = await lookupAuthorPk(p0);
         }
       } else {
         const { shortcode, pk } = parseWorkID(workID);
         const media = await fetchMediaDetail(shortcode, pk, { allowPreviewCache: true });
         authorPk = media.user.pk;
         if (!authorPk && media.user.username) {
-          const prof = await igRequestJSON("/api/v1/users/web_profile_info/", {
-            query: { username: media.user.username },
-          });
-          authorPk = trimStr(String(prof?.data?.user?.id ?? prof?.user?.pk ?? ""));
+          authorPk = await lookupAuthorPk(media.user.username);
         }
       }
       if (!authorPk || !isDigits(authorPk)) {

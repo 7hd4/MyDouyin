@@ -1,6 +1,6 @@
 {
   "id": "ins",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "name": "MyIns",
   "label": "Instagram",
   "aliases": [
@@ -41,8 +41,29 @@
   ],
   "channels": [
     {
+      "id": "home",
+      "title": "首页",
+      "kind": "grid",
+      "filters": [
+        {
+          "key": "feed",
+          "label": "动态",
+          "options": [
+            {
+              "value": "for_you",
+              "label": "为你推荐"
+            },
+            {
+              "value": "following",
+              "label": "已关注"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "explore",
-      "title": "发现",
+      "title": "探索",
       "kind": "grid",
       "filters": [
         {
