@@ -129,22 +129,31 @@ function setWebSession(session: string): void {
   }
 }
 
+// 响应的每条 Set-Cookie。Headers.getSetCookie 存在时使用；退化用 get("set-cookie")
+// 按逗号拆（expires 里的逗号粗略并回）。
+function setCookieList(headers: Headers): string[] {
+  const anyHeaders = headers as unknown as { getSetCookie?: () => string[] };
+  if (typeof anyHeaders.getSetCookie === "function") {
+    return anyHeaders.getSetCookie() || [];
+  }
+  const sc = headers.get("set-cookie");
+  return sc ? sc.split(/,(?=\s*[^;,=]+=[^;,]+)/) : [];
+}
+
+// 响应用 Set-Cookie 下发的 name 的值，没下发是 ""。
+function setCookieValue(headers: Headers, name: string): string {
+  for (const raw of setCookieList(headers)) {
+    const pair = raw.split(";")[0];
+    const i = pair.indexOf("=");
+    if (i > 0 && pair.slice(0, i).trim() === name) return pair.slice(i + 1).trim();
+  }
+  return "";
+}
+
 // 宿主 cookie jar 已按 Set-Cookie 的 Domain/Expires 记下响应 cookie；这里只同步 kv，
 // 不再另存一份 host-only 副本（两份作用域不同的同名 cookie 会一起发出）。
 function parseSetCookie(headers: Headers): void {
-  // Headers.getSetCookie 存在时使用；退化用 get("set-cookie") 按逗号拆（损失精度但可用）
-  let list: string[] = [];
-  const anyHeaders = headers as unknown as { getSetCookie?: () => string[] };
-  if (typeof anyHeaders.getSetCookie === "function") {
-    list = anyHeaders.getSetCookie() || [];
-  } else {
-    const sc = headers.get("set-cookie");
-    if (sc) {
-      // 拆分注意 expires 里的逗号：粗略按 ", " 后若不含 "=" 则并回 —— 简化处理
-      list = sc.split(/,(?=\s*[^;,=]+=[^;,]+)/);
-    }
-  }
-  for (const raw of list) {
+  for (const raw of setCookieList(headers)) {
     const seg = raw.split(";");
     const pair = seg[0];
     const i = pair.indexOf("=");
@@ -541,7 +550,7 @@ export async function loginSignedRequest(
   method: string,
   api: string,
   opts: LoginReqOpts = {},
-): Promise<{ status: number; json: any; text: string; hdrsSent?: any; urlSent?: string; bodySent?: string }> {
+): Promise<{ status: number; json: any; text: string; headers: Headers; hdrsSent?: any; urlSent?: string; bodySent?: string }> {
   const hostBase = apiBase(opts.host || EDITH);
   let apiLine = api;
   if (opts.query) {
@@ -588,7 +597,7 @@ export async function loginSignedRequest(
   const res = await rawFetch(method, url, hdr, body, opts.chain);
   let json: any = null;
   try { json = res.text ? JSON.parse(res.text) : null; } catch { /* */ }
-  return { status: res.status, json, text: res.text, hdrsSent: hdr, urlSent: url, bodySent: body };
+  return { status: res.status, json, text: res.text, headers: res.headers, hdrsSent: hdr, urlSent: url, bodySent: body };
 }
 
 // ---------- 会话引导（上游浏览器冷启动链完整移植） ----------
@@ -1134,7 +1143,11 @@ function homefeedProbeBody(): Record<string, unknown> {
 }
 
 
-export async function qrCreate(): Promise<{ qrId: string; code: string; url: string }> {
+// 网页版登录框（2026-12-20 Login.8c6f5b1e.js）：create 传 qrType 1，回的 url 是
+// www.xiaohongshu.com/mobile/login?qrId=… 普通网页链接——小红书 App 认得它，微信扫到就打开
+// 这页走授权，所以同一张码两边都能扫（网页写「可用 小红书 或 微信 扫码」）。
+// sessionExpiredReason=1 是上次的登录因「电脑设备登录超限」被挤掉了。
+export async function qrCreate(): Promise<{ qrId: string; code: string; url: string; deviceLimit: boolean }> {
   const res = await loginSignedRequest("POST", "/api/sns/web/v1/login/qrcode/create", {
     data: { qr_type: 1 },
     tier: "0301",
@@ -1145,57 +1158,57 @@ export async function qrCreate(): Promise<{ qrId: string; code: string; url: str
   if (!res.json || !res.json.success || !d.qr_id || !d.code) {
     throw new Error((res.json && res.json.msg) || "qrcode/create failed");
   }
-  return { qrId: String(d.qr_id), code: String(d.code), url: String(d.url || d.code) };
+  return {
+    qrId: String(d.qr_id), code: String(d.code), url: String(d.url || d.code),
+    deviceLimit: Number(d.session_expired_reason ?? d.sessionExpiredReason) === 1,
+  };
 }
 
-// 轮询 /api/qrcode/userinfo：返回 codeStatus（0 待扫/1 已扫/2 已确认/3 过期）。
-// 2 时调用方须继续跑 qrFinalize 换正式 session。
-export async function qrUserinfo(qrId: string, code: string): Promise<number> {
+// 轮询 /api/qrcode/userinfo：codeStatus 0 待扫/1 已扫/2 已确认/3 过期，拿不到是 -1。
+// 已确认的那次回复可能用 Set-Cookie 带上账号的 web_session，一并交给 qrFinalize。
+export async function qrUserinfo(qrId: string, code: string): Promise<{ status: number; session: string }> {
   const res = await loginSignedRequest("POST", "/api/qrcode/userinfo", {
     data: { qrId, code },
     tier: "0301",
     mnsProfile: "qrcode_poll",
     includeB1: true,    // 首个 userinfo 轮询携带 b1
   });
-  if (!res || !res.json) return -1;
-  const d = res.json.data || {};
-  const st = d.codeStatus;
-  if (st === undefined || st === null) return -1;
-  return Number(st);
+  const st = res && res.json && res.json.data ? res.json.data.codeStatus : undefined;
+  if (st === undefined || st === null) return { status: -1, session: "" };
+  return { status: Number(st), session: setCookieValue(res.headers, "web_session") };
 }
 
-// status=2 后的正式登录：GET /api/sns/web/v1/login/qrcode/status
-// 带 32B X25519 client_public_key_base64（缺公钥服务端回 471 verifytype 120）。
-// 响应 login_info.session 替换 visitor session；ssk 用 App 9.43.1 服务器公钥解密。
-// userinfo 报 2 时 status 可能还停在 1（2026-12-19 MSI 实测），返回 false 让调用方下轮再来；
-// 真失败抛出带服务端原话的 Error，扫码弹窗直接显示它。
-export async function qrFinalize(qrId: string, code: string): Promise<boolean> {
+// 手机上确认（userinfo 报 2）之后的收尾。网页版这时调一次 GET qrcode/status，却不看
+// 它的响应体：除了风控，成败都直接当登录完成（Login.8c6f5b1e.js callQrcodeStatusApi）。
+// 正式 web_session 由 Set-Cookie 下发，有时也在 login_info.session。#1153 的
+// 「code_status=undefined」就是把响应体当成了闸门：服务端回 success，data 里却没有
+// code_status，已经成功的登录被判成失败。
+// 是否登上以 user/me 为准：不是访客就成；还是访客说明会话没到，返回 false 让下一轮再来。
+// status 还报 0/1 也是 false（userinfo 先到 2，2026-12-19 MSI 实测）。风控抛出中文原因。
+export async function qrFinalize(qrId: string, code: string, userinfoSession: string): Promise<boolean> {
   const priv = randBytes(32);
   priv[0] &= 248;
   priv[31] = (priv[31] & 127) | 64;
   const pubB64 = b64Std(x25519PublicKey(priv));
-  const visitorSession = cookieVal(apiBase(EDITH), "web_session") || "";
   const res = await loginSignedRequest("GET", "/api/sns/web/v1/login/qrcode/status", {
     query: { qr_id: qrId, code, client_public_key_base64: pubB64 },
     tier: "0301",
     mnsProfile: "qrcode_poll",
     includeB1: true,
-    extraHeaders: { "x-login-mode": "" },
+    // 网页版的 loginParamsInterceptor 给 status 加这个头；值按 UA（Windows Chrome）算。
+    extraHeaders: { "x-login-mode": "", "x-pc-login-params": "platform=Windows&browser=Chrome&type=0" },
   });
-  const j = res && res.json;
-  if (!j || !j.success) {
-    throw new Error(`qrcode/status HTTP ${res ? res.status : 0} code=${j ? j.code : "-"} ${(j && j.msg) || (res ? res.text : "").slice(0, 160)}`);
+  if (res.status === 461 || res.status === 471 || res.headers.get("verifytype")) {
+    throw new Error("小红书要求先完成安全验证，暂时不能在这里扫码登录");
   }
-  const d = j.data || {};
+  const d = (res.json && res.json.data) || {};
   if (d.code_status === 0 || d.code_status === 1) return false;
-  if (d.code_status !== 2) throw new Error(`qrcode/status code_status=${d.code_status}`);
   const info = d.login_info || {};
-  const session = String(info.session || "");
-  if (session) {
-    setWebSession(session);
-    kvSet("__session_authenticated", "true");
-  } else if (!visitorSession) {
-    throw new Error("qrcode/status 没有返回 session");
+  const session = String(info.session || "") || setCookieValue(res.headers, "web_session") || userinfoSession;
+  setWebSession(session);
+  const secure = String(info.secure_session || "");
+  if (secure && !setCookieValue(res.headers, "web_session_sec")) {
+    for (const target of [EDITH, SO, WWW, AS]) setCookieKV("web_session_sec", secure, apiBase(target));
   }
   const enc = String(info.ssk || "");
   if (enc) {
@@ -1217,12 +1230,11 @@ export async function qrFinalize(qrId: string, code: string): Promise<boolean> {
       }
     } catch { /* ssk 解密失败不阻断登录 */ }
   }
-  // 登录后拉 user_id/nickname
-  try {
-    const me = await signedRequest("GET", "/api/sns/web/v2/user/me");
-    if (me && me.user_id) kvSet(K_USER_ID, String(me.user_id));
-    if (me && me.nickname) kvSet(K_NICKNAME, String(me.nickname));
-  } catch { /* */ }
+  const me = await signedRequest("GET", "/api/sns/web/v2/user/me").catch(() => null);
+  if (!me || me.guest || !me.user_id) return false;
+  kvSet(K_USER_ID, String(me.user_id));
+  kvSet(K_NICKNAME, String(me.nickname || ""));
+  kvSet("__session_authenticated", "true");
   return true;
 }
 

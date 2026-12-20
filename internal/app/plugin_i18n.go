@@ -307,6 +307,14 @@ func init() {
 	enText["扫码登录%s"] = "Sign in to %s with QR code"
 	enText["打开%s App 扫码登录"] = "Open the %s app and scan to sign in"
 	enText["%s账号"] = "%s account"
+	// MyXHS's QR sign-in (#1153): one code for the 小红书 app or WeChat.
+	enText["可用 小红书 App 或 微信 扫码登录"] = "Scan with the Xiaohongshu app or WeChat to sign in"
+	enText["电脑设备登录超限，之前的登录已失效。可用 小红书 App 或 微信 扫码登录"] = "Too many computers were signed in, so your last sign-in ended. Scan with the Xiaohongshu app or WeChat to sign in"
+	enText["已扫码，请在手机上确认"] = "Scanned; confirm on your phone"
+	enText["已确认，正在登录…"] = "Confirmed; signing in…"
+	enText["二维码已过期，请刷新"] = "QR code expired; refresh"
+	enText["手机上已确认，但小红书没有下发登录态（可能触发了风控）。请刷新二维码重试，或改用「导入 Cookie」"] = "Confirmed on the phone, but Xiaohongshu didn't sign this app in (possibly a risk check). Refresh the code to retry, or use Import Cookie"
+	enText["小红书要求先完成安全验证，暂时不能在这里扫码登录。请刷新二维码重试，或改用「导入 Cookie」"] = "Xiaohongshu asks for a security check first, so QR sign-in can't finish here for now. Refresh the code to retry, or use Import Cookie"
 	enText["阅读器还没准备好，请稍后重试"] = "The reader isn't ready yet; try again in a moment"
 	// Plugin comments and reader plugins' pages (were MyWXRead's own table).
 	enText["还没有评论，来抢沙发"] = "No comments yet — be the first"
