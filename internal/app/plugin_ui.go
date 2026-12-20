@@ -290,7 +290,7 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 			ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 			for _, ch := range chans {
 				on := len(p.stack) == 0 && ch.ID == cur.ID
-				icon := pluginWaterfallDockIcon(ch.ID)
+				icon := pluginWaterfallChannelIcon(p, ch.ID)
 				if pluginIsTimeline(p) {
 					icon = pluginTimelineDockIcon(ch.ID)
 				}
@@ -1376,6 +1376,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 					foundMsg = fmt.Sprintf("共找到 %d 个相关电台", len(l.items))
 				} else if p.hasCap(plugin.CapReader) {
 					foundMsg = fmt.Sprintf("共找到 %d 本相关书籍", len(l.items))
+				} else if isInsPlugin(p) {
+					foundMsg = fmt.Sprintf("共找到 %d 条相关帖子", len(l.items))
 				} else if pluginIsWaterfall(p) {
 					foundMsg = fmt.Sprintf("共找到 %d 篇相关笔记", len(l.items))
 				}
@@ -1402,6 +1404,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 			searchLoad := onOff(isRadioPlugin(p), "正在搜索电台库…", "正在搜索片库…")
 			if p.hasCap(plugin.CapReader) {
 				searchLoad = "正在搜索书籍…"
+			} else if isInsPlugin(p) {
+				searchLoad = "正在搜索帖子…"
 			} else if pluginIsWaterfall(p) {
 				searchLoad = "正在搜索笔记…"
 			}
@@ -1414,6 +1418,8 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				emptyMsg = "没有找到匹配的电台"
 			} else if p.hasCap(plugin.CapReader) {
 				emptyMsg = "没有找到相关书籍"
+			} else if isInsPlugin(p) {
+				emptyMsg = "没有找到相关帖子"
 			} else if pluginIsWaterfall(p) {
 				emptyMsg = "没有找到相关笔记"
 			}
@@ -1421,6 +1427,17 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 			return
 		}
 
+		if isInsPlugin(p) {
+			gridW := min(float32(975), cardW*float32(cols)+pluginPosterGap*float32(cols-1))
+			gridCols := onOff(gridW >= 820, 4, 3)
+			ui.Column(c.Key(prefix+"-ins-search-wrap")).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Column(c.Key(prefix+"-ins-search-col")).Width(gridW).Gap(12).Children(func() {
+					a.pluginInsMediaGrid(c, p, prefix+"-search-grid", l, l.items, gridW, gridCols, 3)
+					a.pluginWaterfallFoot(c, p, prefix+":search", l, func() { a.pluginLoadSearchPage(p, pg, true) })
+				})
+			})
+			return
+		}
 		if pluginIsWaterfall(p) {
 			a.pluginWaterfall(c, p, prefix+"-search-grid", l, cardW*float32(cols)+pluginPosterGap*float32(cols-1))
 			a.pluginWaterfallFoot(c, p, prefix+":search", l, func() { a.pluginLoadSearchPage(p, pg, true) })

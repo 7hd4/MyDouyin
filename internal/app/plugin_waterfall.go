@@ -47,15 +47,14 @@ type pluginWaterfall struct {
 	lists       map[string]*pluginCardList
 	scroll      ui.ScrollState
 	scrollOwner string
-	notes       map[string]*pluginNoteState // by work id (plugin_note.go)
-	// seq is the list a note was opened from, which ↑/↓ and the wheel
-	// step through (plugin_note.go); its pages loaded later count too.
-	seq *pluginCardList
-	// emojis are the plugin's emoji pictures by name (plugin_note.go).
-	emojis      map[string]string
-	emojisAsked bool
-	wheelAcc    float32
-	wheelAt     time.Time
+	notes           map[string]*pluginNoteState
+	seq             *pluginCardList
+	emojis          map[string]string
+	emojisAsked     bool
+	wheelAcc        float32
+	wheelAt         time.Time
+	insMeProf       *pluginUserPage
+	insUserMediaTab map[string]string
 }
 
 func pluginIsWaterfall(p *pluginApp) bool {
@@ -239,7 +238,27 @@ func pluginWaterfallDockIcon(id string) *ui.SVG {
 	return iconGrid
 }
 
+func pluginWaterfallChannelIcon(p *pluginApp, id string) *ui.SVG {
+	if isInsPlugin(p) {
+		switch id {
+		case "home":
+			return iconInsHome
+		case "explore":
+			return iconCompass
+		case "video":
+			return iconInsReels
+		case "me":
+			return iconUser
+		}
+	}
+	return pluginWaterfallDockIcon(id)
+}
+
 func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
+	if isInsPlugin(p) {
+		a.pluginInsWaterfallView(c, p)
+		return
+	}
 	ch, ok := p.waterfallChannel()
 	if !ok {
 		return
@@ -310,7 +329,7 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 func (a *app) pluginWaterfallFoot(c *ui.Context, p *pluginApp, key string, l *pluginCardList, onMore func()) {
 	if pluginGuestRefused(p, l) {
 		ui.Row(c.Key(key+":login")).Justify(ui.Center).Gap(12).AlignItems(ui.Center).Padding(12, 0).Children(func() {
-			ui.Text(c, tl("登录后继续浏览更多笔记")).FontSize(13).TextColor(pal.muted)
+			ui.Text(c, tl(onOff(isInsPlugin(p), "登录后继续浏览更多内容", "登录后继续浏览更多笔记"))).FontSize(13).TextColor(pal.muted)
 			if ui.Button(c.Key(key+":login-btn"), tl("登录")).Clicked() {
 				a.pluginOpenAuth(p)
 			}

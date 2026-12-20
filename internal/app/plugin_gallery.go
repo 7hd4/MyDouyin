@@ -217,6 +217,18 @@ func (g *pluginGallery) picture(c *ui.Context, p *pluginApp, prefix string) {
 	ui.Box(c).Absolute().Bottom(12).Right(12).Radius(14).Padding(5, 11).Background(ui.RGBA(0, 0, 0, 0.58)).PassThrough().Children(func() {
 		rawText(c, fmt.Sprintf("%d / %d", g.index+1, n)).FontSize(12).FontWeight(600).TextColor(white)
 	})
+	if isInsPlugin(p) {
+		dots := min(n, 10)
+		start := 0
+		if n > dots {
+			start = min(max(0, g.index-dots/2), n-dots)
+		}
+		ui.Row(c).Absolute().Bottom(14).Left(0).Right(0).Justify(ui.Center).Gap(5).PassThrough().Children(func() {
+			for i := range dots {
+				ui.Box(c).Size(6, 6).Radius(3).Background(onOff(start+i == g.index, insBlue, ui.RGBA(255, 255, 255, 0.48)))
+			}
+		})
+	}
 	for _, nav := range []struct {
 		delta int
 		icon  *ui.SVG

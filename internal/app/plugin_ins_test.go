@@ -828,3 +828,473 @@ func TestPluginInsWebSignManualCheckFallbackAndLogout(t *testing.T) {
 		t.Fatalf("logout did not delete sessionid cookie; deleted=%v", deleted)
 	}
 }
+
+func TestPluginInsWebSignIgnoresVolatileCookieChurn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	var authCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/accounts/current_user/":
+			authCalls.Add(1)
+			ck, err := r.Cookie("sessionid")
+			if err != nil || ck.Value != "9001%3Agood" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"login_required","require_login":true,"status":"fail"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user": map[string]any{
+					"pk":        "9001",
+					"username":  "ig_tester",
+					"full_name": "IG Tester",
+				},
+			})
+
+		case "/api/v1/feed/timeline/":
+			_ = json.NewEncoder(w).Encode(map[string]any{"feed_items": []any{}, "more_available": false})
+
+		case "/api/v1/discover/topical_explore/", "/api/v1/discover/web/explore_grid/":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sectional_items": []any{}, "more_available": false})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var (
+		phase         atomic.Int32
+		volatilePolls atomic.Int32
+		churnPolls    atomic.Int32
+	)
+	stubPluginWebSignHooks(t, true, true, 15*time.Millisecond, func(_ *mygo.Session, _ string) ([]mygo.Cookie, error) {
+		switch phase.Load() {
+		case 0:
+			n := volatilePolls.Add(1)
+			wd, rur := "960x720", "RVA"
+			if n%2 == 0 {
+				wd, rur = "1024x768", "EAG"
+			}
+			return []mygo.Cookie{
+				{Name: "wd", Value: wd},
+				{Name: "dpr", Value: "2"},
+				{Name: "rur", Value: rur},
+			}, nil
+		case 1:
+			n := churnPolls.Add(1)
+			wd, rur := "960x720", "RVA"
+			if n%2 == 0 {
+				wd, rur = "1024x768", "EAG"
+			}
+			return []mygo.Cookie{
+				{Name: "csrftoken", Value: "c1"},
+				{Name: "ds_user_id", Value: "9001"},
+				{Name: "sessionid", Value: "bad_1"},
+				{Name: "wd", Value: wd},
+				{Name: "dpr", Value: "2"},
+				{Name: "rur", Value: rur},
+			}, nil
+		default:
+			return []mygo.Cookie{
+				{Name: "csrftoken", Value: "c2"},
+				{Name: "ds_user_id", Value: "9001"},
+				{Name: "sessionid", Value: "9001%3Agood"},
+				{Name: "wd", Value: "1024x768"},
+				{Name: "dpr", Value: "2"},
+				{Name: "rur", Value: "EAG"},
+			}, nil
+		}
+	})
+
+	env := newPluginTestEnv(t)
+	a, tt := env.a, env.tt
+	t.Cleanup(a.pluginsClose)
+	p := installInsAppPlugin(t, a, srv.URL)
+	a.mode = p.mode()
+
+	a.pluginOpenAuth(p)
+	env.wait(t, "volatile-only cookie polls", func() bool {
+		return p.webSign.cancel != nil && volatilePolls.Load() >= 4
+	})
+	if got := authCalls.Load(); got != 0 {
+		t.Fatalf("purely volatile cookies triggered AuthStatus %d times, want 0", got)
+	}
+
+	phase.Store(1)
+	env.wait(t, "first failed AuthStatus for bad_1", func() bool {
+		return authCalls.Load() == 1 && !p.webSign.busy && p.webSign.status == "登录状态尚未就绪，请继续在页面内完成验证"
+	})
+	afterFirstFail := churnPolls.Load()
+	env.wait(t, "additional volatile churn polls with unchanged bad_1", func() bool {
+		return churnPolls.Load() >= afterFirstFail+5
+	})
+	tt.Frame()
+	if got := authCalls.Load(); got != 1 {
+		t.Fatalf("volatile wd/rur churn re-triggered AuthStatus: got %d calls, want 1", got)
+	}
+	if !p.authOpen || p.authInfo.SignedIn {
+		t.Fatalf("expected dialog still open after bad_1, authOpen=%v signedIn=%v", p.authOpen, p.authInfo.SignedIn)
+	}
+
+	phase.Store(2)
+	env.wait(t, "valid sessionid completes sign-in", func() bool {
+		return !p.authOpen && p.authInfo.SignedIn
+	})
+	if got := authCalls.Load(); got != 2 {
+		t.Fatalf("AuthStatus call count after valid sessionid = %d, want 2", got)
+	}
+	if p.authInfo.UserID != "9001" || p.authInfo.Nickname != "ig_tester" {
+		t.Fatalf("unexpected signed-in AuthInfo: %+v", p.authInfo)
+	}
+}
+
+func insTestShortcodePK(code string) string {
+	const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	var id uint64
+	for i := 0; i < len(code); i++ {
+		idx := strings.IndexByte(alpha, code[i])
+		if idx < 0 {
+			return ""
+		}
+		id = id*64 + uint64(idx)
+	}
+	return fmt.Sprintf("%d", id)
+}
+
+func TestPluginInsWebAlignedPagesAndHashtagMentionNavigation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	const (
+		homeCode  = "DC8homeGal1"
+		hashCode  = "DC8hashPht1"
+		reel1Code = "DC8reelVid1"
+		reel2Code = "DC8reelVid2"
+		caption   = "Alpine sunrise over Zermatt #photography @natgeo"
+	)
+	homePK := insTestShortcodePK(homeCode)
+	hashPK := insTestShortcodePK(hashCode)
+	reel1PK := insTestShortcodePK(reel1Code)
+	reel2PK := insTestShortcodePK(reel2Code)
+
+	homeMedia := map[string]any{
+		"pk":            homePK,
+		"code":          homeCode,
+		"media_type":    8,
+		"taken_at":      1797500000,
+		"like_count":    4210,
+		"comment_count": 88,
+		"caption":       map[string]any{"text": caption},
+		"location":      map[string]any{"name": "Zermatt"},
+		"user": map[string]any{
+			"pk":              "1001",
+			"username":        "natgeo",
+			"full_name":       "National Geographic",
+			"profile_pic_url": "https://scontent.cdninstagram.com/avatar/natgeo.jpg",
+		},
+		"image_versions2": map[string]any{
+			"candidates": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/p/home-cover.jpg", "width": 1080, "height": 1350},
+			},
+		},
+		"carousel_media": []map[string]any{
+			{
+				"media_type": 1,
+				"image_versions2": map[string]any{
+					"candidates": []map[string]any{
+						{"url": "https://scontent.cdninstagram.com/p/home-1.jpg", "width": 1080, "height": 1350},
+					},
+				},
+			},
+			{
+				"media_type": 1,
+				"image_versions2": map[string]any{
+					"candidates": []map[string]any{
+						{"url": "https://scontent.cdninstagram.com/p/home-2.jpg", "width": 1080, "height": 1350},
+					},
+				},
+			},
+		},
+	}
+
+	hashMedia := map[string]any{
+		"pk":            hashPK,
+		"code":          hashCode,
+		"media_type":    1,
+		"taken_at":      1797500050,
+		"like_count":    510,
+		"comment_count": 9,
+		"caption":       map[string]any{"text": "Hashtag search hit #photography"},
+		"user": map[string]any{
+			"pk":        "1001",
+			"username":  "natgeo",
+			"full_name": "National Geographic",
+		},
+		"image_versions2": map[string]any{
+			"candidates": []map[string]any{
+				{"url": "https://scontent.cdninstagram.com/p/hash-1.jpg", "width": 1080, "height": 1080},
+			},
+		},
+	}
+
+	makeReel := func(pk, code, capText, videoURL string) map[string]any {
+		return map[string]any{
+			"pk":             pk,
+			"code":           code,
+			"media_type":     2,
+			"taken_at":       1797500100,
+			"like_count":     9800,
+			"comment_count":  120,
+			"video_duration": 22.0,
+			"caption":        map[string]any{"text": capText},
+			"user": map[string]any{
+				"pk":        "1001",
+				"username":  "natgeo",
+				"full_name": "National Geographic",
+			},
+			"image_versions2": map[string]any{
+				"candidates": []map[string]any{
+					{"url": "https://scontent.cdninstagram.com/p/" + code + ".jpg", "width": 1080, "height": 1920},
+				},
+			},
+			"video_versions": []map[string]any{
+				{"url": videoURL, "width": 1080, "height": 1920},
+			},
+		}
+	}
+	reel1Media := makeReel(reel1PK, reel1Code, "Glacier reel one #nature", "https://ok/reel1-1080.mp4")
+	reel2Media := makeReel(reel2PK, reel2Code, "Glacier reel two #nature", "https://ok/reel2-1080.mp4")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/accounts/current_user/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user": map[string]any{
+					"pk":        "9001",
+					"username":  "ig_tester",
+					"full_name": "IG Tester",
+				},
+			})
+
+		case "/api/v1/feed/timeline/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"feed_items":     []map[string]any{{"media_or_ad": homeMedia}},
+				"more_available": false,
+			})
+
+		case "/api/v1/media/" + homePK + "/info/":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{homeMedia}})
+
+		case "/api/v1/media/" + reel1PK + "/info/":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{reel1Media}})
+
+		case "/api/v1/media/" + reel2PK + "/info/":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{reel2Media}})
+
+		case "/api/v1/media/" + homePK + "/comments/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"comments": []map[string]any{
+					{
+						"pk":                 "cm_1",
+						"text":               "Great light on the ridge",
+						"created_at_utc":     1797500200,
+						"comment_like_count": 7,
+						"user": map[string]any{
+							"pk":        "5001",
+							"username":  "alice",
+							"full_name": "Alice",
+						},
+					},
+				},
+				"has_more_comments": false,
+			})
+
+		case "/api/v1/fbsearch/web/top_serp/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"media_grid": map[string]any{
+					"sections": []map[string]any{
+						{
+							"layout_content": map[string]any{
+								"medias": []map[string]any{{"media": hashMedia}},
+							},
+						},
+					},
+					"has_more": false,
+				},
+			})
+
+		case "/api/v1/users/web_profile_info/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"user": map[string]any{
+						"id":                 "1001",
+						"username":           "natgeo",
+						"full_name":          "National Geographic",
+						"biography":          "Stories from around the globe.",
+						"profile_pic_url_hd": "https://scontent.cdninstagram.com/avatar/natgeo-hd.jpg",
+						"edge_follow":        map[string]any{"count": 165},
+						"edge_followed_by":   map[string]any{"count": 280000},
+						"edge_owner_to_timeline_media": map[string]any{
+							"count":     32000,
+							"page_info": map[string]any{"has_next_page": false, "end_cursor": ""},
+							"edges":     []any{},
+						},
+					},
+				},
+			})
+
+		case "/api/v1/feed/user/natgeo/username/", "/api/v1/feed/user/1001/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items":          []map[string]any{homeMedia, reel1Media},
+				"more_available": false,
+			})
+
+		case "/api/v1/clips/home/":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items":       []map[string]any{{"media": reel1Media}, {"media": reel2Media}},
+				"paging_info": map[string]any{"more_available": false},
+			})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	env := newPluginTestEnv(t)
+	a, tt := env.a, env.tt
+	tt.SetSize(1440, 900)
+	t.Cleanup(a.pluginsClose)
+	p := installInsAppPlugin(t, a, srv.URL)
+	if err := p.inst.ImportCookie("sessionid=9001%3Agood; csrftoken=c2; ds_user_id=9001"); err != nil {
+		t.Fatalf("ImportCookie: %v", err)
+	}
+	a.mode = p.mode()
+	a.pluginEnsureLoadedFor(p)
+
+	env.wait(t, "signed-in ins home feed", func() bool {
+		l := p.wf.lists["home\x00for_you"]
+		return p.authChecked && p.authInfo.SignedIn && !p.wf.chansBusy && p.wf.chansAuth == 2 &&
+			l != nil && l.loaded && len(l.items) == 1
+	})
+
+	for _, dockLabel := range []string{"首页", "探索", "Reels", "主页"} {
+		if _, ok := tt.Find(dockLabel); !ok {
+			t.Fatalf("left dock missing %q; texts=%q", dockLabel, tt.Texts())
+		}
+	}
+	for _, homeText := range []string{"为你推荐", "已关注", "natgeo", "查看全部 88 条评论"} {
+		if _, ok := tt.Find(homeText); !ok {
+			t.Fatalf("home feed missing %q; texts=%q", homeText, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("查看全部 88 条评论"); err != nil {
+		t.Fatalf("click 查看全部 88 条评论: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "post modal loaded", func() bool {
+		top := p.top()
+		return top != nil && (top.kind == pluginPageGallery || top.kind == pluginPagePlayer) &&
+			top.gallery != nil && top.gallery.detail != nil &&
+			top.gallery.comments != nil && top.gallery.comments.loaded
+	})
+
+	cmInput, ok := tt.Access("评论输入框")
+	if !ok || cmInput.Placeholder != "添加评论…" || cmInput.Bounds.H <= 0 {
+		t.Fatalf("post modal inline comment input = (%+v, ok=%v), want Placeholder=添加评论…", cmInput, ok)
+	}
+	if _, ok := tt.Find("发布"); !ok {
+		t.Fatalf("post modal missing 发布; texts=%q", tt.Texts())
+	}
+	captionHits := 0
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "Alpine sunrise over Zermatt") {
+			captionHits++
+		}
+	}
+	if captionHits != 1 {
+		t.Fatalf("caption occurrence count = %d, want 1 (must not duplicate); texts=%q", captionHits, tt.Texts())
+	}
+
+	if err := tt.Click("#photography"); err != nil {
+		t.Fatalf("click #photography: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "hashtag search page loaded", func() bool {
+		top := p.top()
+		return top != nil && top.kind == pluginPageSearch && top.query == "photography" &&
+			top.search != nil && top.search.loaded
+	})
+
+	a.pluginPopFor(p)
+	tt.Frame()
+	if p.top() != nil {
+		t.Fatalf("expected pop back to home feed after hashtag search, got %+v", p.top())
+	}
+
+	if err := tt.Click("查看全部 88 条评论"); err != nil {
+		t.Fatalf("reopen post modal via 查看全部 88 条评论: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "post modal reopened", func() bool {
+		top := p.top()
+		return top != nil && top.kind == pluginPageGallery && top.gallery != nil && top.gallery.detail != nil
+	})
+
+	if err := tt.Click("@natgeo"); err != nil {
+		t.Fatalf("click @natgeo: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "@natgeo creator profile page loaded", func() bool {
+		top := p.top()
+		return top != nil && top.user != nil && top.user.prof != nil &&
+			top.search != nil && top.search.loaded
+	})
+	for _, profText := range []string{"帖子", "粉丝", "关注"} {
+		if _, ok := tt.Find(profText); !ok {
+			t.Fatalf("creator profile missing %q; texts=%q", profText, tt.Texts())
+		}
+	}
+	reelsTabCount := 0
+	for _, info := range tt.AccessAll() {
+		if info.Name == "Reels" && info.Bounds.H > 0 {
+			reelsTabCount++
+		}
+	}
+	if reelsTabCount < 2 {
+		t.Fatalf("creator profile missing Reels tab alongside dock Reels (count=%d); texts=%q", reelsTabCount, tt.Texts())
+	}
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "小红书号：") {
+			t.Fatalf("Instagram creator profile must never show 小红书号：; texts=%q", tt.Texts())
+		}
+	}
+
+	a.pluginPopFor(p)
+	tt.Frame()
+	if top := p.top(); top == nil || top.kind != pluginPageGallery {
+		t.Fatalf("expected pop from creator profile back to post modal, got %+v", top)
+	}
+	for len(p.stack) > 0 {
+		a.pluginPopFor(p)
+	}
+	tt.Frame()
+
+	if err := tt.Click("Reels"); err != nil {
+		t.Fatalf("click Reels in dock: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "Reels channel loaded", func() bool {
+		l := p.wf.lists["video\x00"]
+		return p.wf.chanID == "video" && l != nil && l.loaded && len(l.items) == 2 && tt.HasText("连续播放")
+	})
+
+	if err := tt.Click("连续播放"); err != nil {
+		t.Fatalf("click 连续播放: %v; texts=%q", err, tt.Texts())
+	}
+	env.wait(t, "Reel player opened from 连续播放", func() bool {
+		top := p.top()
+		return top != nil && top.kind == pluginPagePlayer && p.player != nil && p.player.pl.vp != nil
+	})
+	if p.wf.seq == nil || len(p.wf.seq.items) != 2 || p.wf.seq.items[0].ID != "ins:"+reel1Code {
+		t.Fatalf("expected p.wf.seq populated with 2 reels, got %+v", p.wf.seq)
+	}
+}

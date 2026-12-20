@@ -2070,6 +2070,8 @@ func pluginResetWaterfallForAuth(p *pluginApp) {
 	p.wf.chansBusy = false
 	p.wf.lists = nil
 	p.wf.notes = nil
+	p.wf.insMeProf = nil
+	p.wf.insUserMediaTab = nil
 	p.wf.scrollOwner = ""
 	if !p.authInfo.SignedIn && p.wf.chanID == "me" {
 		p.wf.chanID = ""

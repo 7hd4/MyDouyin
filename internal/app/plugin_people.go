@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -66,11 +67,13 @@ func (a *app) pluginLoadUserProfile(p *pluginApp, up *pluginUserPage) {
 	}()
 }
 
-// pluginUserView is someone's page: their head, then their notes as the
-// waterfall.
 func (a *app) pluginUserView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 	if pluginIsTimeline(p) {
 		a.pluginTimelineUserView(c, p, pg)
+		return
+	}
+	if isInsPlugin(p) {
+		a.pluginInsUserView(c, p, pg)
 		return
 	}
 	up, l := pg.user, pg.search
@@ -214,8 +217,15 @@ const (
 	noteSegAt
 )
 
-// noteSegs splits text as the site marks it up: "#旅行[话题]#" a topic,
-// "[微笑R]" an emoji the plugin has a picture of, "@name" one of at.
+var (
+	insNoteHashRe = regexp.MustCompile(`#([A-Za-z0-9_\p{L}]+)`)
+	insNoteAtRe   = regexp.MustCompile(`(?:^|[^A-Za-z0-9._])@([A-Za-z0-9._]{1,30})`)
+)
+
+func insAtWordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '_'
+}
+
 func (p *pluginApp) noteSegs(text string, at []plugin.NoteUser) []noteSeg {
 	var out []noteSeg
 	words := func(s string) {
@@ -241,6 +251,54 @@ func (p *pluginApp) noteSegs(text string, at []plugin.NoteUser) []noteSeg {
 		}
 		words(s[last:])
 	}
+	insInline := func(s string) {
+		if !isInsPlugin(p) {
+			emojis(s)
+			return
+		}
+		pos := 0
+		for pos < len(s) {
+			sub := s[pos:]
+			hm := insNoteHashRe.FindStringSubmatchIndex(sub)
+			am := insNoteAtRe.FindStringSubmatchIndex(sub)
+			if am != nil && am[2] == 1 && pos > 0 && insAtWordByte(s[pos-1]) {
+				if next := insNoteAtRe.FindStringSubmatchIndex(sub[1:]); next != nil {
+					for i := range next {
+						next[i]++
+					}
+					am = next
+				} else {
+					am = nil
+				}
+			}
+			if hm == nil && am == nil {
+				emojis(sub)
+				return
+			}
+			pickAt := hm == nil || (am != nil && am[2]-1 < hm[0])
+			if pickAt {
+				atPos := am[2] - 1
+				rawHandle := sub[am[2]:am[3]]
+				handle := strings.TrimRight(rawHandle, ".")
+				if handle == "" {
+					emojis(sub[:am[3]])
+					pos += am[3]
+					continue
+				}
+				emojis(sub[:atPos])
+				out = append(out, noteSeg{
+					kind: noteSegAt,
+					text: "@" + handle,
+					user: plugin.NoteUser{ID: handle, Name: handle, Token: handle},
+				})
+				pos += am[2] + len(handle)
+			} else {
+				emojis(sub[:hm[0]])
+				out = append(out, noteSeg{kind: noteSegTopic, text: "#" + sub[hm[2]:hm[3]]})
+				pos += hm[1]
+			}
+		}
+	}
 	mentions := func(s string) {
 		for s != "" {
 			i, who := -1, plugin.NoteUser{}
@@ -253,10 +311,10 @@ func (p *pluginApp) noteSegs(text string, at []plugin.NoteUser) []noteSeg {
 				}
 			}
 			if i < 0 {
-				emojis(s)
+				insInline(s)
 				return
 			}
-			emojis(s[:i])
+			insInline(s[:i])
 			out = append(out, noteSeg{kind: noteSegAt, text: "@" + who.Name, user: who})
 			s = s[i+1+len(who.Name):]
 		}

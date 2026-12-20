@@ -57,10 +57,10 @@ Return `has_more` and `next_cursor` for pagination. To extend a section, reuse i
 
 ## Instagram (MyIns) plugin
 
-**Instagram** (plugin ID `ins`, CLI aliases `ins` / `instagram` / `ig` / `myins`) brings Instagram photos, carousels, and Reels into the waterfall layout and `short_feed` player:
+**Instagram** (plugin ID `ins`, CLI aliases `ins` / `instagram` / `ig` / `myins`) aligns its desktop layout and interactions with Instagram Web:
 
-- **Feeds and channels**: Discovery channels render photos and carousels in a masonry waterfall, while Reels uses the `short_feed` stream with seamless next-item preloading.
-- **Profiles, search, and direct links**: Search by keyword, hashtag, or `@username` to open creator profiles; paste `instagram.com/p/...`, `instagram.com/reel/...`, `instagram.com/reels/...`, `instagram.com/tv/...`, or `instagr.am/p/...` links directly into plugin search, the browser omnibox, or clipboard detection to open the post.
+- **Feeds and channels**: Left navigation provides **Home** (centered single-column feed with For You / Following tabs and inline like, bookmark save, and comment actions), **Explore** (`3:4` edge-to-edge mosaic grid with hover like and comment counts), **Reels** (`9:16` vertical video grid with continuous playback and next-item preloading), and **Profile** (personal header stats with a 3-column Posts / Saved grid when signed in).
+- **Profiles, search, and direct links**: Search by keyword, `#hashtag`, or `@username` to open creator profiles, click `#hashtags` and `@mentions` directly inside captions and comments, or paste `instagram.com/p/...`, `instagram.com/reel/...`, `instagram.com/reels/...`, `instagram.com/tv/...`, or `instagr.am/p/...` links into plugin search, the browser omnibox, or clipboard detection to open the post.
 - **Gallery, video, and interactions**: Photo and carousel posts open in the full-resolution `gallery` viewer, Reels resolve multi-bitrate video lines with automatic fallback, and signed-in sessions support comments, likes, saves, and follows.
 - **Sign-in**: Supports in-app **Web sign-in** (official Instagram web page with password, 2FA, passkeys, Facebook OAuth popups, overseas proxy routing, and automatic cookie sync) alongside **Import Cookie** (browser cURL, JSON export, or raw Cookie header with `sessionid`, `csrftoken`, and `ds_user_id`) to unlock your following timeline and personal posts, saved items, and likes.
 
