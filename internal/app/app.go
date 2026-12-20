@@ -6822,6 +6822,7 @@ func Run() error {
 			})
 		}
 		a.win.OnClose(a.onMainClose)
+		mygo.App.OnActivate(a.reopened)
 		windowChanged := func() {
 			a.captureMainWindowBounds()
 			a.saveSettings()
