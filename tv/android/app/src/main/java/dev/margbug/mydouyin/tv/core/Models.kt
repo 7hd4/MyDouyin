@@ -1314,9 +1314,12 @@ data class WebDavPatch(
     val passphrase: String? = null,
 )
 
-/** `POST /api/v1/webdav/upload` and `/restore`: the login files the folder holds, or this device took in. */
+/**
+ * `POST /api/v1/webdav/upload` and `/restore`: the login files and MyTV subscriptions (#1143) the folder holds, or this
+ * device took in.
+ */
 @Serializable
-data class WebDavResult(val logins: Int = 0)
+data class WebDavResult(val logins: Int = 0, val tvboxSubscriptions: Int = 0)
 
 @Serializable
 data class ProxyUpdate(val proxyUrl: String)

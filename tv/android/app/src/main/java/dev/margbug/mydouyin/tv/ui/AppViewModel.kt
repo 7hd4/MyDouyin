@@ -5435,13 +5435,14 @@ class AppViewModel internal constructor(
                 webdav = c.saveWebDav(patch)
                 when (action) {
                     "test" -> c.webdavTest().let { "WebDAV 连接正常" }
-                    "upload" -> "已加密上传登录账号到 WebDAV（云端共 ${c.webdavUpload().logins} 个登录文件）"
+                    "upload" -> webdavUploadedMessage(c.webdavUpload())
                     else -> {
-                        val n = c.webdavRestore().logins
+                        val res = c.webdavRestore()
                         refreshAuth()
                         loadModes()
                         invalidateAllModes()
-                        "已从 WebDAV 恢复 $n 个登录文件"
+                        if (res.tvboxSubscriptions > 0) refreshSources()
+                        webdavRestoredMessage(res)
                     }
                 }
             }.onSuccess { showToast(it) }.onFailure(::showError)

@@ -1598,7 +1598,7 @@ fun CompanionPane(vm: AppViewModel) {
                 }
             }
         }
-        SectionTitle("WebDAV 登录同步")
+        SectionTitle("WebDAV 云同步")
         WebDavSyncSection(
             vm,
             WebDavColors(text = TvColors.text, dim = TvColors.textDim, faint = TvColors.textFaint, field = TvColors.ground, accent = accent),

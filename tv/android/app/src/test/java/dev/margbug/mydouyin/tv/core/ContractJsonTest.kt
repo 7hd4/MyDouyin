@@ -360,7 +360,9 @@ class ContractJsonTest {
         // A field left null stays off the wire, so PUT leaves it as it is.
         val reencoded = CoreJson.parseToJsonElement(CoreJson.encodeToString(WebDavPatch.serializer(), patch)) as JsonObject
         assertEquals(fixtures["webdavPatch"]!!.jsonObject, reencoded)
-        assertEquals(3, fixture("webdavResult", WebDavResult.serializer()).logins)
+        val result = fixture("webdavResult", WebDavResult.serializer())
+        assertEquals(3, result.logins)
+        assertEquals(2, result.tvboxSubscriptions)
     }
 
     @Test
