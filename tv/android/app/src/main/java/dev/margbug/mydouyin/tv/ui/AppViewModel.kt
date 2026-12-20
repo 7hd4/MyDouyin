@@ -4405,6 +4405,9 @@ class AppViewModel internal constructor(
     fun clearInput() = setSearchText("")
     fun toggleKeyboard() = edit(search.toggleLayout())
 
+    /** The search box has focus, so the keys a keyboard types go into it, not to T9 (#1203). */
+    var searchFieldFocused = false
+
     private fun edit(next: SearchUi) {
         val typed = next.text != search.text
         if (!typed) {

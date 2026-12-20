@@ -35,15 +35,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +75,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -111,6 +118,88 @@ import kotlinx.coroutines.launch
 // ------------------------------------------------------------------ search
 
 private val LETTER_KEYS = ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map { it.toString() }
+
+/** What the search box says it takes, focused or not (#1203). */
+internal const val SEARCH_IME_HINT = "选中输入框按确认键，可用电视输入法打中文"
+internal const val SEARCH_IME_FOCUSED_HINT = "确认键打开输入法 · 返回键收起"
+internal const val SEARCH_BOX_LABEL = "搜索框"
+
+/**
+ * The search box. The remote keyboards below type into it, and OK on it opens the TV's own input
+ * method, for Chinese, voice or a Bluetooth keyboard (#1203). Focus alone does not raise the input
+ * method, so moving through the page never covers it, and Back closes it before leaving the page.
+ */
+@Composable
+private fun SearchImeField(vm: AppViewModel, text: String, placeholder: String) {
+    var focused by remember { mutableStateOf(false) }
+    // Typing, and so the input method, only once OK asked for it: a read-only field opens no input
+    // session on focus. Turning editable while focused opens one, which raises the input method;
+    // turning read-only again closes it. (The String BasicTextField raises it on any focus.)
+    var editing by remember { mutableStateOf(false) }
+    var raises by remember { mutableIntStateOf(0) }
+    LaunchedEffect(raises) {
+        if (raises == 0) return@LaunchedEffect
+        // After Back put the input method away, OK opens a fresh session to raise it again.
+        editing = false
+        withFrameNanos { }
+        editing = true
+    }
+    val state = rememberTextFieldState(text)
+    LaunchedEffect(text) { if (state.text.toString() != text) state.setTextAndPlaceCursorAtEnd(text) }
+    LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect { if (it != vm.search.text) vm.setSearchText(it) } }
+    DisposableEffect(Unit) { onDispose { vm.searchFieldFocused = false } }
+    fun submit() {
+        editing = false
+        vm.submitSearch(state.text.toString())
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BasicTextField(
+            state = state,
+            readOnly = !editing,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            textStyle = MaterialTheme.typography.titleMedium.copy(color = TvColors.text),
+            cursorBrush = SolidColor(LocalAccent.current),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            onKeyboardAction = { submit() },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = SEARCH_BOX_LABEL }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (!it.isFocused) editing = false
+                    vm.searchFieldFocused = it.isFocused
+                    if (it.isFocused) vm.onNonCardContentFocused()
+                }
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (e.key) {
+                        Key.DirectionCenter -> raises++
+                        // A keyboard's Enter searches what it typed; a remote sending Enter for OK opens the input method on an empty box.
+                        Key.Enter, Key.NumPadEnter -> if (state.text.isBlank()) raises++ else submit()
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                }
+                .background(if (focused) TvColors.surfaceHigh else TvColors.surface, RoundedCornerShape(10.dp))
+                .border(TvDims.focusBorder, if (focused) TvColors.focusRing else Color.Transparent, RoundedCornerShape(10.dp))
+                .padding(14.dp),
+            decorator = { field ->
+                // One height typed or not, so the keypad below never jumps.
+                Box(Modifier.height(26.dp), contentAlignment = Alignment.CenterStart) {
+                    if (state.text.isEmpty()) {
+                        Text(placeholder, style = MaterialTheme.typography.titleMedium, color = TvColors.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    field()
+                }
+            },
+        )
+        Text(
+            if (focused) SEARCH_IME_FOCUSED_HINT else SEARCH_IME_HINT,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (focused) LocalAccent.current else TvColors.textDim,
+        )
+    }
+}
 
 /** Remote keyboard (T9 pinyin initials or A–Z), candidates, and results per source. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -160,16 +249,11 @@ fun SearchPane(vm: AppViewModel) {
         }
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Column(Modifier.width(264.dp).focusRestorer(firstKeyFocus), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    s.text.ifEmpty {
-                        if (lockedInfo != null) "搜索 ${lockedInfo.label}（${if (s.layout == KeyboardLayout.T9) "按数字键选首字母" else "输入首字母或英文"}）"
-                        else if (s.layout == KeyboardLayout.T9) "按数字键选首字母" else "输入拼音首字母或英文"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (s.text.isEmpty()) TvColors.textFaint else TvColors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(10.dp)).padding(14.dp),
+                SearchImeField(
+                    vm,
+                    s.text,
+                    placeholder = if (lockedInfo != null) "搜索 ${lockedInfo.label}（${if (s.layout == KeyboardLayout.T9) "按数字键选首字母" else "输入首字母或英文"}）"
+                    else if (s.layout == KeyboardLayout.T9) "按数字键选首字母" else "输入拼音首字母或英文",
                 )
                 if (s.layout == KeyboardLayout.T9) T9Keypad(vm, s.picking, firstKeyFocus) else LetterKeypad(vm, firstKeyFocus)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
