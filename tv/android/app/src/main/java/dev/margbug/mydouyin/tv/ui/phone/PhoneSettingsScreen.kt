@@ -391,6 +391,13 @@ private fun SettingsMainList(
                     subtitle = "短剧上下滑切集或自动连播时轻震一下",
                 ) { on -> vm.episodeSwitch.updateHaptics(on) }
                 PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Subtitles,
+                    "切集显示集数提示",
+                    vm.episodeSwitch.hint,
+                    subtitle = if (vm.episodeSwitch.hint) "短剧切到下一集时在顶部提示「第 N 集」" else "已关闭 · 切集时不再弹出集数提示",
+                ) { on -> vm.episodeSwitch.updateHint(on) }
+                PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipBack, "跳过片头片尾", s.skipIntroOutro) { on -> set { it.copy(skipIntroOutro = on) } }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.Headphones, "音量均衡", s.loudnessNorm, subtitle = "平滑不同平台之间的音量差异") { on -> set { it.copy(loudnessNorm = on) } }
