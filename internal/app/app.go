@@ -457,6 +457,7 @@ type app struct {
 	winBg        string                   // the window's background color, as last set (view)
 	clearStage   bool                     // a player showed in this frame, which 清屏 leaves picture-only (view, #350)
 	buttonsHide  bool                     // the window's buttons hide until hovered, as last set (syncWindowButtons)
+	titleBarH    int                      // the window's buttons' height in DIPs, as last set (syncTitleBarHeight)
 	img          *images                  // covers and avatars
 	imgFailShown bool                     // a TikTok picture's failure was told once (imageFailed)
 	emoji        map[string]string        // Douyin's emoji by name, as [微笑], once a text asked for them (emojiSpans)

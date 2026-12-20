@@ -71,15 +71,33 @@ func (a *app) browserChromeInset(c *ui.Context) (w, h float32) {
 }
 
 // browserTopBarH is the top tab strip's height. Where the window's own
-// buttons sit at its top-right (Windows, Linux), the strip takes the title
-// bar they fill, which the window fixed at topBarHeight as it opened: the
-// strip grows to their height, so tabs, its buttons and theirs share one
-// center line and theirs end where the strip does (#1159).
+// buttons sit at its top-right (Windows, Linux), the strip is never lower
+// than the title bar they fill, so tabs, its buttons and theirs share one
+// center line and theirs end where the strip does (#1159);
+// syncTitleBarHeight brings that bar down to the strip's 42.
 func browserTopBarH(c *ui.Context) float32 {
 	if bar := c.TitleBar(); bar.Right > 0 && bar.Height > browserTopBarHeight {
 		return bar.Height
 	}
 	return browserTopBarHeight
+}
+
+// syncTitleBarHeight fits the window's own buttons (Windows, Linux) to the
+// bar they sit in: the top tab strip while tabs run along the top, as low as
+// on macOS, and the top bar otherwise. The window takes DIPs, which zoom
+// scales the view's units by.
+func (a *app) syncTitleBarHeight(zoom float32) {
+	h := topBarHeight
+	if a.browser.on && a.browserLayout() == browserTabsTop {
+		h = int(browserTopBarHeight*zoom + 0.5)
+	}
+	if a.titleBarH == h {
+		return
+	}
+	a.titleBarH = h
+	if a.win != nil {
+		a.win.SetTitleBarHeight(h)
+	}
 }
 
 func (a *app) browserAbsorbsWindowCaption(c *ui.Context) bool {

@@ -397,10 +397,12 @@ func (a *app) view(c *ui.Context) {
 		a.winBg = pal.bgHex
 		a.win.SetBackgroundColor(pal.bgHex)
 	}
-	c.SetZoom(a.fitZoom())
+	zoom := a.fitZoom()
+	c.SetZoom(zoom)
 	a.syncMinSize(c)
 	a.clearStage = false
 	defer a.syncWindowButtons()
+	defer a.syncTitleBarHeight(zoom)
 	defer a.refreshTrayMenu()
 	var p *page
 	if a.isShortVideo() && len(a.pages) > 0 {
