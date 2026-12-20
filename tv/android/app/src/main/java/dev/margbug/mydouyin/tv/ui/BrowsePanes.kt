@@ -201,17 +201,16 @@ private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
     val key = vm.feedKey(vm.mode, tab.id)
     var filtersExpanded by rememberSaveable(key) { mutableStateOf(false) }
     val state = vm.feeds[key] ?: return StatusMessage("加载中…")
-    when (val load = state.load) {
-        Load.Loading -> StatusMessage("加载中…")
-        is Load.Failed -> ErrorPane(vm, load.error) { vm.reloadFeed() }
-        is Load.Ready -> {
-            val page = load.value
-            val asGrid = tab.kind == ChannelKind.GRID || tab.kind == ChannelKind.SHORT_FEED || tab.kind == ChannelKind.LIVE ||
-                page.shelves.isEmpty()
-            if (asGrid) {
-                GridFeed(vm, key, tab, page, state, filtersExpanded) { filtersExpanded = !filtersExpanded }
-            } else ShelvesFeed(vm, key, tab.id, page)
-        }
+    val load = state.load
+    // A grid reloading for a new filter keeps its filter rows in place, so the pill picked keeps focus (#1162).
+    val page = load.valueOrNull ?: state.previous.takeIf { load is Load.Loading }
+    val gridKind = tab.kind == ChannelKind.GRID || tab.kind == ChannelKind.SHORT_FEED || tab.kind == ChannelKind.LIVE
+    when {
+        page != null && (gridKind || page.shelves.isEmpty()) ->
+            GridFeed(vm, key, tab, page, state, filtersExpanded, loading = load !is Load.Ready) { filtersExpanded = !filtersExpanded }
+        load is Load.Ready -> ShelvesFeed(vm, key, tab.id, load.value)
+        load is Load.Failed -> ErrorPane(vm, load.error) { vm.reloadFeed() }
+        else -> StatusMessage("加载中…")
     }
 }
 
@@ -443,7 +442,7 @@ internal fun GridFilters(
 @Composable
 private fun GridFeed(
     vm: AppViewModel, key: String, tab: ChannelTab, page: FeedPage, state: FeedState,
-    filtersExpanded: Boolean, toggleFilters: () -> Unit,
+    filtersExpanded: Boolean, loading: Boolean, toggleFilters: () -> Unit,
 ) {
     val items = page.items.ifEmpty { page.shelves.flatMap { it.items } }
     val isTv = LocalIsTv.current
@@ -473,6 +472,10 @@ private fun GridFeed(
                 color = TvColors.textDim,
                 modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
             )
+        }
+        if (loading) {
+            StatusMessage("加载中…")
+            return@Column
         }
         // A page left with less than a row once live rooms and 图文 are dropped fetches the next
         // at once: a TV loads more only as focus nears the end, which one card never asks for (#377).

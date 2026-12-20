@@ -195,6 +195,8 @@ data class FeedState(
     /** A first page is being re-fetched behind the one on screen. */
     val refreshing: Boolean = false,
     val hongguoThemes: FilterGroup? = null,
+    /** The page a new filter replaces: its filter rows stay up, focus and all, while the next loads (#1162). */
+    val previous: FeedPage? = null,
 )
 
 data class CommentsState(
@@ -2237,7 +2239,11 @@ class AppViewModel internal constructor(
             val first = settings.douyinPickTabs.firstOrNull { it.pickId !in settings.hiddenDouyinPickTabs }
             if (first == null || first.value.isEmpty()) requested - "tab" else requested + ("tab" to first.value)
         } else requested
-        val pending = FeedState(Load.Loading, filter, hongguoThemes = feeds[key]?.hongguoThemes)
+        val shown = feeds[key]
+        val pending = FeedState(
+            Load.Loading, filter, hongguoThemes = shown?.hongguoThemes,
+            previous = shown?.load?.valueOrNull ?: shown?.previous,
+        )
         if (feeds[key] == pending) return
         feeds[key] = pending
         viewModelScope.launch {
