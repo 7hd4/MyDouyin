@@ -3828,7 +3828,18 @@ func (a *app) escape() {
 				return
 			}
 		}
+		before := 0
+		if a.bili != nil {
+			before = len(a.bili.stack)
+		}
 		a.biliPop()
+		after := 0
+		if a.bili != nil {
+			after = len(a.bili.stack)
+		}
+		if after == before {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.mode == modeYouTube {
@@ -3853,7 +3864,18 @@ func (a *app) escape() {
 				return
 			}
 		}
+		before := 0
+		if a.yt != nil {
+			before = len(a.yt.stack)
+		}
 		a.ytPop()
+		after := 0
+		if a.yt != nil {
+			after = len(a.yt.stack)
+		}
+		if after == before {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.mode == modeRenren {
@@ -3878,11 +3900,33 @@ func (a *app) escape() {
 		return
 	}
 	if a.mode == modeTVBox {
+		before := 0
+		if a.tv != nil {
+			before = len(a.tv.stack)
+		}
 		a.tvEscape()
+		after := 0
+		if a.tv != nil {
+			after = len(a.tv.stack)
+		}
+		if after == before {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.mode == modeFanqie {
+		before := 0
+		if a.fq != nil {
+			before = len(a.fq.stack)
+		}
 		a.fqEscape()
+		after := 0
+		if a.fq != nil {
+			after = len(a.fq.stack)
+		}
+		if after == before {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.mode == modeLive {
@@ -3890,11 +3934,33 @@ func (a *app) escape() {
 		return
 	}
 	if a.mode == modeXimalaya {
+		before := 0
+		if a.xm != nil {
+			before = len(a.xm.stack)
+		}
 		a.xmEscape()
+		after := 0
+		if a.xm != nil {
+			after = len(a.xm.stack)
+		}
+		if after == before {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.mode.isPlugin() {
+		before := 0
+		if p := a.activePlugin(); p != nil {
+			before = len(p.stack)
+		}
 		a.pluginEscape()
+		after := 0
+		if p := a.activePlugin(); p != nil {
+			after = len(p.stack)
+		}
+		if after == before {
+			a.refreshAtEscapeRoot()
+		}
 		return
 	}
 	if a.barMoreOpen || a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen {
@@ -4845,7 +4911,9 @@ func (a *app) back() {
 		a.dms = nil
 	}
 	for _, s := range a.cur().list {
-		a.release(s)
+		if !a.refreshSnapshotReferenced(a.cur(), s) {
+			a.release(s)
+		}
 	}
 	a.pages[len(a.pages)-1] = nil
 	a.pages = a.pages[:len(a.pages)-1]
