@@ -782,8 +782,8 @@ internal fun nextPlaybackAfterEnd(
 }
 
 /**
- * On a phone a single short video starts over at its end instead of moving on (iOS: shorts loop like
- * the apps they come from); dramas, series with a next card and live rooms keep advancing.
+ * With 自动连播 off, a single short video on a phone starts over at its end instead of moving on (iOS: shorts
+ * loop like the apps they come from); dramas, series with a next card and live rooms keep advancing.
  */
 internal fun loopsOnPhone(session: PlaySession): Boolean =
     !session.isLive && session.episodes.size <= 1 && session.source != Mode.HONGGUO && session.playableNextCard() == null
@@ -3438,9 +3438,9 @@ class AppViewModel internal constructor(
         if (sleepTimer.onMediaEnded()) return
         val s = playback.session ?: return
         val inShortFeed = inShortFeed
-        // On a phone a single short video loops, as the apps it comes from (iOS); a drama binges on, except
-        // in the embedded feed, where every page loops and the next drama is a swipe away (iOS `playbackEnded`).
-        if (touchRouting && inShortFeed && (loopsOnPhone(s) || (inEmbeddedFeed && !s.isLive))) {
+        // With 自动连播 off, a phone short loops, as the apps it comes from (iOS), and so does every page of the
+        // embedded feed, the next drama a swipe away (iOS `playbackEnded`). With it on, the feed moves on (#1144).
+        if (touchRouting && inShortFeed && !settings.autoplayNext && (loopsOnPhone(s) || (inEmbeddedFeed && !s.isLive))) {
             playback.player?.let {
                 it.repeatMode = Player.REPEAT_MODE_ONE
                 it.seekTo(0)
@@ -3449,7 +3449,13 @@ class AppViewModel internal constructor(
             return
         }
         if (touchRouting && inShortFeed && s.source == Mode.HONGGUO && !settings.autoplayNext) return
-        when (val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = settings.autoplayNext)) {
+        val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = settings.autoplayNext)
+        // The embedded feed plays a drama's episodes on, then goes on to its next card as a swipe would.
+        if (inShortFeed && inEmbeddedFeed && action !is EndOfPlaybackAction.Episode) {
+            stepQueue(+1)
+            return
+        }
+        when (action) {
             EndOfPlaybackAction.None -> Unit
             is EndOfPlaybackAction.Episode -> playEpisode(action.index)
             is EndOfPlaybackAction.NextCard -> advanceToNextCard(s, action.card, inShortFeed, action.seasonTransition)
