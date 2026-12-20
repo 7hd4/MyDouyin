@@ -8,13 +8,13 @@ import (
 )
 
 const (
-	browserTopBarHeight       float32 = 42
-	browserSideBarWidth       float32 = 220
-	browserMaxClosedTabs      int     = 20
-	browserEdgePeekZone       float32 = 14
-	browserEdgePeekLinger             = 260 * time.Millisecond
-	browserHoverPreviewDelay          = 350 * time.Millisecond
-	browserBgTickInterval             = 250 * time.Millisecond
+	browserTopBarHeight      float32 = 42
+	browserSideBarWidth      float32 = 220
+	browserMaxClosedTabs     int     = 20
+	browserEdgePeekZone      float32 = 14
+	browserEdgePeekLinger            = 260 * time.Millisecond
+	browserHoverPreviewDelay         = 350 * time.Millisecond
+	browserBgTickInterval            = 250 * time.Millisecond
 )
 
 type browserGroupColorPreset struct {
@@ -150,10 +150,10 @@ type shortTabSession struct {
 
 // browserTab represents a single browser-like tab in desktop Browser Mode.
 type browserTab struct {
-	id          uint64
-	kind        browserTabKind
-	mode        appMode
-	pluginID    string
+	id           uint64
+	kind         browserTabKind
+	mode         appMode
+	pluginID     string
 	pinned       bool
 	muted        bool
 	volumeScale  float64
@@ -184,12 +184,13 @@ type browserTab struct {
 // false, the application runs in classic single-surface mode with zero
 // behavioral change.
 type browserWorkspace struct {
-	on             bool
-	layout         browserTabLayout
-	sideCollapsed  bool
-	restoreSession bool
-	autoPip        bool
-	sleepMinutes   int
+	on              bool
+	layout          browserTabLayout
+	sideCollapsed   bool
+	restoreSession  bool
+	autoPip         bool
+	sleepMinutes    int
+	dyDirectPreview bool // right-click preview for supported Douyin cards in Browser Mode
 
 	topPeek    bool
 	topPeekAt  time.Time

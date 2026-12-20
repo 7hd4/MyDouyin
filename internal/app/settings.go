@@ -249,6 +249,7 @@ type settings struct {
 	BrowserRestoreSession *bool               `json:"browserRestoreSession,omitempty"`
 	BrowserAutoPip        bool                `json:"browserAutoPip,omitempty"`
 	BrowserSleepMinutes   int                 `json:"browserSleepMinutes,omitempty"`
+	BrowserDirectPreview  bool                `json:"browserDirectPreview,omitempty"`
 	BrowserSavedTabs      []browserSavedTab   `json:"browserSavedTabs,omitempty"`
 	BrowserSavedGroups    []browserSavedGroup `json:"browserSavedGroups,omitempty"`
 	BrowserSavedActive    int                 `json:"browserSavedActive,omitempty"`
@@ -478,6 +479,7 @@ func (s settings) equal(other settings) bool {
 		eqBoolPtr(s.BrowserRestoreSession, other.BrowserRestoreSession, true) &&
 		s.BrowserAutoPip == other.BrowserAutoPip &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
+		s.BrowserDirectPreview == other.BrowserDirectPreview &&
 		slices.Equal(s.BrowserSavedTabs, other.BrowserSavedTabs) &&
 		slices.Equal(s.BrowserSavedGroups, other.BrowserSavedGroups) &&
 		s.BrowserSavedActive == other.BrowserSavedActive &&
@@ -751,6 +753,7 @@ func (a *app) loadSettings(file string) {
 	a.browser.restoreSession = s.BrowserRestoreSession == nil || *s.BrowserRestoreSession
 	a.browser.autoPip = s.BrowserAutoPip
 	a.browser.sleepMinutes = normalizeBrowserSleepMinutes(s.BrowserSleepMinutes)
+	a.browser.dyDirectPreview = s.BrowserDirectPreview
 	a.browserClearPendingRestore()
 	reg := a.initPluginRegistryForSettingsFile(file, s.ProxyURL)
 	a.orbit.theme = s.Theme
@@ -1262,24 +1265,24 @@ func (a *app) current() settings {
 		BiliSponsorServer: strings.TrimSpace(a.sponsor.server),
 		BiliSponsorPolicy: cloneSponsorPolicy(a.sponsor.policy),
 
-		FQFontSize:           onOff(fqFont == fqDefaultFontSize, 0, fqFont),
-		FQCommentScale:       onOff(normalizeFQCommentScale(a.fqCommentScalePct) == 100, 0, normalizeFQCommentScale(a.fqCommentScalePct)),
-		FQLineHeight:         onOff(fqLine == fqDefaultLineHeightPct, 0, fqLine),
-		FQPageWidth:          onOff(fqWidth == fqDefaultPageWidth, 0, fqWidth),
-		FQPaperTheme:         onOff(fqTheme == fqDefaultPaperTheme, "", fqTheme),
-		FQReaderFont:         a.fqReaderFont,
-		FQPageAnimation:      a.fqPageAnimation,
-		FQPageMode:           onOff(fqMode == fqDefaultPageMode, "", fqMode),
-		FQSpineStyle:         onOff(fqSpineStyle == fqDefaultSpineStyle, "", fqSpineStyle),
-		FQTapTurn:            onOff(fqTapTurn == fqDefaultTapTurn, "", fqTapTurn),
-		FQCommentsLayout:     onOff(fqCommentsLayout == fqDefaultCommentsLayout, "", fqCommentsLayout),
-		FQParaBubbles:        fqParaBubbles,
-		FQCacheLimitMB:       fqCachePtr,
-		FQRecordHistory:      fqRecHist,
-		FQSidecarURL:         strings.TrimSpace(a.fqSidecarURL),
-		FQSidecarAllowRemote: a.fqSidecarAllowRemote,
-		FQSidecarChapterPath: strings.TrimSpace(a.fqSidecarChapterPath),
-		FQTTS:                a.exportFQTTSSettings(),
+		FQFontSize:            onOff(fqFont == fqDefaultFontSize, 0, fqFont),
+		FQCommentScale:        onOff(normalizeFQCommentScale(a.fqCommentScalePct) == 100, 0, normalizeFQCommentScale(a.fqCommentScalePct)),
+		FQLineHeight:          onOff(fqLine == fqDefaultLineHeightPct, 0, fqLine),
+		FQPageWidth:           onOff(fqWidth == fqDefaultPageWidth, 0, fqWidth),
+		FQPaperTheme:          onOff(fqTheme == fqDefaultPaperTheme, "", fqTheme),
+		FQReaderFont:          a.fqReaderFont,
+		FQPageAnimation:       a.fqPageAnimation,
+		FQPageMode:            onOff(fqMode == fqDefaultPageMode, "", fqMode),
+		FQSpineStyle:          onOff(fqSpineStyle == fqDefaultSpineStyle, "", fqSpineStyle),
+		FQTapTurn:             onOff(fqTapTurn == fqDefaultTapTurn, "", fqTapTurn),
+		FQCommentsLayout:      onOff(fqCommentsLayout == fqDefaultCommentsLayout, "", fqCommentsLayout),
+		FQParaBubbles:         fqParaBubbles,
+		FQCacheLimitMB:        fqCachePtr,
+		FQRecordHistory:       fqRecHist,
+		FQSidecarURL:          strings.TrimSpace(a.fqSidecarURL),
+		FQSidecarAllowRemote:  a.fqSidecarAllowRemote,
+		FQSidecarChapterPath:  strings.TrimSpace(a.fqSidecarChapterPath),
+		FQTTS:                 a.exportFQTTSSettings(),
 		PluginMarketURLs:      slices.Clone(a.pluginMarketURLs),
 		PluginAutoUpdate:      a.pluginAutoUpdate,
 		BrowserMode:           a.browser.on,
@@ -1288,6 +1291,7 @@ func (a *app) current() settings {
 		BrowserRestoreSession: onOff(a.browser.restoreSession, (*bool)(nil), new(false)),
 		BrowserAutoPip:        a.browser.autoPip,
 		BrowserSleepMinutes:   normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
+		BrowserDirectPreview:  a.browser.dyDirectPreview,
 		BrowserSavedTabs:      browserSavedTabs,
 		BrowserSavedGroups:    browserSavedGroups,
 		BrowserSavedActive:    browserSavedActive,
