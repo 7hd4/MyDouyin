@@ -804,6 +804,7 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			watch.fqSourceFilter = hgFavSourceAll
 		}
 		cache.favs, cache.favGroups = hgSplitTrack(hgFilterFavoritesBySource(allFavs, h.trackSourceFilter))
+		cache.favGroups[0] = hgOrderTrackUnwatchedFirst(cache.favGroups[0])
 		seen := hgMergedHistory(h)
 		for i, e := range seen {
 			seen[i].drama = h.updates.byID[e.SeriesID].Drama
