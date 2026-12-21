@@ -513,7 +513,11 @@ type app struct {
 	dms             *dms   // the direct messages open beside the page, or nil
 	hiddenDMs       hiddenDMs
 	fetchDMs        func() ([]dy.Chat, error)
+	markDMRead      func(dy.Chat) error
 	dmFetching      bool
+	dmReadBusy      int
+	dmReadGen       int
+	dmReadSent      map[string]dmReadTrack
 	dmPrefs         dmNotificationSettings
 	dmWatch         *dmWatch
 	dmHistory       map[string]dmSnapshot // by Douyin sec_uid
@@ -1135,6 +1139,7 @@ func (a *app) closeChat(d *dms) {
 func (a *app) openChat(d *dms, i int) {
 	d.jump = ""
 	a.readDMs(d.chats[i].ID)
+	a.syncChatRead(d.chats[i], true)
 	a.saveDMDraft(d)
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
 	d.open = i
@@ -1325,7 +1330,7 @@ func (a *app) playShare(d *dms, s dy.Share) {
 }
 
 // openDMs shows the direct messages, in the place of the comments and the
-// notifications. Reading clears local badges only, never server read receipts.
+// notifications. Opening a conversation syncs its read state with Douyin.
 func (a *app) openDMs() {
 	a.openDMTarget("")
 }

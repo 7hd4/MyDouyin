@@ -7063,7 +7063,7 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 
 // dmPanel is the inbox beside the page: the chats, each its peer and last
 // message, and a chat's messages once one is clicked, the user's on the
-// right. Opening a conversation sends no read receipt.
+// right. Opening a conversation syncs its read state with Douyin.
 func (a *app) dmPanel(c *ui.Context, d *dms) {
 	if d.account == "" && a.me.ID != "" {
 		d.account = a.me.ID // the profile arrived after the inbox opened
@@ -7073,9 +7073,10 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 		a.dms = nil
 		return
 	}
-	if a.dmWatch != nil && a.dmWatch.total > 0 {
-		if id := a.readingDM(); id != "" {
-			a.readDMs(id)
+	if id := a.readingDM(); id != "" {
+		a.readDMs(id)
+		if d.open >= 0 && d.open < len(d.chats) && d.chats[d.open].ID == id {
+			a.syncChatRead(d.chats[d.open], false)
 		}
 	}
 	hidden := a.hiddenDMs[d.account]
@@ -7195,7 +7196,6 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 					a.restoreDMs(d.account)
 				}
 			}
-			ui.Text(c, tl("查看私信不会标为已读")).FontSize(11).TextColor(pal.faint).Margin(6, 16, 12, 16)
 		} else {
 			a.dmReplyInput(c, d, open)
 		}
