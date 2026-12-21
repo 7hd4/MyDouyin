@@ -91,6 +91,7 @@ type Core struct {
 
 	diagMu       sync.RWMutex
 	diagSnapshot DiagnosticsSnapshot
+	diagEvents   []DiagEvent
 }
 
 // keepSessions is how many play sessions keep their streams: the one

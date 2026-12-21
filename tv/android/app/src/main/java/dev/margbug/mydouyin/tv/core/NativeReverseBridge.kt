@@ -18,6 +18,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -25,6 +26,7 @@ import androidx.annotation.RequiresApi
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -470,7 +472,7 @@ class NativeReverseBridge internal constructor(
             webView = null
             pageUrl = key
             pageReady = CompletableDeferred(Unit)
-        } else if (verifiedLogin != null && WebLoginSite.DOUYIN.allowsNavigation(url)) {
+        } else if (verifiedLogin != null && !localLogin && WebLoginSite.DOUYIN.allowsNavigation(url)) {
             discardDouyinLogin()
         }
         val view = webView ?: try {
@@ -481,6 +483,13 @@ class NativeReverseBridge internal constructor(
                     installCallback(v)
                 }
                 v.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                        if (!request.isForMainFrame && shouldBlockHiddenLiveMedia(pageUrl, request.url?.toString())) {
+                            return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
                     override fun onPageStarted(view: WebView, startedUrl: String?, favicon: Bitmap?) {
                         // A WAF challenge or redirect navigating the page invalidates any in-flight
                         // evaluateJavascript promise; fail it immediately instead of waiting out the
@@ -716,6 +725,20 @@ internal fun seedWebCookies(manager: CookieManager, url: String, seeds: List<See
     }
     if (wrote) manager.flush()
     return changedLogin
+}
+
+/**
+ * Blocks live media stream downloads (`pull-*` hosts and FLV/HLS segments) inside the hidden
+ * reverse-bridge WebView when signing on `live.douyin.com`, mirroring desktop `livePageRules` (#864).
+ */
+internal fun shouldBlockHiddenLiveMedia(pageUrl: String?, requestUrl: String?): Boolean {
+    val pageHost = pageUrl?.removePrefix("blank:")?.toHttpUrlOrNull()?.host?.lowercase() ?: return false
+    if (pageHost != "live.douyin.com") return false
+    val parsed = requestUrl?.toHttpUrlOrNull() ?: return false
+    val host = parsed.host.lowercase()
+    if (host.startsWith("pull-")) return true
+    val path = parsed.encodedPath.lowercase()
+    return path.endsWith(".flv") || path.endsWith(".m3u8") || path.endsWith(".ts") || path.endsWith(".m4s")
 }
 
 /**

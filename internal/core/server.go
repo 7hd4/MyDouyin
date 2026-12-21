@@ -53,6 +53,7 @@ func (c *Core) routes() http.Handler {
 	}
 	mode := func(pattern string, fn endpoint) { h(pattern, c.usingModes(fn)) }
 	h("GET /api/v1/health", c.health)
+	h("GET /api/v1/diagnostics/events", c.getDiagnosticsEvents)
 	h("POST /api/v1/diagnostics/snapshot", c.putDiagnosticsSnapshot)
 	h("GET /api/v1/update", c.checkUpdate)
 	h("GET /api/v1/update/download", c.downloadStatus)
@@ -191,6 +192,7 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 			// The message is the core's own answer: never the request's body.
 			if r.Method != http.MethodGet {
 				log.Printf("core: %s %s -> %d %s: %s", r.Method, r.URL.Path, e.Status, e.Code, e.Message)
+				c.recordDiag(diagActionForPath(r.Method, r.URL.Path), e.Status, e.Code, e.Message)
 			}
 			writeError(w, e)
 			return
@@ -1127,8 +1129,14 @@ func (c *Core) qrPoll(r *http.Request) (any, error) {
 		return nil, err
 	}
 	p, err := a.QRPoll(r.Context(), r.URL.Query().Get("sessionId"))
-	if err == nil && p.Status == QRConfirmed {
-		c.env.events.Emit(EvAuthUpdated, map[string]any{"mode": m, "signedIn": true, "account": p.Account})
+	if err == nil {
+		if p.Status == QRConfirmed {
+			c.env.events.Emit(EvAuthUpdated, map[string]any{"mode": m, "signedIn": true, "account": p.Account})
+		} else if p.Status == QRFailed || p.Status == QRExpired {
+			summary := string(m) + ": " + p.Message
+			log.Printf("core: qr_fetch %s -> %s: %s", m, p.Status, sanitizeDiagText(p.Message))
+			c.recordDiag("qr_fetch", http.StatusOK, string(p.Status), summary)
+		}
 	}
 	return p, err
 }
