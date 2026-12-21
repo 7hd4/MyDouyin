@@ -525,6 +525,7 @@ type app struct {
 	dmHistory       map[string]dmSnapshot // by Douyin sec_uid
 	dmLaunch        string
 	dmNotify        func(mygo.NotificationOptions)
+	onDMRedraw      func() // optional test hook called before a.redraw on DM updates
 	trayDMCount     int
 	trayDMEnglish   bool
 
@@ -4313,6 +4314,18 @@ func (a *app) post(fn func()) {
 	})
 }
 
+// postQuiet runs fn on the main thread without invalidating any window, so
+// background polls whose state did not visibly change do not force a redraw.
+func (a *app) postQuiet(fn func()) {
+	if a.win == nil {
+		if a.posted != nil {
+			a.posted <- fn
+		}
+		return
+	}
+	mygo.RunOnMain(fn)
+}
+
 // more fetches the next page of p's list.
 func (a *app) more(p *page) {
 	if p.from != nil {
@@ -6800,6 +6813,7 @@ func (a *app) shutdownBeforeDestroy() {
 	a.ttWeb.destroy()
 	a.ytWeb.destroy()
 	a.destroyGuestLiveSigner()
+	cctvH5E.close()
 	if a.overseas.bridge != nil {
 		a.overseas.bridge.close()
 	}

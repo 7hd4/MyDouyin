@@ -606,10 +606,11 @@ type pluginApp struct {
 	root  pluginRootKind
 	stack []*pluginPage
 
-	wf   pluginWaterfall
-	feed pluginFeed
-	tl   pluginTimeline
-	ui   pluginUIScale
+	wf            pluginWaterfall
+	feed          pluginFeed
+	tl            pluginTimeline
+	ui            pluginUIScale
+	noteSegsCache noteSegCache
 
 	homeSections  []plugin.FeedSection
 	homeSecIndex  map[string]int
