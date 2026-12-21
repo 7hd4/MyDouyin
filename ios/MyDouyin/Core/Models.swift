@@ -684,6 +684,7 @@ struct PlaySessionData: Hashable, Sendable {
     let skipOutroSec: Int
     let qualities: [PlayOptionItem]
     let audioQualities: [PlayOptionItem]
+    var audioTracks: [PlayOptionItem] = []
     let routes: [PlayOptionItem]
     let episodes: [EpisodeItem]
     let currentEpisodeIndex: Int

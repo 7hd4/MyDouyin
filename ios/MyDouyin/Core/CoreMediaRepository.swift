@@ -24,7 +24,7 @@ protocol AsyncMediaRepository: Sendable {
     func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData]
     func hotKeywords(for mode: ModeID) async throws -> [String]
     func history(limit: Int) async throws -> [MediaCard]
-    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, keepLive: Bool) async throws -> PlaySessionData
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData
     func tvboxSources() async throws -> [TvboxSourceItem]
     func liveGroups() async throws -> [LiveGroupItem]
     func diskList(sourceId: String, path: String) async throws -> [DiskEntryItem]
@@ -260,12 +260,13 @@ final class CoreMediaRepository: AsyncMediaRepository {
         episodeId: String = "",
         quality: String = "",
         audioQuality: String = "",
+        audioTrack: String = "",
         keepLive: Bool = false
     ) async throws -> PlaySessionData {
         let wire = wireCard(card)
         let request = CorePlayRequest(
             source: wire.source, id: card.id, routeId: routeId, episodeIndex: episodeIndex,
-            episodeId: episodeId, quality: quality, audioQuality: audioQuality, extra: card.extra,
+            episodeId: episodeId, quality: quality, audioQuality: audioQuality, audioTrack: audioTrack, extra: card.extra,
             keepLive: keepLive ? true : nil
         )
         return playSession(try await client.play(request: request))
@@ -768,6 +769,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             skipOutroSec: wire.skipOutroSec,
             qualities: options(wire.qualities),
             audioQualities: options(wire.audioQualities),
+            audioTracks: options(wire.audioTracks),
             routes: wire.routes.map { PlayOptionItem(id: $0.id, label: $0.name, active: $0.active) },
             episodes: wire.episodes.map { episode in
                 EpisodeItem(

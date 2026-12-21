@@ -56,6 +56,7 @@ struct ModeID: RawRepresentable, Hashable, Sendable, Codable, WireDefaultable, E
     var isAudioMode: Bool { content == .audio }
     var isComicMode: Bool { content == .comic }
     var supportsComicSources: Bool { capabilities.contains(.comicSources) }
+    var supportsPluginSettings: Bool { capabilities.contains(.settings) }
     var isWaterfallLayout: Bool { layout == .waterfall }
     /// Whether works are creators' uploads (short video, video and note communities) rather than
     /// productions with a cast.

@@ -527,13 +527,17 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         Section(rawValue: section)?.headerTitle
     }
 
+    private var configurablePluginModes: [ModeID] {
+        (ModeRegistry.shared.installedPlugins ?? []).filter(\.supportsPluginSettings)
+    }
+
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         guard let sec = Section(rawValue: section) else { return 0 }
         switch sec {
         case .companion: return 1 + BackupFile.allCases.count
         case .appearance: return AppearanceRow.allCases.count
         case .playback: return PlaybackRow.allCases.count
-        case .platforms: return PlatformRow.allCases.count
+        case .platforms: return PlatformRow.allCases.count + configurablePluginModes.count
         case .about: return AboutRow.allCases.count
         }
     }
@@ -745,39 +749,53 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             }
 
         case .platforms:
-            guard let row = PlatformRow(rawValue: indexPath.row) else { return UITableViewCell() }
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: SettingsValueCell.reuseId,
                 for: indexPath
             ) as! SettingsValueCell
-            switch row {
-            case .visibilityAndGroups:
-                cell.configure(
-                    symbol: "square.grid.2x2",
-                    badgeColor: SettingsPalette.cobalt,
-                    title: "平台显隐与分组",
-                    value: visibleModesCountText(),
-                    showsDisclosure: true,
-                    tabularValue: true
-                )
-            case .accountsAndProxy:
-                cell.configure(
-                    symbol: "person.crop.circle",
-                    badgeColor: SettingsPalette.emerald,
-                    title: "平台账号与代理",
-                    value: signedInCountText(),
-                    showsDisclosure: true,
-                    tabularValue: true
-                )
-            case .pluginMarket:
-                cell.configure(
-                    symbol: "puzzlepiece.extension",
-                    badgeColor: SettingsPalette.cobalt,
-                    title: "插件市场",
-                    value: ModeRegistry.shared.installedPlugins.map { "\($0.count) 已安装" },
-                    showsDisclosure: true,
-                    tabularValue: true
-                )
+            if let row = PlatformRow(rawValue: indexPath.row) {
+                switch row {
+                case .visibilityAndGroups:
+                    cell.configure(
+                        symbol: "square.grid.2x2",
+                        badgeColor: SettingsPalette.cobalt,
+                        title: "平台显隐与分组",
+                        value: visibleModesCountText(),
+                        showsDisclosure: true,
+                        tabularValue: true
+                    )
+                case .accountsAndProxy:
+                    cell.configure(
+                        symbol: "person.crop.circle",
+                        badgeColor: SettingsPalette.emerald,
+                        title: "平台账号与代理",
+                        value: signedInCountText(),
+                        showsDisclosure: true,
+                        tabularValue: true
+                    )
+                case .pluginMarket:
+                    cell.configure(
+                        symbol: "puzzlepiece.extension",
+                        badgeColor: SettingsPalette.cobalt,
+                        title: "插件市场",
+                        value: ModeRegistry.shared.installedPlugins.map { "\($0.count) 已安装" },
+                        showsDisclosure: true,
+                        tabularValue: true
+                    )
+                }
+            } else {
+                let pluginIdx = indexPath.row - PlatformRow.allCases.count
+                let plugins = configurablePluginModes
+                if plugins.indices.contains(pluginIdx) {
+                    let mode = plugins[pluginIdx]
+                    cell.configure(
+                        symbol: "slider.horizontal.3",
+                        badgeColor: Theme.accent(for: mode),
+                        title: "\(mode.label) 设置",
+                        value: store.modeStatuses[mode]?.statusLabel,
+                        showsDisclosure: true
+                    )
+                }
             }
             return cell
 
@@ -884,15 +902,23 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             }
 
         case .platforms:
-            guard let row = PlatformRow(rawValue: indexPath.row) else { return }
-            switch row {
-            case .visibilityAndGroups:
-                let vc = PlatformManagementViewController(store: store)
-                navigationController?.pushViewController(vc, animated: true)
-            case .accountsAndProxy:
-                router.openAccounts(highlighting: nil, from: self)
-            case .pluginMarket:
-                navigationController?.pushViewController(PluginMarketViewController(store: store, router: router), animated: true)
+            if let row = PlatformRow(rawValue: indexPath.row) {
+                switch row {
+                case .visibilityAndGroups:
+                    let vc = PlatformManagementViewController(store: store)
+                    navigationController?.pushViewController(vc, animated: true)
+                case .accountsAndProxy:
+                    router.openAccounts(highlighting: nil, from: self)
+                case .pluginMarket:
+                    navigationController?.pushViewController(PluginMarketViewController(store: store, router: router), animated: true)
+                }
+            } else {
+                let pluginIdx = indexPath.row - PlatformRow.allCases.count
+                let plugins = configurablePluginModes
+                if plugins.indices.contains(pluginIdx) {
+                    let vc = PluginSettingsViewController(store: store, mode: plugins[pluginIdx])
+                    navigationController?.pushViewController(vc, animated: true)
+                }
             }
 
         case .about:

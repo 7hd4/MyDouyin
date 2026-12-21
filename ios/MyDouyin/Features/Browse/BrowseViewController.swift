@@ -200,6 +200,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         case noLiveRooms
         /// A comic plugin with `.comicSources` has no cards yet: prompt to open 漫源管理.
         case noComicSources(String)
+        /// A plugin with `.settings` has no cards yet: prompt to open 插件设置.
+        case noPluginSettings(String)
         case failed(message: String, action: CoreErrorAction)
     }
 
@@ -449,6 +451,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             self,
             selector: #selector(handleComicSourcesDidChange),
             name: .myDouyinComicSourcesDidChange,
+            object: store
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handlePluginSettingsDidChange),
+            name: .myDouyinPluginSettingsDidChange,
             object: store
         )
     }
@@ -752,6 +760,10 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                 browseQuickActionButton.isHidden = false
                 browseQuickActionButton.configure(symbolName: "puzzlepiece.extension", title: "漫源管理")
                 browseQuickActionButton.accessibilityLabel = "漫源管理"
+            } else if store.activeMode.supportsPluginSettings {
+                browseQuickActionButton.isHidden = false
+                browseQuickActionButton.configure(symbolName: "gearshape.fill", title: nil)
+                browseQuickActionButton.accessibilityLabel = "插件设置"
             } else {
                 browseQuickActionButton.isHidden = true
             }
@@ -1804,6 +1816,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                         : "还没有可用的漫画源\n点击下方「漫源管理」订阅 Venera 源仓库或导入 .js 漫源"
                     empty = .noComicSources(text)
                 }
+            } else if mode.supportsPluginSettings {
+                if !activeFilters.isEmpty {
+                    empty = .empty("当前筛选条件下暂无内容")
+                } else {
+                    empty = .noPluginSettings("尚未配置「\(mode.label)」或暂无内容\n点击下方「插件设置」配置服务器地址与连接信息")
+                }
             } else {
                 empty = .empty("这里还没有内容")
             }
@@ -2176,8 +2194,36 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         default:
             if store.activeMode.capabilities.contains(.comicSources) {
                 router.openComicSources(mode: store.activeMode, from: self)
+            } else if store.activeMode.supportsPluginSettings {
+                presentPluginSettings(for: store.activeMode)
             }
         }
+    }
+
+    private func presentPluginSettings(for mode: ModeID) {
+        let vc = PluginSettingsViewController(store: store, mode: mode) { [weak self] in
+            self?.reloadPluginSettingsMode(mode)
+        }
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: true)
+    }
+
+    private func reloadPluginSettingsMode(_ mode: ModeID?) {
+        let target = mode ?? store.activeMode
+        for key in feedStates.keys where mode == nil || key.mode == target {
+            feedTasks.removeValue(forKey: key)?.cancel()
+            feedStates[key] = nil
+        }
+        lastFiltersByChannel = lastFiltersByChannel.filter { mode != nil && $0.key.mode != target }
+        guard mode == nil || store.activeMode == target else { return }
+        selectedFilter.removeAll()
+        filtersExpanded = Self.defaultFiltersExpanded(mode: store.activeMode, channelId: activeChannel?.id)
+        loadChannels(for: store.activeMode)
+        if let key = currentFeedKey {
+            loadFeed(key, reset: true)
+        }
+        reloadFeedContent(scrollToTop: false)
     }
 
     private func toggleHongguoLayout() {
@@ -2470,6 +2516,11 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         reloadFeedContent(scrollToTop: false)
     }
 
+    @objc private func handlePluginSettingsDidChange(_ note: Notification) {
+        let mode = note.userInfo?["mode"] as? ModeID
+        reloadPluginSettingsMode(mode)
+    }
+
     private static func isHongguoTrack(_ key: FeedKey) -> Bool {
         key.mode == .hongguo && key.channelId == "track"
     }
@@ -2652,6 +2703,8 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                     self.presentAddLiveRoom()
                 case .noComicSources:
                     self.router.openComicSources(mode: self.store.activeMode, from: self)
+                case .noPluginSettings:
+                    self.presentPluginSettings(for: self.store.activeMode)
                 default:
                     self.performStatusAction(action)
                 }
@@ -4046,6 +4099,8 @@ private final class BrowseStatusView: UIView {
             )
         case .noComicSources(let text):
             (spinning, message, actionTitle) = (false, text, "漫源管理")
+        case .noPluginSettings(let text):
+            (spinning, message, actionTitle) = (false, text, "插件设置")
         case .failed(let text, let failureAction):
             (spinning, message, action) = (false, text, failureAction)
             switch failureAction {

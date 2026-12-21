@@ -775,6 +775,34 @@ func (a *app) pluginSearchList(c *ui.Context) {
 	})
 }
 
+func (a *app) pluginSettingsEmptyState(c *ui.Context, p *pluginApp, key string) {
+	if p == nil || !p.hasCap(plugin.CapSettings) {
+		return
+	}
+	if _, ok := p.inst.(plugin.Configurable); !ok {
+		return
+	}
+	ui.Column(c.Key(key)).Padding(32, 24).Gap(12).Radius(14).AlignItems(ui.Center).
+		Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
+		ui.Box(c).Size(46, 46).Radius(23).Center().Background(pal.accent.Alpha(0.14)).Children(func() {
+			ui.Icon(c, iconSettings).Size(22, 22).TextColor(pal.accent)
+		})
+		ui.Text(c, tl("请先完成插件配置")).FontSize(16).FontWeight(700).TextColor(pal.strong)
+		ui.Text(c, tl("当前暂无可浏览内容，打开插件设置填写服务器地址或偏好后即可加载。")).
+			FontSize(12.5).LineHeight(1.5).TextColor(pal.muted).TextAlign(ui.Center).MaxWidth(420)
+		btn := ui.ButtonBase(c.Key(key + "-open")).Height(36).PaddingX(18).Gap(6).Radius(9).
+			AlignItems(ui.Center).FocusRing(false).Label(tl("打开插件设置"))
+		btn.Background(onOff(btn.Hovered(), pal.accent.Alpha(0.88), pal.accent))
+		btn.Children(func() {
+			ui.Icon(c, iconSettings).Size(14, 14).TextColor(white)
+			ui.Text(c, tl("打开插件设置")).FontSize(13).FontWeight(600).TextColor(white).SingleLine()
+		})
+		if btn.Clicked() {
+			a.pluginOpenSettings(p)
+		}
+	})
+}
+
 func (a *app) pluginPill(c *ui.Context, key, label string, active bool) bool {
 	btn := ui.ButtonBase(c.Key(key)).Height(28).PaddingX(12).Radius(14).Center().FocusRing(false).Label(tl(label))
 	bg, tc := pal.pillBg, pal.muted
@@ -944,17 +972,53 @@ func (a *app) pluginPosterCardWithAspect(
 					ui.Text(c, tl(kindLbl)).FontSize(10.5).FontWeight(600).TextColor(white).SingleLine()
 				})
 			}
-			if s := strings.TrimSpace(card.Score); s != "" && s != "0" && s != "0.0" {
-				ui.Row(c).Absolute().Top(8).Right(8).Height(20).PaddingX(6).Radius(5).
-					AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.68)).Children(func() {
-					rawText(c, s).FontSize(11).FontWeight(700).TextColor(ui.Hex("#ffd166")).SingleLine()
+			scoreStr := strings.TrimSpace(card.Score)
+			hasScore := scoreStr != "" && scoreStr != "0" && scoreStr != "0.0"
+			if hasScore || card.Watched {
+				ui.Row(c).Absolute().Top(8).Right(8).Gap(4).AlignItems(ui.Center).Children(func() {
+					if card.Watched {
+						ui.Row(c.Key(key+":watched")).Height(20).PaddingX(6).Radius(5).
+							AlignItems(ui.Center).Background(ui.Hex("#10B981").Alpha(0.88)).Children(func() {
+							ui.Text(c, tl("已看")).FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
+						})
+					}
+					if hasScore {
+						ui.Row(c).Height(20).PaddingX(6).Radius(5).
+							AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.68)).Children(func() {
+							rawText(c, scoreStr).FontSize(11).FontWeight(700).TextColor(ui.Hex("#ffd166")).SingleLine()
+						})
+					}
 				})
 			}
+			progFrac := float32(0)
+			if card.ProgressPercent > 0 {
+				progFrac = float32(card.ProgressPercent / 100)
+			} else if card.PositionSec > 0 && card.DurationSec > 0 {
+				progFrac = float32(card.PositionSec / card.DurationSec)
+			}
+			if progFrac < 0 {
+				progFrac = 0
+			} else if progFrac > 1 {
+				progFrac = 1
+			}
+			hasProgress := progFrac > 0 && progFrac < 1
 			remark := pluginFirstNonEmpty(badgeOverride, card.Remarks)
 			if remark != "" {
-				ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(16, 8, 7, 8).
+				remBottom := onOff(hasProgress, float32(4), 0)
+				ui.Row(c).Absolute().Left(0).Right(0).Bottom(remBottom).Padding(16, 8, 7, 8).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.78), 180).AlignItems(ui.End).Children(func() {
 					rawText(c, remark).FontSize(11).FontWeight(600).TextColor(white).SingleLine().Shrink(1).MinWidth(0)
+				})
+			}
+			if hasProgress {
+				accent := pal.accent
+				frac := progFrac
+				ui.Box(c.Key(key+":progress")).Absolute().Left(0).Right(0).Bottom(0).Height(4).PassThrough().Draw(func(painter *ui.Painter, rect ui.Rect) {
+					painter.Fill(rect, ui.RGBA(0, 0, 0, 0.45), 0)
+					fillW := rect.W * frac
+					if fillW > 0 {
+						painter.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: fillW, H: rect.H}, accent, 0)
+					}
 				})
 			}
 		})
@@ -1027,6 +1091,11 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 
 		if !p.manifest.HomePreload {
 			a.pluginErrorBanner(c, prefix+":home", p.homeErr, func() { a.pluginLoadHomeFor(p, false) })
+			if p.homeErr != "" && len(p.homeSections) == 0 && p.hasCap(plugin.CapSettings) {
+				if _, ok := p.inst.(plugin.Configurable); ok {
+					a.pluginSettingsEmptyState(c, p, prefix+"-home-err-settings")
+				}
+			}
 		}
 
 		if (p.homeLoading || p.hasCap(plugin.CapWebLogin) && p.authLoading) && len(p.homeSections) == 0 {
@@ -1043,6 +1112,12 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 			if p.hasCap(plugin.CapComicSources) {
 				a.pluginComicEmptyState(c, p)
 				return
+			}
+			if p.hasCap(plugin.CapSettings) {
+				if _, ok := p.inst.(plugin.Configurable); ok {
+					a.pluginSettingsEmptyState(c, p, prefix+"-home-empty-settings")
+					return
+				}
 			}
 			ui.Text(c, tl(onOff(reader, "书架还是空的，去搜索框找一本书", "暂无推荐内容"))).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			if !p.manifest.HomePreload || !p.homeHasMore {
@@ -1194,11 +1269,30 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 	}
 	inset, cols, cardW := a.pluginPosterLayout(c)
 	prefix := "pl-" + p.id
+	dynChs := p.dynamicCatalogChannels()
+	activeCh, hasDynCh := p.activeCatalogChannel()
 	fgs := p.catalogFilterGroups()
+	hasFilterBar := len(dynChs) > 0 || len(fgs) > 0
 
 	renderFilters := func(barPrefix string, floating bool) ui.Element {
 		bar := pluginStickyBarContainer(c, barPrefix+"-cat-filters", floating, 14, 16, 10, 12)
 		bar.Children(func() {
+			if len(dynChs) > 0 {
+				ui.Row(c.Key(barPrefix+"-cat-channels")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+					ui.Text(c, tl("媒体库")).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
+					for _, ch := range dynChs {
+						chItem := ch
+						lbl := pluginFirstNonEmpty(chItem.Title, chItem.ID)
+						selected := hasDynCh && activeCh.ID == chItem.ID
+						if a.pluginRawPill(c, fmt.Sprintf("%s-ch:%s", barPrefix, chItem.ID), lbl, selected) && !selected {
+							p.activeCatalogCh = chItem.ID
+							p.resetCatalogFiltersForChannel(chItem)
+							pluginResetScrollAndSticky(&p.catalog.scroll, &p.catalog.sticky)
+							a.pluginLoadCatalogFor(p, false)
+						}
+					}
+				})
+			}
 			for _, fg := range fgs {
 				group := fg
 				curVal := p.catFilters[group.Key]
@@ -1221,12 +1315,12 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 	p.catalog.sticky.applyPendingReset(&p.catalog.scroll)
 	a.registerBackToTopScroll(&p.catalog.scroll)
 	showSticky, hideInFlow := false, false
-	if len(fgs) > 0 {
+	if hasFilterBar {
 		showSticky, hideInFlow = p.catalog.sticky.update(p.catalog.scroll.Y)
 	}
 	ui.Scroll(c.Key(prefix+"-catalog-scroll")).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(16).
 		TrackScroll(&p.catalog.scroll).Children(func() {
-		if len(fgs) > 0 {
+		if hasFilterBar {
 			if hideInFlow {
 				ui.Box(c.Key(prefix + "-cat-filters-spacer")).Height(p.catalog.sticky.headerH)
 			} else {
@@ -1235,8 +1329,13 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 		}
 
 		a.pluginErrorBanner(c, prefix+":catalog", p.catalog.err, func() { a.pluginLoadCatalogFor(p, false) })
+		if p.catalog.err != "" && len(p.catalog.items) == 0 && p.hasCap(plugin.CapSettings) {
+			if _, ok := p.inst.(plugin.Configurable); ok {
+				a.pluginSettingsEmptyState(c, p, prefix+"-cat-err-settings")
+			}
+		}
 
-		if p.catalog.loading && len(p.catalog.items) == 0 {
+		if (p.catalog.loading || p.dynChannelsLoading) && len(p.catalog.items) == 0 {
 			loadMsg := onOff(p.hasCap(plugin.CapComic), "正在加载漫画分类…", onOff(p.hasCap(plugin.CapReader), "正在加载分类内容…", onOff(isRadioPlugin(p), "正在检索电台库…", "正在检索影视库…")))
 			ui.Text(c, tl(loadMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
@@ -1245,6 +1344,12 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 			if p.hasCap(plugin.CapComicSources) {
 				if mgr := pluginComicManager(p); mgr == nil || len(mgr.EnabledSources()) == 0 {
 					a.pluginComicEmptyState(c, p)
+					return
+				}
+			}
+			if p.hasCap(plugin.CapSettings) {
+				if _, ok := p.inst.(plugin.Configurable); ok {
+					a.pluginSettingsEmptyState(c, p, prefix+"-cat-empty-settings")
 					return
 				}
 			}

@@ -890,6 +890,85 @@ final class CoreContractTests: XCTestCase {
         _ = try await store.setCollectedRemotely(false, card: hgTestCard("s1", "风起 第一季"))
         await fulfillment(of: [exp], timeout: 1.0)
     }
+
+    func testPluginSettingsAndAudioTracksContractDecode() throws {
+        let settings = try decode(CorePluginSettings.self, "pluginSettings")
+        XCTAssertEqual(settings.title, "Emby 服务器设置")
+        XCTAssertEqual(settings.status, "已连接 · Home Emby (alice)")
+        XCTAssertEqual(settings.statusTone, "ok")
+        XCTAssertEqual(settings.sections.count, 1)
+        let fields = settings.sections[0].fields
+        XCTAssertEqual(fields.map(\.kind), ["text", "password", "toggle", "select", "button", "list"])
+        let password = try XCTUnwrap(fields.first(where: { $0.kind == "password" }))
+        XCTAssertEqual(password.value, "", "password field must never expose saved secret")
+        XCTAssertTrue(password.hasSecret)
+        XCTAssertEqual(password.badge, "已保存")
+        let select = try XCTUnwrap(fields.first(where: { $0.kind == "select" }))
+        XCTAssertEqual(select.options.map(\.value), ["auto", "20m"])
+        let list = try XCTUnwrap(fields.first(where: { $0.kind == "list" }))
+        XCTAssertEqual(list.items.first?.id, "srv-1")
+        XCTAssertEqual(list.items.first?.hasToggle, true)
+        XCTAssertEqual(list.items.first?.removable, true)
+
+        let actionReq = try decode(CorePluginSettingActionRequest.self, "pluginSettingActionRequest")
+        XCTAssertEqual(actionReq.actionId, "save_server")
+        XCTAssertEqual(actionReq.payload["server_url"], "http://192.168.1.50:8096")
+        XCTAssertEqual(actionReq.payload["username"], "alice")
+
+        let actionRes = try decode(CorePluginSettingActionResult.self, "pluginSettingActionResult")
+        XCTAssertEqual(actionRes.message, "已连接并保存服务器")
+        XCTAssertTrue(actionRes.reload)
+        XCTAssertEqual(actionRes.schema?.statusTone, "ok")
+
+        let playReq = try decode(CorePlayRequest.self, "playRequest")
+        XCTAssertEqual(playReq.audioTrack, "ja.3")
+
+        let playWire = try decode(CorePlaySession.self, "playSession")
+        XCTAssertEqual(playWire.audioTracks.map(\.id), ["ja.3", "en.4"])
+        XCTAssertEqual(playWire.audioTracks.map(\.active), [true, false])
+        let repository = CoreMediaRepository(client: try makeClient())
+        let mapped = repository.playSession(playWire)
+        XCTAssertEqual(mapped.audioTracks.map(\.id), ["ja.3", "en.4"])
+        XCTAssertEqual(mapped.audioTracks.map(\.label), ["日本語（原声）", "English"])
+    }
+
+    func testClientPluginSettingsActionAndAudioTrackRoutes() async throws {
+        let client = try makeClient()
+        let emby = ModeID(rawValue: "emby")
+
+        MockURLProtocol.respond(200, try fixtureData("pluginSettings"))
+        let schema = try await client.pluginSettings(mode: emby)
+        XCTAssertEqual(schema.title, "Emby 服务器设置")
+        let getReq = try XCTUnwrap(MockURLProtocol.last)
+        XCTAssertEqual(getReq.request.httpMethod, "GET")
+        XCTAssertEqual(getReq.request.url?.path(), "/api/v1/modes/emby/settings")
+
+        MockURLProtocol.respond(200, try fixtureData("pluginSettingActionResult"))
+        let result = try await client.pluginSettingAction(
+            mode: emby,
+            actionId: "save_server",
+            payload: ["server_url": "http://192.168.1.50:8096", "username": "alice"]
+        )
+        XCTAssertTrue(result.reload)
+        XCTAssertEqual(result.message, "已连接并保存服务器")
+        let postReq = try XCTUnwrap(MockURLProtocol.last)
+        XCTAssertEqual(postReq.request.httpMethod, "POST")
+        XCTAssertEqual(postReq.request.url?.path(), "/api/v1/modes/emby/settings/action")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: postReq.body) as? [String: Any])
+        XCTAssertEqual(body["actionId"] as? String, "save_server")
+        let payload = try XCTUnwrap(body["payload"] as? [String: String])
+        XCTAssertEqual(payload["server_url"], "http://192.168.1.50:8096")
+        XCTAssertEqual(payload["username"], "alice")
+
+        MockURLProtocol.respond(200, try fixtureData("playSession"))
+        let repo = CoreMediaRepository(client: client)
+        let card = repo.card(try decode(CoreMediaCard.self, "mediaCard"))
+        let session = try await repo.play(card, audioTrack: "en.4")
+        XCTAssertEqual(session.audioTracks.count, 2)
+        let playCaptured = try XCTUnwrap(MockURLProtocol.last)
+        let playBody = try XCTUnwrap(JSONSerialization.jsonObject(with: playCaptured.body) as? [String: Any])
+        XCTAssertEqual(playBody["audioTrack"] as? String, "en.4")
+    }
 }
 
 /// Answers every request with the canned reply and records what was sent.

@@ -96,7 +96,7 @@ fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
     val channelFocus = if (tvDiscovery) remember { FocusRequester() } else null
     val themeFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize()) {
-        if ((searchable || vm.supportsComicSources(vm.mode)) && !LocalCompactTouch.current) {
+        if ((searchable || vm.supportsComicSources(vm.mode) || vm.modeSupportsPluginSettings(vm.mode)) && !LocalCompactTouch.current) {
             ModeSearchBar(vm, info, tab, channelFocus)
         }
         if (discovery?.hongguoThemes != null && channelFocus != null) {
@@ -181,12 +181,22 @@ internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab, ch
                 onFocus = { if (it) vm.onNonCardContentFocused() },
             )
         }
-        PillButton(
-            text = modeSearchButtonLabel(info),
-            onClick = { vm.openModeSearch() },
-            leading = Glyph.Search,
-            onFocus = { if (it) vm.onNonCardContentFocused() },
-        )
+        if (vm.modeSupportsPluginSettings(vm.mode)) {
+            PillButton(
+                text = "插件设置",
+                onClick = { vm.openPluginSettings(vm.mode) },
+                modifier = Modifier.padding(end = 8.dp),
+                onFocus = { if (it) vm.onNonCardContentFocused() },
+            )
+        }
+        if (modeSupportsSearch(vm.mode, info)) {
+            PillButton(
+                text = modeSearchButtonLabel(info),
+                onClick = { vm.openModeSearch() },
+                leading = Glyph.Search,
+                onFocus = { if (it) vm.onNonCardContentFocused() },
+            )
+        }
     }
 }
 
@@ -314,6 +324,12 @@ private fun ShelvesFeed(
                     "还没有可用的漫画内容，请先添加 Venera 漫源仓库或 .js 漫源",
                     actionLabel = "漫源管理",
                     onAction = { vm.openComicSources() },
+                )
+            } else if (vm.modeSupportsPluginSettings(vm.mode)) {
+                StatusMessage(
+                    "还没有可用内容，请先在插件设置中完成配置",
+                    actionLabel = "插件设置",
+                    onAction = { vm.openPluginSettings(vm.mode) },
                 )
             } else {
                 StatusMessage("这里还没有内容")
@@ -560,6 +576,14 @@ private fun GridFeed(
                     "还没有可用的漫画内容，请先添加 Venera 漫源仓库或 .js 漫源",
                     actionLabel = "漫源管理",
                     onAction = { vm.openComicSources() },
+                )
+                return@Column
+            }
+            if (vm.modeSupportsPluginSettings(mode)) {
+                StatusMessage(
+                    "还没有可用内容，请先在插件设置中完成配置",
+                    actionLabel = "插件设置",
+                    onAction = { vm.openPluginSettings(mode) },
                 )
                 return@Column
             }

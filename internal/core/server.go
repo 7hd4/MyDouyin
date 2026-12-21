@@ -62,6 +62,8 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/modes", c.listModes)
 	mux.HandleFunc("GET /api/v1/modes/{mode}/icon", c.modeIcon)
 	mode("POST /api/v1/modes/{mode}/ai_search", c.modeAISearch)
+	mode("GET /api/v1/modes/{mode}/settings", c.modePluginSettings)
+	mode("POST /api/v1/modes/{mode}/settings/action", c.modePluginSettingAction)
 	mode("GET /api/v1/plugins", c.listPlugins)
 	h("POST /api/v1/plugins", c.installPlugin)
 	h("GET /api/v1/plugins/market", c.listPluginMarket)
