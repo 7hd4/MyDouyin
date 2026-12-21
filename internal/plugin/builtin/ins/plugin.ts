@@ -1167,6 +1167,15 @@ async function loadTimelineMedias(
   if (page > 1 && !cursor) return { medias: [], hasMore: false };
 
   const refreshCursorKey = cursorKey(0) + ":refresh";
+  const paginationSourceKey = cursorKey(0) + ":pgsrc";
+  const savePaginationSource = (payload: any) => {
+    const src = trimStr(
+      payload?.pagination_source ??
+      payload?.xdt_api__v1__feed__timeline__connection?.pagination_source ??
+      payload?.data?.xdt_api__v1__feed__timeline__connection?.pagination_source,
+    );
+    if (src) kvSet(paginationSourceKey, src);
+  };
   const savePage1Cursors = (next: { cursor: string; hasMore: boolean }, hasMedias: boolean) => {
     if (next.cursor) kvSet(cursorKey(2), next.cursor);
     if (hasMedias && next.hasMore && next.cursor) {
@@ -1176,30 +1185,37 @@ async function loadTimelineMedias(
     }
   };
 
-  const timelineVars = (afterCursor: string | null) => ({
-    after: afterCursor,
-    before: null,
-    first: 12,
-    last: null,
-    variant,
-    data: {
+  const timelineVars = (afterCursor: string | null) => {
+    const dataObj: Record<string, string> = {
       device_id: getCookie("ig_did") || "",
       is_async_ads_double_request: "0",
       is_async_ads_in_headload_enabled: "0",
       is_async_ads_rti: "0",
       rti_delivery_backend: "0",
-    },
-    __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisLegalReportEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider: false,
-    __relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider: false,
-  });
+    };
+    if (afterCursor) {
+      const pgSrc = kvGet(paginationSourceKey);
+      if (pgSrc) dataObj.pagination_source = pgSrc;
+    }
+    return {
+      after: afterCursor,
+      before: null,
+      first: 12,
+      last: null,
+      variant,
+      data: dataObj,
+      __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisLegalReportEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider: false,
+      __relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider: false,
+    };
+  };
 
   if (isRefresh) {
     kvSet(K_SSR_HOME_CONN, null);
@@ -1215,6 +1231,7 @@ async function loadTimelineMedias(
           "PolarisFeedRootPaginationCachedQuery_subscribe",
           timelineVars(savedRefresh),
         );
+        savePaginationSource(data);
         const medias = extractMediasFromPayload(data);
         const next = nextCursorOf(data);
         if (medias.length > 0) {
@@ -1235,6 +1252,7 @@ async function loadTimelineMedias(
       try {
         const conn = JSON.parse(ssrRaw);
         if (conn && typeof conn === "object") {
+          savePaginationSource(conn);
           const medias = extractMediasFromPayload(conn);
           const next = nextCursorOf(conn);
           if (medias.length > 0) {
@@ -1260,6 +1278,7 @@ async function loadTimelineMedias(
       ? "PolarisFeedRootPaginationCachedQuery_subscribe"
       : "PolarisFeedTimelineRootV2Query";
     const data = await igRelayQuery(docId, friendly, timelineVars(cursor || null));
+    savePaginationSource(data);
     const medias = extractMediasFromPayload(data);
     const next = nextCursorOf(data);
     if (page === 1) {
@@ -1304,6 +1323,7 @@ async function loadTimelineMedias(
       }
       const conn = extractNamedSSRData(boot.html, "xdt_api__v1__feed__timeline__connection");
       if (conn) {
+        savePaginationSource(conn);
         const medias = extractMediasFromPayload(conn);
         const next = nextCursorOf(conn);
         if (medias.length > 0) {
@@ -3014,8 +3034,11 @@ function clearRefreshCursors(): void {
     "ins_explore_rec_refresh_cursor",
     "ins_reels_refresh_cursor",
     "ins_home_foryou_cursor:0:refresh",
+    "ins_home_foryou_cursor:0:pgsrc",
     "ins_home_following_cursor:0:refresh",
+    "ins_home_following_cursor:0:pgsrc",
     "ins_following_cursor:0:refresh",
+    "ins_following_cursor:0:pgsrc",
     "ins_dead_ep:topical_explore",
     "ins_dead_ep:explore_grid",
     "ins_dead_ep:feed_timeline_rest",

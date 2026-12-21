@@ -2889,12 +2889,62 @@ func TestInsPluginForYouPersonalizedExploreStoryAndFallbacks(t *testing.T) {
 				_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><script>["LSD",[],{"token":"lsd_live"}],["DTSGInitialData",[],{"token":"dtsg_live"}]</script></body></html>`))
 
 			case r.Method == http.MethodPost && r.URL.Path == "/graphql/query":
-				if err := r.ParseForm(); err == nil && r.PostForm.Get("doc_id") == "29449724954648667" {
-					mu.Lock()
-					profileHits++
-					mu.Unlock()
-					http.NotFound(w, r)
-					return
+				if err := r.ParseForm(); err == nil {
+					docID := r.PostForm.Get("doc_id")
+					if docID == "29449724954648667" {
+						mu.Lock()
+						profileHits++
+						mu.Unlock()
+						http.NotFound(w, r)
+						return
+					}
+					if docID == "41037008622611514" {
+						var vars map[string]any
+						_ = json.Unmarshal([]byte(r.PostForm.Get("variables")), &vars)
+						dataObj, _ := vars["data"].(map[string]any)
+						afterStr := asStr(vars["after"])
+						if asStr(dataObj["pagination_source"]) != "feed_recs" {
+							writeRelayJSON(w, map[string]any{
+								"data": map[string]any{
+									"xdt_api__v1__feed__timeline__connection": map[string]any{
+										"pagination_source": nil,
+										"edges":             []any{},
+										"page_info":         map[string]any{"has_next_page": false, "end_cursor": nil},
+									},
+								},
+							})
+							return
+						}
+						if afterStr == "home_cur_2" {
+							writeRelayJSON(w, map[string]any{
+								"data": map[string]any{
+									"xdt_api__v1__feed__timeline__connection": map[string]any{
+										"pagination_source": "feed_recs",
+										"edges": []map[string]any{
+											{"node": map[string]any{"explore_story": map[string]any{"media": makePost("DC9homeRef1", "dr_mhangwa_", "Home refresh 1")}}},
+											{"node": map[string]any{"explore_story": map[string]any{"media": makePost("DC9homeRef2", "aneh.oppa", "Home refresh 2")}}},
+										},
+										"page_info": map[string]any{"has_next_page": true, "end_cursor": "home_cur_3"},
+									},
+								},
+							})
+							return
+						}
+						if afterStr == "home_cur_3" {
+							writeRelayJSON(w, map[string]any{
+								"data": map[string]any{
+									"xdt_api__v1__feed__timeline__connection": map[string]any{
+										"pagination_source": "feed_recs",
+										"edges": []map[string]any{
+											{"node": map[string]any{"explore_story": map[string]any{"media": makePost("DC9homeP2A1", "k.j_037", "Home page 2")}}},
+										},
+										"page_info": map[string]any{"has_next_page": false, "end_cursor": ""},
+									},
+								},
+							})
+							return
+						}
+					}
 				}
 				writeRelayJSON(w, map[string]any{
 					"data": map[string]any{
@@ -3002,6 +3052,22 @@ func TestInsPluginForYouPersonalizedExploreStoryAndFallbacks(t *testing.T) {
 		}
 		if len(home1.Cards) != 2 || home1.Cards[0].AuthorID != "andrewrafaelkim" || home1.Cards[1].AuthorID != "joelroac" {
 			t.Fatalf("home page 1 = %+v, want [andrewrafaelkim joelroac] (ignoring legacy homeEmpty)", home1.Cards)
+		}
+
+		homeRef, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "home", Filters: map[string]string{"feed": "for_you", "refresh": "1"}, Page: 1})
+		if err != nil {
+			t.Fatalf("home refresh: %v", err)
+		}
+		if len(homeRef.Cards) != 2 || homeRef.Cards[0].AuthorID != "dr_mhangwa_" || homeRef.Cards[1].AuthorID != "aneh.oppa" {
+			t.Fatalf("home refresh = %+v, want fresh batch [dr_mhangwa_ aneh.oppa] using pagination_source", homeRef.Cards)
+		}
+
+		homeP2, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "home", Filters: map[string]string{"feed": "for_you"}, Page: 2})
+		if err != nil {
+			t.Fatalf("home page 2: %v", err)
+		}
+		if len(homeP2.Cards) != 1 || homeP2.Cards[0].AuthorID != "k.j_037" {
+			t.Fatalf("home page 2 = %+v, want [k.j_037]", homeP2.Cards)
 		}
 
 		exp1, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "explore", Filters: map[string]string{"category": "recommend"}, Page: 1})
