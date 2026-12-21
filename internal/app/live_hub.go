@@ -1455,11 +1455,7 @@ func (a *app) liveAddCustomGroup(name string) {
 		r := []rune(name)
 		name = string(r[:12])
 	}
-	cur := l.follows.CustomGroups()
-	if !slices.Contains(cur, name) {
-		cur = append(cur, name)
-		_ = l.follows.SetCustomGroups(cur)
-	}
+	_ = l.follows.AddGroup(name)
 	l.groupFilter = name
 }
 
@@ -1470,27 +1466,12 @@ func (a *app) liveRenameGroup(oldName, newName string) {
 	if oldName == "" || oldName == "全部" || newName == "" || newName == "全部" || oldName == newName || l.follows == nil {
 		return
 	}
-	cur := l.follows.CustomGroups()
-	replaced := false
-	for i, g := range cur {
-		if g == oldName {
-			cur[i] = newName
-			replaced = true
-		}
-	}
-	if !replaced {
-		cur = append(cur, newName)
-	}
-	_ = l.follows.SetCustomGroups(cur)
-	for _, ch := range l.follows.List() {
-		if ch.Group == oldName {
-			_, _, _ = l.follows.Update(ch.ID, func(c *livepkg.Channel) {
-				c.Group = newName
-			})
-		}
-	}
+	_ = l.follows.RenameGroup(oldName, newName)
 	if l.groupFilter == oldName {
 		l.groupFilter = newName
+	}
+	if l.inputGroup == oldName {
+		l.inputGroup = newName
 	}
 }
 
@@ -1500,18 +1481,27 @@ func (a *app) liveDeleteGroup(groupName string) {
 	if groupName == "" || groupName == "全部" || l.follows == nil {
 		return
 	}
-	cur := slices.DeleteFunc(l.follows.CustomGroups(), func(g string) bool { return g == groupName })
-	_ = l.follows.SetCustomGroups(cur)
-	for _, ch := range l.follows.List() {
-		if ch.Group == groupName {
-			_, _, _ = l.follows.Update(ch.ID, func(c *livepkg.Channel) {
-				c.Group = "综合"
-			})
-		}
-	}
+	_ = l.follows.DeleteGroup(groupName)
 	if l.groupFilter == groupName {
 		l.groupFilter = "全部"
 	}
+	if l.inputGroup == groupName {
+		l.inputGroup = liveAutoGroupValue
+	}
+	if l.renamingGroup == groupName {
+		l.renamingGroup = ""
+	}
+}
+
+func (a *app) liveRestoreDefaultGroups() {
+	l := a.ensureLive()
+	if l.follows == nil {
+		return
+	}
+	if err := l.follows.RestoreDefaultGroups(); err != nil {
+		return
+	}
+	a.toast = "已恢复默认分组"
 }
 
 var liveBackupFilters = []mygo.FileFilter{{Name: "MyLive 直播订阅备份", Extensions: []string{"json"}}}
@@ -1811,12 +1801,9 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				return
 			}
 
-			// Compact single-row Group pills + custom group add/rename/delete
+			// Compact single-row Group pills + group add/rename/delete/restore
 			groups := l.follows.Groups()
-			customSet := map[string]bool{}
-			for _, cg := range l.follows.CustomGroups() {
-				customSet[cg] = true
-			}
+			hasHiddenDefaults := len(l.follows.HiddenDefaultGroups()) > 0
 			ui.Row(c.Key("live-group-pills")).Gap(3.5).Wrap().AlignItems(ui.Center).Children(func() {
 				for _, g := range groups {
 					grp := g
@@ -1833,11 +1820,33 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 						continue
 					}
 					active := l.groupFilter == grp || (l.groupFilter == "" && grp == "全部")
-					ui.Row(c.Key("grp-pill:"+grp)).Height(22).Padding(0, onOff(customSet[grp] && active, float32(4), 6.5), 0, 6.5).Gap(2.5).
+					editable := grp != "全部"
+					ui.Row(c.Key("grp-pill:"+grp)).Height(22).Padding(0, onOff(editable && active, float32(4), 6.5), 0, 6.5).Gap(2.5).
 						Radius(11).AlignItems(ui.Center).
 						Background(onOff(active, pal.accent.Alpha(0.16), pal.pillBg)).
 						Border(1, onOff(active, pal.accent.Alpha(0.55), pal.pillBorder)).Children(func() {
 						btn := ui.ButtonBase(c.Key("grp-sel:" + grp)).Height(20).Center().FocusRing(false).Label(tl(grp))
+						if editable || hasHiddenDefaults {
+							btn.ContextMenu(func(m *ui.Menu) {
+								if editable {
+									if m.Item(tl("重命名分组")).Chosen() {
+										l.renamingGroup = grp
+										l.renameGroupValue = grp
+									}
+									if m.Item(tl("删除分组")).Chosen() {
+										a.liveDeleteGroup(grp)
+									}
+								}
+								if hasHiddenDefaults {
+									if editable {
+										m.Separator()
+									}
+									if m.Item(tl("恢复默认分组")).Chosen() {
+										a.liveRestoreDefaultGroups()
+									}
+								}
+							})
+						}
 						btn.Children(func() {
 							ui.Text(c, tl(grp)).FontSize(11).FontWeight(onOff(active, 600, 500)).
 								TextColor(onOff(active, pal.accent, pal.text)).SingleLine()
@@ -1845,7 +1854,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 						if btn.Clicked() {
 							l.groupFilter = grp
 						}
-						if customSet[grp] && active {
+						if editable && active {
 							renBtn := ui.ButtonBase(c.Key("grp-edit:"+grp)).Size(14, 14).Radius(7).Center().FocusRing(false).Label(tl("重命名分组"))
 							renBtn.Children(func() {
 								ui.Icon(c, iconLiveEdit).Size(9.5, 9.5).TextColor(pal.muted)
@@ -1879,6 +1888,16 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 					if addGrpBtn.Clicked() {
 						l.addingGroup = true
 						l.newGroupName = ""
+					}
+					if hasHiddenDefaults {
+						rstBtn := ui.ButtonBase(c.Key("grp-restore-btn")).Height(22).PaddingX(7).Radius(11).Center().FocusRing(false).
+							Background(pal.pillBg).Border(1, pal.pillBorder).Label(tl("恢复默认分组")).Tooltip(tl("恢复已删除的默认分组"))
+						rstBtn.Children(func() {
+							ui.Text(c, tl("恢复默认分组")).FontSize(10.5).TextColor(pal.muted).SingleLine()
+						})
+						if rstBtn.Clicked() {
+							a.liveRestoreDefaultGroups()
+						}
 					}
 				}
 			})

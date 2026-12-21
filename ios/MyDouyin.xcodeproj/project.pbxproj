@@ -41,6 +41,7 @@
 		9A5815629FA2FFC9EBEBBDE6 /* PluginMarketTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8088E004DA0ACD737C67F64 /* PluginMarketTests.swift */; };
 		9AFC7A36CEC6604CC7FE0521 /* SidebarCollapseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7252EF789F06F859890386DB /* SidebarCollapseTests.swift */; };
 		A1B2C3D41244000100000001 /* CreatorProfileNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D41244000100000002 /* CreatorProfileNavigationTests.swift */; };
+		A1B2C3D41265000100000001 /* LiveGroupDeletionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D41265000100000002 /* LiveGroupDeletionTests.swift */; };
 		A291933C9F661040361CB5FD /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98C8920D97CB0103C2D56BE0 /* Theme.swift */; };
 		A54E89A47682CA98D2477E9B /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8059599E119040E6B74B4048 /* SettingsViewController.swift */; };
 		A5CE0713EA36515860BB1845 /* NowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F4D9D680D7941B767A6CA16 /* NowPlaying.swift */; };
@@ -124,6 +125,7 @@
 		6F956F523C51300DB86F6030 /* PlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngine.swift; sourceTree = "<group>"; };
 		7252EF789F06F859890386DB /* SidebarCollapseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarCollapseTests.swift; sourceTree = "<group>"; };
 		A1B2C3D41244000100000002 /* CreatorProfileNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatorProfileNavigationTests.swift; sourceTree = "<group>"; };
+		A1B2C3D41265000100000002 /* LiveGroupDeletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveGroupDeletionTests.swift; sourceTree = "<group>"; };
 		7278BB5839C2D6D1D4452DE8 /* MiniAudioBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniAudioBarView.swift; sourceTree = "<group>"; };
 		746424753E8BE47B71860B3A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		780CD72B8C088C667D647C1A /* LibraryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryViewController.swift; sourceTree = "<group>"; };
@@ -404,6 +406,7 @@
 				A1B2C3D41244000100000002 /* CreatorProfileNavigationTests.swift */,
 				FAF43E295C07EE85898BD7CF /* FanqieAudioPlayerTests.swift */,
 				C47ADA0C96F284701D33CA8A /* FeatureContractTests.swift */,
+				A1B2C3D41265000100000002 /* LiveGroupDeletionTests.swift */,
 				E7FED96ADDE72A9E8E605BA8 /* PhotoNoteTests.swift */,
 				51889208F75BD4B17A613925 /* PlaybackEngineTests.swift */,
 				D8088E004DA0ACD737C67F64 /* PluginMarketTests.swift */,
@@ -527,6 +530,7 @@
 				A1B2C3D41244000100000001 /* CreatorProfileNavigationTests.swift in Sources */,
 				221FF3191D1972845DF6FFD3 /* FanqieAudioPlayerTests.swift in Sources */,
 				AD30CD50C46B18D6CB314E4F /* FeatureContractTests.swift in Sources */,
+				A1B2C3D41265000100000001 /* LiveGroupDeletionTests.swift in Sources */,
 				85C49E3D9097B78E77BB7496 /* PhotoNoteTests.swift in Sources */,
 				FBD91842C5CFF86C6FDB58DD /* PlaybackEngineTests.swift in Sources */,
 				9A5815629FA2FFC9EBEBBDE6 /* PluginMarketTests.swift in Sources */,

@@ -2171,6 +2171,9 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             guard let self else { return }
             BackupTransfer.importFile(.liveFollows, store: self.store, from: self)
         })
+        sheet.addAction(UIAlertAction(title: "管理顶部分组", style: .default) { [weak self] _ in
+            self?.presentManageLiveGroups()
+        })
         sheet.addAction(UIAlertAction(title: "导出订阅", style: .default) { [weak self] _ in
             guard let self else { return }
             BackupTransfer.exportFile(.liveFollows, store: self.store, from: self, sourceView: self.browseQuickActionButton)
@@ -2179,6 +2182,43 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         sheet.popoverPresentationController?.sourceView = browseQuickActionButton
         sheet.popoverPresentationController?.sourceRect = browseQuickActionButton.bounds
         present(sheet, animated: true)
+    }
+
+    /// Lets the user delete any MyLive top group tab (built-in or imported) or restore hidden ones (#1265).
+    private func presentManageLiveGroups() {
+        let visible = store.channels(for: .live)
+        let hidden = store.hiddenLiveChannels
+        let sheet = UIAlertController(
+            title: "管理顶部分组",
+            message: "长按顶部分组标签也可快速删除",
+            preferredStyle: .actionSheet
+        )
+        if visible.count > 1 {
+            for tab in visible {
+                sheet.addAction(UIAlertAction(title: "删除「\(tab.title)」", style: .destructive) { [weak self] _ in
+                    self?.deleteLiveChannelTab(tab)
+                })
+            }
+        }
+        if !hidden.isEmpty {
+            sheet.addAction(UIAlertAction(title: "恢复已删除分组（\(hidden.count)）", style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.store.restoreHiddenLiveChannels()
+                ToastPresenter.show("已恢复全部直播分组", in: self)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = browseQuickActionButton
+        sheet.popoverPresentationController?.sourceRect = browseQuickActionButton.bounds
+        present(sheet, animated: true)
+    }
+
+    private func deleteLiveChannelTab(_ tab: ChannelTab) {
+        if store.hideLiveChannel(tab.id) {
+            ToastPresenter.show("已删除分组「\(tab.title)」", in: self)
+        } else {
+            ToastPresenter.show("至少保留一个分组", in: self)
+        }
     }
 
     /// Follows the room a pasted link, share text or room number names, as the desktop's
@@ -2770,6 +2810,39 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
         contextMenuConfigurationForItemAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
+        if (collectionView === channelCollectionView || collectionView === immersiveChannelCollectionView),
+           store.activeMode == .live,
+           channels.indices.contains(indexPath.item) {
+            let tab = channels[indexPath.item]
+            let canDelete = channels.count > 1
+            let hasHidden = !store.hiddenLiveChannels.isEmpty
+            guard canDelete || hasHidden else { return nil }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                guard let self else { return nil }
+                var actions: [UIAction] = []
+                if canDelete {
+                    actions.append(UIAction(
+                        title: "删除分组",
+                        image: UIImage(systemName: "trash"),
+                        attributes: .destructive
+                    ) { [weak self] _ in
+                        self?.deleteLiveChannelTab(tab)
+                    })
+                }
+                if hasHidden {
+                    actions.append(UIAction(
+                        title: "恢复已删除分组",
+                        image: UIImage(systemName: "arrow.counterclockwise")
+                    ) { [weak self] _ in
+                        guard let self else { return }
+                        self.store.restoreHiddenLiveChannels()
+                        ToastPresenter.show("已恢复全部直播分组", in: self)
+                    })
+                }
+                return UIMenu(title: tab.title, children: actions)
+            }
+        }
+
         guard collectionView === self.collectionView,
               sections.indices.contains(indexPath.section),
               let card = sections[indexPath.section].card(at: indexPath.item) else {

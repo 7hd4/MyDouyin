@@ -135,6 +135,7 @@ final class AppStore {
     private(set) var recentSearches: [String] = []
     /// The core's download jobs, newest first as the core lists them; `download.updated` keeps them current.
     private(set) var downloads: [CoreDownloadItem] = []
+    private(set) var hiddenLiveChannels: Set<String> = []
     private var channelsByMode: [ModeID: [ChannelTab]] = [:]
 
     var companions: [CompanionDevice] { companionStatus?.devices ?? [] }
@@ -150,6 +151,7 @@ final class AppStore {
         let savedChannels = defaults.dictionary(forKey: LocalSettingsKey.launchChannels) as? [String: String] ?? [:]
         launchChannels = Dictionary(uniqueKeysWithValues: savedChannels.map { (ModeID(rawValue: $0.key), $0.value) })
         liveGridLayout = defaults.string(forKey: LocalSettingsKey.liveGridLayout).flatMap(LiveGridLayout.init(rawValue:)) ?? .single
+        hiddenLiveChannels = Set(defaults.stringArray(forKey: LocalSettingsKey.hiddenLiveChannels) ?? [])
         settings = Self.loadLocalSettings(over: AppSettings(), defaults: defaults)
         activeMode = launchMode
         rememberedModes[launchMode.group] = launchMode
@@ -692,6 +694,7 @@ final class AppStore {
         static let launchMode = "MyDouyin.local.launchMode"
         static let launchChannels = "MyDouyin.local.launchChannels"
         static let liveGridLayout = "MyDouyin.local.liveGridLayout"
+        static let hiddenLiveChannels = "MyDouyin.local.hiddenLiveChannels"
     }
 
     /// The settings only the iOS app has; the core knows nothing of them.
@@ -777,17 +780,79 @@ final class AppStore {
         }
     }
 
+    /// Filters MyLive's tabs by the user's hidden set while keeping at least one visible tab.
+    private func visibleLiveChannels(from raw: [ChannelTab]) -> [ChannelTab] {
+        guard !hiddenLiveChannels.isEmpty else { return raw }
+        let filtered = raw.filter { !hiddenLiveChannels.contains($0.id) }
+        if !filtered.isEmpty { return filtered }
+        return raw.first.map { [$0] } ?? []
+    }
+
+    /// Every MyLive tab returned by the core/repository before local hiding.
+    func allLiveChannels() -> [ChannelTab] {
+        if let cached = channelsByMode[.live] { return cached }
+        return usesMockData ? repository.channels(for: .live) : []
+    }
+
     /// The mode's channels as last loaded; empty until `loadChannels(for:)` finishes once.
     func channels(for mode: ModeID) -> [ChannelTab] {
-        if let cached = channelsByMode[mode] { return cached }
-        return usesMockData ? repository.channels(for: mode) : []
+        let raw: [ChannelTab]
+        if let cached = channelsByMode[mode] {
+            raw = cached
+        } else {
+            raw = usesMockData ? repository.channels(for: mode) : []
+        }
+        return mode == .live ? visibleLiveChannels(from: raw) : raw
     }
 
     /// Fetches the mode's channels (GET /api/v1/modes/{mode}/channels) and caches them.
     func loadChannels(for mode: ModeID) async throws -> [ChannelTab] {
         let tabs = try await media().channels(for: mode)
         channelsByMode[mode] = tabs
-        return tabs
+        return mode == .live ? visibleLiveChannels(from: tabs) : tabs
+    }
+
+    /// Hides a MyLive top group tab (built-in or imported) and persists it across reloads/restarts (#1265).
+    @discardableResult
+    func hideLiveChannel(_ channelId: String) -> Bool {
+        let trimmed = channelId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let visible = channels(for: .live)
+        guard visible.count > 1, visible.contains(where: { $0.id == trimmed }) else { return false }
+        hiddenLiveChannels.insert(trimmed)
+        defaults.set(Array(hiddenLiveChannels).sorted(), forKey: LocalSettingsKey.hiddenLiveChannels)
+        let remaining = channels(for: .live)
+        if selectedChannelByMode[.live] == trimmed {
+            selectedChannelByMode[.live] = remaining.first?.id
+        }
+        if launchChannels[.live] == trimmed {
+            launchChannels.removeValue(forKey: .live)
+            defaults.set(
+                Dictionary(uniqueKeysWithValues: launchChannels.map { ($0.key.rawValue, $0.value) }),
+                forKey: LocalSettingsKey.launchChannels
+            )
+        }
+        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+        return true
+    }
+
+    /// Restores a single hidden MyLive top group tab (#1265).
+    func unhideLiveChannel(_ channelId: String) {
+        guard hiddenLiveChannels.remove(channelId) != nil else { return }
+        if hiddenLiveChannels.isEmpty {
+            defaults.removeObject(forKey: LocalSettingsKey.hiddenLiveChannels)
+        } else {
+            defaults.set(Array(hiddenLiveChannels).sorted(), forKey: LocalSettingsKey.hiddenLiveChannels)
+        }
+        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    }
+
+    /// Restores all hidden MyLive top group tabs (#1265).
+    func restoreHiddenLiveChannels() {
+        guard !hiddenLiveChannels.isEmpty else { return }
+        hiddenLiveChannels.removeAll()
+        defaults.removeObject(forKey: LocalSettingsKey.hiddenLiveChannels)
+        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
     }
 
     func activeChannelId(for mode: ModeID) -> String {
