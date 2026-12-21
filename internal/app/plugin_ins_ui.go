@@ -646,7 +646,7 @@ func (a *app) pluginDeclarativeSocialCard(c *ui.Context, p *pluginApp, key strin
 		mediaBtn.Children(func() {
 			if p.img != nil && card.PosterURL != "" {
 				if bmp := p.img.getKeyed(insCoverCacheKey(card.PosterURL), card.PosterURL, insGridCoverEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp)).PassThrough()
 				}
 			}
 			a.pluginRenderCardBadges(c, p, card, hovered)

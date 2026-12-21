@@ -1943,7 +1943,7 @@ func (a *app) pluginFeedListRow(c *ui.Context, p *pluginApp, key string, src fee
 				ui.Box(c).Size(thumbW, thumbH).Radius(6).Clip().Shrink(0).Background(pal.well).Margin(2, 0, 0, 0).Children(func() {
 					if p.img != nil {
 						if bmp := p.img.getSized(card.PosterURL, thumbEdge); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 						}
 					}
 					if card.ContentKind == "video" {
@@ -2397,7 +2397,7 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 							if p.img != nil {
 								fit := onOff(len(qImgURLs) == 1, ui.Contain, ui.Cover)
 								if bmp := p.img.getSized(imgURL, coverEdge); bmp != nil {
-									ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(fit).Transition(coverFade).PassThrough()
+									ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(fit).Transition(coverFadeFor(bmp)).PassThrough()
 								}
 							}
 						})
@@ -2421,7 +2421,7 @@ func (a *app) pluginFeedVideoBody(c *ui.Context, p *pluginApp, key string, card 
 	stage.Children(func() {
 		if card.PosterURL != "" && p.img != nil {
 			if bmp := p.img.getSized(card.PosterURL, coverEdge); bmp != nil {
-				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			}
 		}
 		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Background(ui.RGBA(0, 0, 0, 0.30)).Children(func() {
@@ -2485,7 +2485,7 @@ func (a *app) pluginFeedGalleryBody(c *ui.Context, p *pluginApp, key string, car
 		imgBtn.Children(func() {
 			if p.img != nil {
 				if bmp := p.img.getSized(urls[0], 960); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Transition(coverFade).PassThrough()
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Transition(coverFadeFor(bmp)).PassThrough()
 				}
 			}
 		})
@@ -2519,7 +2519,7 @@ func (a *app) pluginFeedGalleryBody(c *ui.Context, p *pluginApp, key string, car
 						tile.Children(func() {
 							if p.img != nil {
 								if bmp := p.img.getSized(u, edge); bmp != nil {
-									ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
+									ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp)).PassThrough()
 								}
 							}
 						})
@@ -2633,7 +2633,7 @@ func (a *app) pluginFeedChapterContent(c *ui.Context, p *pluginApp, key string, 
 				imgBtn.Children(func() {
 					if p.img != nil {
 						if bmp := p.img.getSized(imgURL, 960); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Transition(coverFade).PassThrough()
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).Transition(coverFadeFor(bmp)).PassThrough()
 						}
 					}
 					if hovered {

@@ -712,7 +712,7 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 		cover.Children(func() {
 			if p.img != nil && card.PosterURL != "" {
 				if bmp := p.img.getSized(card.PosterURL, coverEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 			} else if textOnly {
 				if excerpt := strings.TrimSpace(pluginFirstNonEmpty(card.Description, card.Title)); excerpt != "" {

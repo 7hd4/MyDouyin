@@ -221,7 +221,7 @@ func (a *app) dyDramaCard(c *ui.Context, d dy.Drama) {
 	b.Children(func() {
 		ui.Box(c).AspectRatio(portraitCovers.ratio()).Radius(10).Clip().Background(pal.well).Children(func() {
 			if bmp := a.img.getSized(d.Cover, coverEdge); d.Cover != "" && bmp != nil {
-				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			}
 			if b.Hovered() {
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))

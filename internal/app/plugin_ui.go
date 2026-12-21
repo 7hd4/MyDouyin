@@ -934,7 +934,7 @@ func (a *app) pluginPosterCardWithAspect(
 				bmp = p.img.getSized(card.PosterURL, coverEdge)
 			}
 			if bmp != nil {
-				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			} else if isRadio {
 				renderRadioProceduralCover(c, key, card, cardW, false)
 			}
