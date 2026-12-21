@@ -10,6 +10,7 @@ import "fmt"
 var enText = mergeEnText(
 	enTextCore,
 	enTextDouyin,
+	enTextCommentPic1259,
 	enTextBili,
 	enTextBiliCDN,
 	enTextHongguo,
