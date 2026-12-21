@@ -420,10 +420,11 @@ func cloneWorkDetail(wd WorkDetail) WorkDetail {
 		vars = make([]SeasonVariant, len(wd.Variants))
 		for i, v := range wd.Variants {
 			vars[i] = SeasonVariant{
-				ID:      strings.Clone(v.ID),
-				Title:   strings.Clone(v.Title),
-				Season:  strings.Clone(v.Season),
-				Remarks: strings.Clone(v.Remarks),
+				ID:        strings.Clone(v.ID),
+				Title:     strings.Clone(v.Title),
+				Season:    strings.Clone(v.Season),
+				Remarks:   strings.Clone(v.Remarks),
+				PosterURL: strings.Clone(v.PosterURL),
 			}
 		}
 	}

@@ -619,31 +619,59 @@ func (a *app) pluginComicDetailView(c *ui.Context, p *pluginApp, pg *pluginPage)
 
 		// Recommendations (if any).
 		if len(st.detail.Variants) > 0 {
-			ui.Column(c.Key(prefix+"-recs")).Gap(10).Children(func() {
-				ui.Text(c, tl("相关推荐")).FontSize(16).FontWeight(700).TextColor(pal.strong)
-				ui.Row(c).Gap(8).Wrap().Children(func() {
-					for i, v := range st.detail.Variants[:min(12, len(st.detail.Variants))] {
-						rec := v
-						btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-rec:%d:%s", prefix, i, rec.ID))).
-							Height(32).PaddingX(12).Radius(8).AlignItems(ui.Center).FocusRing(false).
-							Label(rawStr(rec.Title)).Background(pal.pillBg).Border(1, pal.pillBorder)
-						if btn.Hovered() {
-							btn.Background(pal.pillHoverBg)
-						}
-						btn.Children(func() {
-							rawText(c, pluginFirstNonEmpty(rec.Title, rec.ID)).FontSize(12.5).TextColor(pal.text).SingleLine().MaxWidth(220)
+			recCards := make([]plugin.CatalogCard, 0, min(18, len(st.detail.Variants)))
+			hasAnyCover := false
+			for _, v := range st.detail.Variants {
+				if v.ID == "" || v.ID == st.card.ID {
+					continue
+				}
+				if strings.TrimSpace(v.PosterURL) != "" {
+					hasAnyCover = true
+				}
+				recCards = append(recCards, plugin.CatalogCard{
+					ID:          v.ID,
+					Title:       pluginFirstNonEmpty(v.Title, v.ID),
+					PosterURL:   v.PosterURL,
+					Remarks:     v.Remarks,
+					ContentKind: "comic",
+				})
+				if len(recCards) >= 18 {
+					break
+				}
+			}
+			if len(recCards) > 0 {
+				ui.Column(c.Key(prefix+"-recs")).Padding(16, 18).Gap(12).Radius(14).
+					Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Text(c, tl("相关推荐")).FontSize(16.5).FontWeight(700).TextColor(pal.strong)
+						ui.Text(c, tl(fmt.Sprintf("共 %d 部", len(recCards)))).FontSize(12).TextColor(pal.muted)
+					})
+					if hasAnyCover {
+						recInnerW := max(260, innerW-36)
+						recCols := max(3, min(7, int((recInnerW+pluginPosterGap)/(148+pluginPosterGap))))
+						recCardW := max(108, (recInnerW-pluginPosterGap*float32(recCols-1))/float32(recCols))
+						a.pluginCardGrid(c, p, prefix+"-rec-grid", recCards, recCols, recCardW)
+					} else {
+						ui.Row(c).Gap(8).Wrap().Children(func() {
+							for i, rc := range recCards {
+								rec := rc
+								btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-rec:%d:%s", prefix, i, rec.ID))).
+									Height(32).PaddingX(12).Radius(8).AlignItems(ui.Center).FocusRing(false).
+									Label(rawStr(rec.Title)).Background(pal.pillBg).Border(1, pal.pillBorder)
+								if btn.Hovered() {
+									btn.Background(pal.pillHoverBg)
+								}
+								btn.Children(func() {
+									rawText(c, rec.Title).FontSize(12.5).TextColor(pal.text).SingleLine().MaxWidth(220)
+								})
+								if btn.Clicked() {
+									a.pluginOpenComicDetail(p, rec)
+								}
+							}
 						})
-						if btn.Clicked() {
-							a.pluginOpenComicDetail(p, plugin.CatalogCard{
-								ID:          rec.ID,
-								Title:       rec.Title,
-								Remarks:     rec.Remarks,
-								ContentKind: "comic",
-							})
-						}
 					}
 				})
-			})
+			}
 		}
 	})
 }

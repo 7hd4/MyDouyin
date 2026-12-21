@@ -514,10 +514,11 @@ type CalendarDay struct {
 }
 
 type SeasonVariant struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Season  string `json:"season,omitempty"`
-	Remarks string `json:"remarks,omitempty"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Season    string `json:"season,omitempty"`
+	Remarks   string `json:"remarks,omitempty"`
+	PosterURL string `json:"poster_url,omitempty"`
 }
 
 type GalleryImage struct {

@@ -485,10 +485,20 @@ func (p *PluginInstance) Detail(ctx context.Context, compositeID string) (plugin
 			continue
 		}
 		rk := firstNonEmpty(rec.SourceKey, sourceKey)
+		var poster string
+		if strings.TrimSpace(rec.Cover) != "" {
+			poster = EncodeComicImageURI(ImageTicket{
+				SourceKey: rk,
+				ComicID:   rec.ID,
+				ImageKey:  rec.Cover,
+				Thumb:     true,
+			})
+		}
 		variants = append(variants, plugin.SeasonVariant{
-			ID:      EncodeComicID(rk, rec.ID),
-			Title:   firstNonEmpty(rec.Title, rec.ID),
-			Remarks: rec.Subtitle,
+			ID:        EncodeComicID(rk, rec.ID),
+			Title:     firstNonEmpty(rec.Title, rec.ID),
+			Remarks:   rec.Subtitle,
+			PosterURL: poster,
 		})
 	}
 

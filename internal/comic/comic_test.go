@@ -2425,3 +2425,47 @@ class CancelRecoverSource extends ComicSource {
 		t.Fatalf("caller 2 = (%+v, %v), want Recovered", det2, err2)
 	}
 }
+
+func TestPluginAdapterDetailPopulatesRecommendCovers(t *testing.T) {
+	script := `
+class RecCoverSource extends ComicSource {
+  name = "Rec Cover"
+  key = "rec_cover"
+
+  comic = {
+    loadInfo: async (id) => ({
+      title: "Main Comic",
+      cover: "https://cdn.example/main.jpg",
+      chapters: { ep1: "Ch 1" },
+      recommend: [
+        { id: "r1", title: "Rec One", subTitle: "Author A", cover: "https://cdn.example/r1.jpg" },
+        { id: "r2", title: "Rec No Cover", subTitle: "Author B" }
+      ]
+    })
+  }
+}
+`
+	mgr := NewManager(t.TempDir(), "")
+	defer mgr.Close()
+	if _, err := mgr.InstallSourceScript(script, "", "", false); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	adapter := &PluginInstance{mgr: mgr}
+	det, err := adapter.Detail(context.Background(), EncodeComicID("rec_cover", "main"))
+	if err != nil {
+		t.Fatalf("Detail: %v", err)
+	}
+	if len(det.Variants) != 2 {
+		t.Fatalf("len(Variants) = %d, want 2", len(det.Variants))
+	}
+	tk, ok := DecodeComicImageURI(det.Variants[0].PosterURL)
+	if !ok {
+		t.Fatalf("Variants[0].PosterURL = %q, want valid comic-img:// URI", det.Variants[0].PosterURL)
+	}
+	if tk.SourceKey != "rec_cover" || tk.ComicID != "r1" || tk.ImageKey != "https://cdn.example/r1.jpg" || !tk.Thumb {
+		t.Fatalf("decoded ticket = %+v", tk)
+	}
+	if det.Variants[1].PosterURL != "" {
+		t.Fatalf("Variants[1].PosterURL = %q, want empty", det.Variants[1].PosterURL)
+	}
+}
