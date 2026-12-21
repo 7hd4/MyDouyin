@@ -1721,6 +1721,10 @@ func (a *app) keyNote(id keyActionID) string {
 		return appMuteKeyNote
 	case actBrowserNextTab, actBrowserPrevTab:
 		return "右侧面板显示标签时，与右侧面板切换标签页相同的键归面板"
+	case actModeGroup1, actModeGroup2, actModeGroup3, actModeGroup4, actModeGroup5, actModeGroup6:
+		return "同组再按切换子频道"
+	case actWindowPin, actSeeThroughDown, actSeeThroughUp:
+		return "浏览器标签页模式下优先响应标签页快捷键"
 	}
 	return ""
 }

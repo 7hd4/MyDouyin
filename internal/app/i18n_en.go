@@ -19,6 +19,7 @@ var enText = mergeEnText(
 	enTextYouTube,
 	enTextRenren,
 	enTextSettings,
+	enTextWindowKeys1254,
 	enTextMedia,
 )
 
