@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	_ "image/png"
 	"math/big"
@@ -3097,8 +3098,8 @@ func TestInsPluginForYouPersonalizedExploreStoryAndFallbacks(t *testing.T) {
 		gotProfiles := profileHits
 		mu.Unlock()
 
-		if gotTopical != topicalAfterP1 || gotTopical > 1 {
-			t.Fatalf("topical_explore hits = %d (after p1=%d), want <= 1 and no retries on page 2", gotTopical, topicalAfterP1)
+		if gotTopical != 0 || topicalAfterP1 != 0 {
+			t.Fatalf("topical_explore hits = %d (after p1=%d), want 0 when /explore/ SSR already succeeded", gotTopical, topicalAfterP1)
 		}
 		if gotGrid != 0 || gridAfterP1 != 0 {
 			t.Fatalf("explore_grid hits = %d, want 0 when /explore/ SSR already succeeded", gotGrid)
@@ -3106,5 +3107,72 @@ func TestInsPluginForYouPersonalizedExploreStoryAndFallbacks(t *testing.T) {
 		if gotProfiles != 0 {
 			t.Fatalf("curated profile endpoints hit %d times, want 0", gotProfiles)
 		}
+	})
+
+	t.Run("handles_real_sized_1_7mb_explore_ssr_within_moejs_memory_and_time_limits", func(t *testing.T) {
+		var medias []map[string]any
+		pad := strings.Repeat("x", 35000)
+		for i := 0; i < 20; i++ {
+			code := fmt.Sprintf("DC9bigE%04d", i)
+			p := makePost(code, fmt.Sprintf("creator_%02d", i), fmt.Sprintf("Explore post %d", i))
+			p["dash_manifest_pad"] = pad
+			medias = append(medias, map[string]any{"media": p})
+		}
+		inner, _ := json.Marshal(map[string]any{
+			"sectional_items": []map[string]any{
+				{
+					"layout_type": "media_grid",
+					"layout_content": map[string]any{
+						"medias": medias,
+					},
+				},
+			},
+			"more_available": true,
+			"next_max_id":    "0",
+		})
+		respField, _ := json.Marshal(string(inner))
+		bigExploreHTML := `<!DOCTYPE html><html><head>` + strings.Repeat("a", 400000) +
+			`</head><body><script type="application/json">{"result":{"response":` +
+			string(respField) + `,"status_code":200}}</script>` +
+			strings.Repeat("b", 300000) + `</body></html>`
+		spaShell := `<!DOCTYPE html><html><body>` + strings.Repeat("s", 850000) + `</body></html>`
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/v1/discover/topical_explore/":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(spaShell))
+			case r.Method == http.MethodGet && r.URL.Path == "/explore/":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(bigExploreHTML))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		reg, _ := installInsPlugin(t)
+		defer reg.Close()
+		inst, err := reg.NewInstance("ins", RuntimeConfig{BaseURL: srv.URL, ProfileDir: t.TempDir(), Direct: true})
+		if err != nil {
+			t.Fatalf("NewInstance: %v", err)
+		}
+		defer inst.Close()
+		if err := inst.ImportCookie("sessionid=sess_big_1; csrftoken=csrf_big_1; ds_user_id=91099"); err != nil {
+			t.Fatalf("ImportCookie: %v", err)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		t0 := time.Now()
+		page, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "explore", Filters: map[string]string{"category": "recommend"}, Page: 1})
+		elapsed := time.Since(t0)
+		if err != nil {
+			t.Fatalf("Explore 1.7MB SSR failed after %v: %v", elapsed, err)
+		}
+		if len(page.Cards) != 20 {
+			t.Fatalf("Explore 1.7MB SSR returned %d cards in %v, want 20", len(page.Cards), elapsed)
+		}
+		t.Logf("Explore 1.7MB SSR parsed %d cards in %v", len(page.Cards), elapsed)
 	})
 }

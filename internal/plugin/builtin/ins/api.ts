@@ -843,6 +843,40 @@ export async function igRelayQuery(
   return parsed;
 }
 
+export async function igFetchExploreHTML(): Promise<{
+  status: number;
+  html: string;
+  explicitLoggedOut: boolean;
+}> {
+  const base = baseUrl();
+  const url = buildUrl("/explore/");
+  const resp = await fetch(url, {
+    method: "GET",
+    headers: {
+      "User-Agent": UA,
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+      "Sec-Fetch-Dest": "document",
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Site": "same-origin",
+      "Sec-Fetch-User": "?1",
+      "Upgrade-Insecure-Requests": "1",
+      "Referer": base + "/",
+    },
+  });
+  captureClaimHeader(resp.headers);
+  const finalUrl = resp.url || url;
+  if (resp.status >= 400) {
+    return { status: resp.status, html: "", explicitLoggedOut: finalUrl.includes("/accounts/login/") };
+  }
+  const html = await resp.text();
+  return {
+    status: resp.status,
+    html,
+    explicitLoggedOut: finalUrl.includes("/accounts/login/"),
+  };
+}
+
 export async function igFetchText(path: string): Promise<{ status: number; text: string; url: string }> {
   const base = baseUrl();
   const url = buildUrl(path);
@@ -1409,10 +1443,6 @@ export function extractNamedSSRData(html: string, key: string): any {
 
 export function extractPreloadedExplorePayload(html: string): any {
   if (!html) return null;
-  const relayConn =
-    findNamedJSONObject(html, "xdt_api__v1__discover__web__explore_grid__connection") ||
-    findNamedJSONObject(html, "xdt_api__v1__explore__grid_connection");
-  if (relayConn) return relayConn;
 
   let searchFrom = 0;
   while (searchFrom < html.length) {
@@ -1421,21 +1451,28 @@ export function extractPreloadedExplorePayload(html: string): any {
     const respIdx = html.lastIndexOf('"response":"', hit);
     if (respIdx >= 0 && hit - respIdx < 50000) {
       const strStart = respIdx + '"response":'.length;
-      let i = strStart + 1;
-      let esc = false;
-      while (i < html.length) {
-        const ch = html[i];
-        if (esc) {
-          esc = false;
-        } else if (ch === "\\") {
-          esc = true;
-        } else if (ch === '"') {
-          break;
+      let strEnd = -1;
+      const fastMarker = html.indexOf('","status_code":', hit);
+      if (fastMarker > strStart) {
+        strEnd = fastMarker;
+      } else {
+        let i = strStart + 1;
+        let esc = false;
+        while (i < html.length) {
+          const ch = html[i];
+          if (esc) {
+            esc = false;
+          } else if (ch === "\\") {
+            esc = true;
+          } else if (ch === '"') {
+            strEnd = i;
+            break;
+          }
+          i++;
         }
-        i++;
       }
-      if (i < html.length && html[i] === '"') {
-        const outer = safeJSON(html.slice(strStart, i + 1));
+      if (strEnd > strStart) {
+        const outer = safeJSON(html.slice(strStart, strEnd + 1));
         if (typeof outer === "string") {
           const inner = safeJSON(outer);
           if (inner && typeof inner === "object" && Array.isArray(inner.sectional_items)) {
@@ -1446,7 +1483,11 @@ export function extractPreloadedExplorePayload(html: string): any {
     }
     searchFrom = hit + 20;
   }
-  return null;
+
+  return (
+    findNamedJSONObject(html, "xdt_api__v1__discover__web__explore_grid__connection") ||
+    findNamedJSONObject(html, "xdt_api__v1__explore__grid_connection")
+  );
 }
 
 export function extractEmbedMedia(html: string, fallbackShortcode: string): NormalizedMedia | null {

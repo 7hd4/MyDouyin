@@ -1603,3 +1603,106 @@ func TestPluginInsWaterfallMasonryRefreshAndPostComment(t *testing.T) {
 		t.Fatalf("expected note state comments=6, got %+v", st)
 	}
 }
+
+func TestPluginInsWaterfallEarlySeamlessPrefetch(t *testing.T) {
+	m := plugin.Manifest{
+		ID:     "ins",
+		Name:   "MyIns",
+		Label:  "Instagram",
+		Layout: plugin.LayoutWaterfall,
+		Capabilities: []string{
+			plugin.CapHome,
+			plugin.CapCatalog,
+			plugin.CapDetail,
+			plugin.CapCookieAuth,
+		},
+		Channels: []plugin.ChannelSpec{
+			{
+				ID:    "home",
+				Title: "首页",
+				Kind:  "grid",
+				Filters: []plugin.FilterGroup{{
+					Key:   "feed",
+					Label: "动态",
+					Options: []plugin.FilterOption{
+						{Value: "for_you", Label: "为你推荐"},
+					},
+				}},
+			},
+		},
+	}
+
+	var (
+		mu    sync.Mutex
+		pages []int
+	)
+	fake := &fakeInsPrefetchPlugin{
+		onBrowse: func(q plugin.BrowseQuery) plugin.BrowsePage {
+			mu.Lock()
+			pages = append(pages, q.Page)
+			mu.Unlock()
+			cards := make([]plugin.CatalogCard, 0, 12)
+			for i := 0; i < 12; i++ {
+				id := fmt.Sprintf("ins:p%d_%d", q.Page, i)
+				cards = append(cards, plugin.CatalogCard{
+					ID:           id,
+					Title:        fmt.Sprintf("Page%d Card%d", q.Page, i),
+					ContentKind:  plugin.ContentKindGallery,
+					PosterAspect: 0.8,
+					Actors:       []string{fmt.Sprintf("creator_%d_%d", q.Page, i)},
+					AuthorID:     fmt.Sprintf("creator_%d_%d", q.Page, i),
+				})
+			}
+			return plugin.BrowsePage{Cards: cards, Page: q.Page, HasMore: q.Page < 2}
+		},
+	}
+
+	env := newPluginTestEnv(t)
+	a, tt := env.a, env.tt
+	t.Cleanup(a.pluginsClose)
+	tt.SetSize(1280, 720)
+
+	reg := a.ensurePluginRegistry()
+	reg.RegisterCustom(m, func(man plugin.Manifest, _ plugin.RuntimeConfig, hist *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.BaseInstance = plugin.BaseInstance{M: man, Hist: hist}
+		return fake, nil
+	})
+	internPluginManifest(m)
+
+	a.switchMode(pluginMode("ins"))
+	env.wait(t, "page 1 loaded", func() bool {
+		return tt.HasText("Page1 Card0")
+	})
+
+	// 12 cards in 4 cols = 3 rows (~1400 DIPs tall in a 720px window), so the
+	// footer is ~700 DIPs below the fold (far outside the old 160 DIP margin)
+	// yet within pluginWaterfallPrefetchMargin (1400 DIPs).
+	tt.Advance(pluginWaterfallPrefetchDwell + 20*time.Millisecond)
+	env.wait(t, "page 2 prefetched early before reaching bottom", func() bool {
+		return tt.HasText("Page2 Card0")
+	})
+
+	mu.Lock()
+	gotPages := append([]int(nil), pages...)
+	mu.Unlock()
+	if len(gotPages) < 2 || gotPages[0] != 1 || gotPages[1] != 2 {
+		t.Fatalf("BrowseCatalog pages = %v, want [1 2] via early prefetch", gotPages)
+	}
+}
+
+type fakeInsPrefetchPlugin struct {
+	plugin.BaseInstance
+	onBrowse func(plugin.BrowseQuery) plugin.BrowsePage
+}
+
+func (f *fakeInsPrefetchPlugin) AuthStatus(context.Context) (plugin.AuthInfo, error) {
+	return plugin.AuthInfo{SignedIn: true, UserID: "42", Nickname: "margbug"}, nil
+}
+
+func (f *fakeInsPrefetchPlugin) Channels(context.Context) ([]plugin.ChannelSpec, error) {
+	return f.M.Channels, nil
+}
+
+func (f *fakeInsPrefetchPlugin) BrowseCatalog(_ context.Context, q plugin.BrowseQuery) (plugin.BrowsePage, error) {
+	return f.onBrowse(q), nil
+}

@@ -31,10 +31,12 @@ const (
 )
 
 const (
-	pluginWaterfallMinW   = 250 // 5 columns at a full-width window, as the site has
-	pluginWaterfallMaxCol = 5
-	pluginWaterfallGap    = 20
-	pluginWaterfallFooter = 64 // title and author line under a cover, for balancing the columns
+	pluginWaterfallMinW           = 250 // 5 columns at a full-width window, as the site has
+	pluginWaterfallMaxCol         = 5
+	pluginWaterfallGap            = 20
+	pluginWaterfallFooter         = 64 // title and author line under a cover, for balancing the columns
+	pluginWaterfallPrefetchMargin = 1400
+	pluginWaterfallPrefetchDwell  = 60 * time.Millisecond
 )
 
 // pluginWaterfall holds a waterfall plugin's channels and their lists.
@@ -384,7 +386,16 @@ func (a *app) pluginWaterfallFoot(c *ui.Context, p *pluginApp, key string, l *pl
 		return
 	}
 	a.pluginErrorBanner(c, key+":more", l.err, onMore)
-	a.pluginLoadMoreBtn(c, key, &l.auto, len(l.items), l.loading, l.hasMore, l.err, onMore)
+	if !l.hasMore && !l.loading {
+		return
+	}
+	foot := ui.Row(c.Key("pl-more-row:"+key)).Justify(ui.Center).Padding(10, 0, 8, 0).Children(func() {
+		label := onOff(l.loading, "正在加载…", "加载更多")
+		if ui.Button(c.Key("pl-more:"+key), tl(label)).Disabled(l.loading).Clicked() && onMore != nil {
+			onMore()
+		}
+	})
+	l.auto.loadWith(c, foot, len(l.items), l.hasMore && !l.loading && l.err == "", pluginWaterfallPrefetchMargin, pluginWaterfallPrefetchDwell, onMore)
 }
 
 // pluginGuestRefused: the list failed for a guest of a plugin one can sign

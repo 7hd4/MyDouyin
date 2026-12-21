@@ -21,6 +21,7 @@ import {
   getCookie,
   hasSessionCookie,
   igBootstrapPage,
+  igFetchExploreHTML,
   igRelayQuery,
   igRequestJSON,
   isDigits,
@@ -1069,11 +1070,14 @@ async function fetchExploreSSRPage(): Promise<{
   nextCursor: string;
   hasMore: boolean;
 }> {
-  const boot = await igBootstrapPage("/explore/");
-  if (boot.explicitLoggedOut) {
+  const res = await igFetchExploreHTML();
+  if (res.explicitLoggedOut) {
     throw new InsApiError("ins: 请先登录 Instagram", 401, { loginRequired: true });
   }
-  const payload = extractPreloadedExplorePayload(boot.html);
+  if (!res.html) {
+    return { medias: [], nextCursor: "", hasMore: false };
+  }
+  const payload = extractPreloadedExplorePayload(res.html);
   if (!payload) {
     return { medias: [], nextCursor: "", hasMore: false };
   }
@@ -1456,31 +1460,23 @@ async function loadHomeForYouFallback(
         kvSet(refreshKey, null);
       }
 
+      try {
+        const ssrRes = await fetchExploreSSRPage();
+        if (ssrRes.medias.length > 0) {
+          return finishExplorePage1("ssr", ssrRes);
+        }
+      } catch (e) {
+        if (e instanceof InsApiError && e.loginRequired) throw e;
+      }
+
       if (!isEndpointDead("topical_explore")) {
-        const [topicalOutcome, ssrOutcome] = await Promise.all([
-          fetchTopicalExploreCursorPage("", false)
-            .then((res) => ({ ok: true as const, res }))
-            .catch((err) => ({ ok: false as const, err })),
-          fetchExploreSSRPage()
-            .then((res) => ({ ok: true as const, res }))
-            .catch((err) => ({ ok: false as const, err })),
-        ]);
-        if (topicalOutcome.ok && topicalOutcome.res.medias.length > 0) {
-          return finishExplorePage1("topical", topicalOutcome.res);
-        }
-        if (!topicalOutcome.ok) {
-          markEndpointDeadIfHtmlOrMissing("topical_explore", topicalOutcome.err);
-        }
-        if (ssrOutcome.ok && ssrOutcome.res.medias.length > 0) {
-          return finishExplorePage1("ssr", ssrOutcome.res);
-        }
-      } else {
         try {
-          const res = await fetchExploreSSRPage();
+          const res = await fetchTopicalExploreCursorPage("", false);
           if (res.medias.length > 0) {
-            return finishExplorePage1("ssr", res);
+            return finishExplorePage1("topical", res);
           }
-        } catch {
+        } catch (e) {
+          markEndpointDeadIfHtmlOrMissing("topical_explore", e);
         }
       }
 
@@ -1725,35 +1721,29 @@ async function loadExploreMedias(
           kvSet(refreshKey, null);
         }
 
+        try {
+          const ssrRes = await fetchExploreSSRPage();
+          if (ssrRes.medias.length > 0) {
+            return finishExploreSSRPage1(ssrRes);
+          }
+        } catch (e) {
+          if (e instanceof InsApiError && e.loginRequired) throw e;
+        }
+
         if (!isEndpointDead("topical_explore")) {
-          const firstTopical = homeIds.size > 0
-            ? fetchTopicalExploreCursorPage("1", true)
-            : fetchTopicalExploreCursorPage("", false);
-          const [topicalOutcome, ssrOutcome] = await Promise.all([
-            firstTopical
-              .then((res) => ({ ok: true as const, res }))
-              .catch((err) => ({ ok: false as const, err })),
-            fetchExploreSSRPage()
-              .then((res) => ({ ok: true as const, res }))
-              .catch((err) => ({ ok: false as const, err })),
-          ]);
-          if (topicalOutcome.ok && topicalOutcome.res.medias.length > 0) {
-            kvSet(cursorKey(2), topicalOutcome.res.nextCursor || null);
-            kvSet(
-              refreshKey,
-              topicalOutcome.res.hasMore && topicalOutcome.res.nextCursor
-                ? topicalOutcome.res.nextCursor
-                : null,
-            );
-            return {
-              medias: excludeHomeOverlap(topicalOutcome.res.medias),
-              hasMore: topicalOutcome.res.hasMore,
-            };
+          if (homeIds.size > 0) {
+            try {
+              const res = await fetchTopicalExploreCursorPage("1", true);
+              if (res.medias.length > 0) {
+                kvSet(cursorKey(2), res.nextCursor || null);
+                kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
+                return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
+              }
+            } catch (e) {
+              markEndpointDeadIfHtmlOrMissing("topical_explore", e);
+            }
           }
-          if (!topicalOutcome.ok) {
-            markEndpointDeadIfHtmlOrMissing("topical_explore", topicalOutcome.err);
-          }
-          if (homeIds.size > 0 && !isEndpointDead("topical_explore")) {
+          if (!isEndpointDead("topical_explore")) {
             try {
               const res = await fetchTopicalExploreCursorPage("", false);
               if (res.medias.length > 0) {
@@ -1764,17 +1754,6 @@ async function loadExploreMedias(
             } catch (e) {
               markEndpointDeadIfHtmlOrMissing("topical_explore", e);
             }
-          }
-          if (ssrOutcome.ok && ssrOutcome.res.medias.length > 0) {
-            return finishExploreSSRPage1(ssrOutcome.res);
-          }
-        } else {
-          try {
-            const res = await fetchExploreSSRPage();
-            if (res.medias.length > 0) {
-              return finishExploreSSRPage1(res);
-            }
-          } catch {
           }
         }
       } else if (cursor === "ssr") {
