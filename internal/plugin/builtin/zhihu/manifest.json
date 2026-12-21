@@ -50,7 +50,8 @@
     "comment_post",
     "interact",
     "cookie_auth",
-    "qr_login"
+    "qr_login",
+    "settings"
   ],
   "channels": [
     { "id": "follow", "title": "关注", "kind": "grid" },
