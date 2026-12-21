@@ -870,6 +870,7 @@ type app struct {
 	backup                   backupState // the settings' 备份 page (#189)
 
 	isolatedSearch       map[hub.Source]bool
+	searchRetentionDays  int        // 搜索历史保留时长（天）；0=默认 365 天，-1=长期保存 (#1252)
 	hub                  *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
 	hubUI                hubUIState // its 历史 / 全部来源搜索 panel
 	hubRev               int        // counts what was recorded, so the panel reloads after one

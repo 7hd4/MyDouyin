@@ -200,7 +200,8 @@ type settings struct {
 	AISubAuto             bool          `json:"aiSubAuto,omitempty"`             // 无自带字幕时自动启用 AI 字幕
 	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Chinese, "en" for English (#228)
 
-	IsolatedSearch map[hub.Source]bool `json:"isolatedSearch,omitempty"`
+	IsolatedSearch      map[hub.Source]bool `json:"isolatedSearch,omitempty"`
+	SearchRetentionDays int                 `json:"searchRetentionDays,omitempty"` // 搜索历史保留天数: 0/365=1年, -1=长期保存 (#1252)
 
 	// CommentFind is 评论区查找's 加载更多 and 自动加载更多评论 (#1048).
 	CommentFind commentFindPrefs `json:"commentFind,omitzero"`
@@ -336,6 +337,7 @@ func (s settings) equal(other settings) bool {
 		s.FollowLatest == other.FollowLatest &&
 		s.SearchVideos == other.SearchVideos &&
 		maps.Equal(s.IsolatedSearch, other.IsolatedSearch) &&
+		normalizeSearchRetentionDays(s.SearchRetentionDays) == normalizeSearchRetentionDays(other.SearchRetentionDays) &&
 		s.SkipLive == other.SkipLive &&
 		s.LiveStay == other.LiveStay &&
 		s.SkipAds == other.SkipAds &&
@@ -770,6 +772,7 @@ func (a *app) loadSettings(file string) {
 	a.biliAutoNext = s.biliAutoNext()
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
+	a.setSearchRetentionDays(s.SearchRetentionDays)
 	a.dmOffBy = negated(s.DanmakuByMode)
 	a.setSkipLive(s.SkipLive)
 	a.liveStay = s.LiveStay
@@ -1154,36 +1157,37 @@ func (a *app) current() settings {
 		browserSavedTabs, browserSavedGroups, browserSavedActive = a.browserExportSavedSession()
 	}
 	return settings{
-		AutoNext:         a.autoNext,
-		BiliAutoNext:     new(a.biliAutoNext),
-		ReverseNext:      a.reverseNext,
-		FollowLatest:     a.followLatest,
-		SearchVideos:     a.searchVideos,
-		IsolatedSearch:   maps.Clone(a.isolatedSearch),
-		SkipLive:         a.skipLive,
-		LiveStay:         a.liveStay,
-		SkipAds:          a.skipAds,
-		DouyinFilter:     a.dyf.rules,
-		QuietLikes:       a.quietLikes,
-		HideDouyinHot:    a.hideDouyinHot,
-		HideDouyinGuess:  a.hideGuess,
-		LoudnessNorm:     a.loudnessNorm,
-		Danmaku:          !a.dmOff,
-		DanmakuByMode:    negated(a.dmOffBy),
-		DanmakuSpeed:     dm.Speed,
-		DanmakuSize:      dm.Size,
-		DanmakuWeight:    dm.Weight,
-		DanmakuStroke:    dm.Stroke,
-		DanmakuOpacity:   dm.Opacity,
-		DanmakuArea:      dm.Area,
-		DanmakuMerge:     dmMerge,
-		DanmakuMergeText: a.dmMergeText,
-		DanmakuOverBars:  a.dmOverBars,
-		DanmakuBlock:     a.dmBlock,
-		Quality:          a.quality,
-		LiveQuality:      a.liveQuality,
-		Volume:           a.volume,
-		PlaybackSpeed:    playbackSpeed,
+		AutoNext:            a.autoNext,
+		BiliAutoNext:        new(a.biliAutoNext),
+		ReverseNext:         a.reverseNext,
+		FollowLatest:        a.followLatest,
+		SearchVideos:        a.searchVideos,
+		IsolatedSearch:      maps.Clone(a.isolatedSearch),
+		SearchRetentionDays: a.effectiveSearchRetentionDays(),
+		SkipLive:            a.skipLive,
+		LiveStay:            a.liveStay,
+		SkipAds:             a.skipAds,
+		DouyinFilter:        a.dyf.rules,
+		QuietLikes:          a.quietLikes,
+		HideDouyinHot:       a.hideDouyinHot,
+		HideDouyinGuess:     a.hideGuess,
+		LoudnessNorm:        a.loudnessNorm,
+		Danmaku:             !a.dmOff,
+		DanmakuByMode:       negated(a.dmOffBy),
+		DanmakuSpeed:        dm.Speed,
+		DanmakuSize:         dm.Size,
+		DanmakuWeight:       dm.Weight,
+		DanmakuStroke:       dm.Stroke,
+		DanmakuOpacity:      dm.Opacity,
+		DanmakuArea:         dm.Area,
+		DanmakuMerge:        dmMerge,
+		DanmakuMergeText:    a.dmMergeText,
+		DanmakuOverBars:     a.dmOverBars,
+		DanmakuBlock:        a.dmBlock,
+		Quality:             a.quality,
+		LiveQuality:         a.liveQuality,
+		Volume:              a.volume,
+		PlaybackSpeed:       playbackSpeed,
 		SystemMediaControls: func() *bool {
 			if !a.systemMediaControlsOff {
 				return nil
@@ -2901,6 +2905,7 @@ func (a *app) settingsChannelsBody(s *settingsUI, includeAccounts bool) {
 		})
 	})
 	s.group("搜索历史", func() {
+		a.settingsSearchRetentionRows(s)
 		s.disclosure("isolated-search", "独立搜索历史", "开启后只显示本模式的搜索记录，也不向其他模式共享", "", false, &a.hubUI.isolationOpen, func() {
 			for _, src := range a.allHubSources() {
 				label := a.hubSourceLabel(src)
