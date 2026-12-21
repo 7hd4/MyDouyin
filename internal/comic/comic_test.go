@@ -2469,3 +2469,59 @@ class RecCoverSource extends ComicSource {
 		t.Fatalf("Variants[1].PosterURL = %q, want empty", det.Variants[1].PosterURL)
 	}
 }
+
+func TestVeneraSourceIdleWorkerEviction(t *testing.T) {
+	t.Parallel()
+
+	const srcJS = `
+class IdleEvictSource extends ComicSource {
+  name = "Idle Evict";
+  key = "idle_evict";
+  version = "1.0.0";
+  minAppVersion = "1.0.0";
+  url = "https://example.com/idle.js";
+  comic = {
+    loadInfo: async (id) => ({ title: "Title-" + id, cover: "", chapters: { "1": "Ch1" } }),
+    loadEp: async () => ({ images: [] }),
+  };
+}
+`
+	src, err := NewVeneraSource(srcJS, "https://example.com/idle.js", "", "", "", false, true)
+	if err != nil {
+		t.Fatalf("NewVeneraSource: %v", err)
+	}
+	defer src.Close()
+
+	src.poolMu.Lock()
+	src.idleTTL = 30 * time.Millisecond
+	if len(src.idle) > 0 {
+		src.armIdleTimerLocked(src.idleTTL)
+	}
+	src.poolMu.Unlock()
+
+	if _, err := src.LoadInfo(context.Background(), "1"); err != nil {
+		t.Fatalf("LoadInfo before eviction: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		src.poolMu.Lock()
+		n := len(src.idle)
+		src.poolMu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	src.poolMu.Lock()
+	remaining := len(src.idle)
+	src.poolMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("idle workers after TTL = %d, want 0", remaining)
+	}
+
+	det, err := src.LoadInfo(context.Background(), "2")
+	if err != nil || det.Title != "Title-2" {
+		t.Fatalf("LoadInfo after eviction = (%+v, %v), want Title-2", det, err)
+	}
+}

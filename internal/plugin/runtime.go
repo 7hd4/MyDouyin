@@ -29,6 +29,7 @@ const (
 	maxDecodeBytes      = 16 << 20
 	maxDecodeNodes      = 600_000
 	maxIdleWorkers      = 8
+	idleWorkerTTL       = 45 * time.Second
 	allEpisodesPageSize = 100
 	maxAllEpisodesTotal = 2000
 )
@@ -48,6 +49,7 @@ type runtimeWorker struct {
 	rethrowFn  moejs.Value
 	callCtx    context.Context
 	finishLoad func()
+	idleAt     time.Time
 }
 
 func (w *runtimeWorker) close() {
@@ -79,9 +81,12 @@ type scriptInstance struct {
 
 	legacyHostConfig bool
 
-	poolMu sync.Mutex
-	idle   []*runtimeWorker
-	closed bool
+	poolMu    sync.Mutex
+	idle      []*runtimeWorker
+	idleTimer *time.Timer
+	idleGen   uint64
+	idleTTL   time.Duration
+	closed    bool
 }
 
 func newScriptInstance(m Manifest, cfg RuntimeConfig, hist *HistoryStore, compiled *compiledPlugin) (*scriptInstance, error) {
@@ -125,9 +130,75 @@ func (s *scriptInstance) Reconfigure(cfg RuntimeConfig) error {
 	return s.net.applyConfig(cfg)
 }
 
+func (s *scriptInstance) workerIdleTTL() time.Duration {
+	if s.idleTTL > 0 {
+		return s.idleTTL
+	}
+	return idleWorkerTTL
+}
+
+func (s *scriptInstance) stopIdleTimerLocked() {
+	s.idleGen++
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+}
+
+func (s *scriptInstance) armIdleTimerLocked(delay time.Duration) {
+	s.stopIdleTimerLocked()
+	if s.closed || len(s.idle) == 0 {
+		return
+	}
+	if delay < time.Millisecond {
+		delay = time.Millisecond
+	}
+	gen := s.idleGen
+	s.idleTimer = time.AfterFunc(delay, func() {
+		s.evictIdleWorkers(gen)
+	})
+}
+
+func (s *scriptInstance) evictIdleWorkers(gen uint64) {
+	s.poolMu.Lock()
+	if s.closed || gen != s.idleGen {
+		s.poolMu.Unlock()
+		return
+	}
+	s.idleTimer = nil
+	if len(s.idle) == 0 {
+		s.poolMu.Unlock()
+		return
+	}
+	now := time.Now()
+	ttl := s.workerIdleTTL()
+	cut := 0
+	for cut < len(s.idle) && now.Sub(s.idle[cut].idleAt) >= ttl {
+		cut++
+	}
+	var evict []*runtimeWorker
+	if cut > 0 {
+		evict = append(evict, s.idle[:cut]...)
+		remaining := copy(s.idle, s.idle[cut:])
+		for i := remaining; i < len(s.idle); i++ {
+			s.idle[i] = nil
+		}
+		s.idle = s.idle[:remaining]
+	}
+	if len(s.idle) > 0 {
+		s.armIdleTimerLocked(ttl - now.Sub(s.idle[0].idleAt))
+	}
+	s.poolMu.Unlock()
+
+	for _, w := range evict {
+		w.close()
+	}
+}
+
 func (s *scriptInstance) Close() error {
 	s.poolMu.Lock()
 	s.closed = true
+	s.stopIdleTimerLocked()
 	workers := s.idle
 	s.idle = nil
 	s.poolMu.Unlock()
@@ -229,6 +300,9 @@ func (s *scriptInstance) acquireWorker() (*runtimeWorker, error) {
 		w := s.idle[n-1]
 		s.idle[n-1] = nil
 		s.idle = s.idle[:n-1]
+		if len(s.idle) == 0 {
+			s.stopIdleTimerLocked()
+		}
 		s.poolMu.Unlock()
 		return w, nil
 	}
@@ -252,11 +326,16 @@ func (s *scriptInstance) releaseWorker(w *runtimeWorker, poisoned bool) {
 		w.close()
 		return
 	}
+	w.idleAt = time.Now()
 	s.idle = append(s.idle, w)
+	if s.idleTimer == nil {
+		s.armIdleTimerLocked(s.workerIdleTTL())
+	}
 	s.poolMu.Unlock()
 }
 
 func (s *scriptInstance) newWorker() (*runtimeWorker, error) {
+	WarmSharedIntrinsics()
 	rt := moejs.NewRuntime(moejs.Options{
 		MemoryLimit: pluginMemoryLimit,
 		Importer:    s.compiled.importer,
