@@ -213,10 +213,40 @@ final class LongPlayerViewController: UIViewController {
     private var detailSplitWidth: NSLayoutConstraint!
     private let splitDividerView = UIView()
 
+    struct PortraitStageMetrics: Equatable {
+        let collapsedHeight: CGFloat
+        let expandedHeight: CGFloat
+
+        var isCollapsible: Bool {
+            expandedHeight > collapsedHeight + 8
+        }
+
+        var travel: CGFloat {
+            max(0, expandedHeight - collapsedHeight)
+        }
+
+        func height(for collapseProgress: CGFloat) -> CGFloat {
+            guard isCollapsible else { return expandedHeight }
+            let clamped = max(0, min(1, collapseProgress))
+            return round(expandedHeight - (expandedHeight - collapsedHeight) * clamped)
+        }
+    }
+
+    private(set) var portraitStageMetrics = PortraitStageMetrics(collapsedHeight: 244, expandedHeight: 244)
+    private(set) var isCollapsiblePortraitVideo: Bool = false
+    private(set) var portraitCollapseProgress: CGFloat = 0
+    private var portraitCollapseCardId: String = ""
+    private var isAdjustingNestedScroll: Bool = false
+    private var isNestedScrollDragging: Bool = false
+    private var nestedScrollLastOffsetY: CGFloat = 0
+    private var tabBarPanStartProgress: CGFloat = 0
+    private(set) var tabBarPanGesture: UIPanGestureRecognizer!
+
     // MARK: - Portrait Detail Panel
 
     private let portraitDetailContainer = UIView()
     private let tabBarContainer = UIView()
+    private let portraitGrabberView = UIView()
     private let tabButtonsStack = UIStackView()
     private var tabButtons: [UIButton] = []
     private let tabUnderline = UIView()
@@ -320,6 +350,7 @@ final class LongPlayerViewController: UIViewController {
 
     init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil, initialTab: Int = 0) {
         self.card = card
+        self.portraitCollapseCardId = card.id
         let resolvedEpisode = episodeIndex ?? (card.episode > 0 ? card.episode - 1 : 0)
         self.episodeIndex = max(0, resolvedEpisode)
         self.startsAtResume = episodeIndex == nil && offlineDownload == nil
@@ -620,6 +651,7 @@ final class LongPlayerViewController: UIViewController {
         view.addSubview(stageContainer)
 
         videoHost.isUserInteractionEnabled = false
+        videoHost.accessibilityIdentifier = "longPlayer.videoHost"
         videoHost.translatesAutoresizingMaskIntoConstraints = false
         stageContainer.addSubview(videoHost)
 
@@ -658,6 +690,7 @@ final class LongPlayerViewController: UIViewController {
         danmakuLayerView.backgroundColor = .clear
         danmakuLayerView.clipsToBounds = true
         danmakuLayerView.isUserInteractionEnabled = false
+        danmakuLayerView.accessibilityIdentifier = "longPlayer.danmakuLayer"
         danmakuLayerView.translatesAutoresizingMaskIntoConstraints = false
         stageContainer.addSubview(danmakuLayerView)
         danmakuEngine.overlay.frame = danmakuLayerView.bounds
@@ -1187,8 +1220,24 @@ final class LongPlayerViewController: UIViewController {
         portraitDetailContainer.addSubview(splitDividerView)
 
         tabBarContainer.backgroundColor = PlayerPalette.panelBg
+        tabBarContainer.accessibilityIdentifier = "longPlayer.tabBarContainer"
         tabBarContainer.translatesAutoresizingMaskIntoConstraints = false
         portraitDetailContainer.addSubview(tabBarContainer)
+
+        portraitGrabberView.backgroundColor = Theme.textTertiary.withAlphaComponent(0.35)
+        portraitGrabberView.layer.cornerRadius = 2
+        portraitGrabberView.isUserInteractionEnabled = false
+        portraitGrabberView.isHidden = true
+        portraitGrabberView.accessibilityIdentifier = "longPlayer.portraitGrabber"
+        portraitGrabberView.translatesAutoresizingMaskIntoConstraints = false
+        tabBarContainer.addSubview(portraitGrabberView)
+
+        let headerPan = UIPanGestureRecognizer(target: self, action: #selector(handleTabBarPan(_:)))
+        headerPan.maximumNumberOfTouches = 1
+        headerPan.isEnabled = false
+        headerPan.delegate = self
+        tabBarContainer.addGestureRecognizer(headerPan)
+        tabBarPanGesture = headerPan
 
         tabButtonsStack.axis = .horizontal
         tabButtonsStack.alignment = .center
@@ -1274,6 +1323,8 @@ final class LongPlayerViewController: UIViewController {
         introScrollView.showsHorizontalScrollIndicator = false
         introScrollView.alwaysBounceVertical = true
         introScrollView.keyboardDismissMode = .interactive
+        introScrollView.delegate = self
+        introScrollView.accessibilityIdentifier = "longPlayer.introScrollView"
         introScrollView.contentInset = UIEdgeInsets(top: 12, left: 0, bottom: 36, right: 0)
         introScrollView.translatesAutoresizingMaskIntoConstraints = false
         tabsPagingScrollView.addSubview(introScrollView)
@@ -1288,6 +1339,7 @@ final class LongPlayerViewController: UIViewController {
         commentsScrollView.alwaysBounceVertical = true
         commentsScrollView.keyboardDismissMode = .interactive
         commentsScrollView.delegate = self
+        commentsScrollView.accessibilityIdentifier = "longPlayer.commentsScrollView"
         commentsScrollView.contentInset = UIEdgeInsets(top: 8, left: 0, bottom: 84, right: 0)
         commentsScrollView.translatesAutoresizingMaskIntoConstraints = false
         tabsPagingScrollView.addSubview(commentsScrollView)
@@ -1318,6 +1370,11 @@ final class LongPlayerViewController: UIViewController {
             tabBarContainer.leadingAnchor.constraint(equalTo: portraitDetailContainer.leadingAnchor),
             tabBarContainer.trailingAnchor.constraint(equalTo: portraitDetailContainer.trailingAnchor),
             tabBarContainer.heightAnchor.constraint(equalToConstant: 44),
+
+            portraitGrabberView.topAnchor.constraint(equalTo: tabBarContainer.topAnchor, constant: 4),
+            portraitGrabberView.centerXAnchor.constraint(equalTo: tabBarContainer.centerXAnchor),
+            portraitGrabberView.widthAnchor.constraint(equalToConstant: 34),
+            portraitGrabberView.heightAnchor.constraint(equalToConstant: 4),
 
             tabButtonsStack.leadingAnchor.constraint(equalTo: tabBarContainer.leadingAnchor, constant: Theme.Space.lg),
             tabButtonsStack.centerYAnchor.constraint(equalTo: tabBarContainer.centerYAnchor),
@@ -1833,6 +1890,7 @@ final class LongPlayerViewController: UIViewController {
 
         switch mode {
         case .fullscreen:
+            syncPortraitCollapseChrome(collapsible: false)
             NSLayoutConstraint.activate([
                 stageLandscapeTop,
                 stageLandscapeBottom,
@@ -1841,6 +1899,7 @@ final class LongPlayerViewController: UIViewController {
                 detailPortraitLeading,
             ])
         case .landscapeSplit:
+            syncPortraitCollapseChrome(collapsible: false)
             detailSplitWidth.constant = panelWidth
             NSLayoutConstraint.activate([
                 stagePortraitTop,
@@ -1861,43 +1920,184 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
-    /// Gives landscape 16:9 streams an exact 16:9 stage (matching official Bilibili) and expands
-    /// smoothly for vertical or square videos instead of boxing them into 16:9.
-    private func updatePortraitStageHeight(for size: CGSize, animated: Bool) {
-        guard size.width > 0, size.height > 0, stageLayoutMode(for: size) == .portraitStacked, !useGrid else { return }
-        let ratio: CGFloat
-        let vSize = engine.state.videoSize
-        if vSize.width > 0 && vSize.height > 0 {
-            ratio = vSize.height / vSize.width
-        } else if let s = session {
-            if s.card.isVertical {
-                ratio = 16.0 / 9.0
-            } else if s.aspectRatio > 0 {
-                ratio = 1.0 / CGFloat(s.aspectRatio)
-            } else {
-                ratio = 9.0 / 16.0
-            }
-        } else if card.isVertical || card.aspect == .vertical || card.aspect == .portrait {
-            ratio = 1.15
-        } else {
-            ratio = 9.0 / 16.0
-        }
-
-        let target: CGFloat
+    static func portraitStageMetrics(for size: CGSize, videoRatio ratio: CGFloat) -> PortraitStageMetrics {
+        let collapsedHeight = max(210, round(size.width * 9.0 / 16.0))
+        let expandedHeight: CGFloat
         if ratio > 0.72 {
             let maxPortrait = round(size.height * 0.56)
-            target = min(maxPortrait, max(280, round(size.width * min(ratio, 1.25))))
+            expandedHeight = min(maxPortrait, max(280, round(size.width * min(ratio, 1.25))))
         } else {
-            target = max(210, round(size.width * 9.0 / 16.0))
+            expandedHeight = collapsedHeight
         }
+        return PortraitStageMetrics(collapsedHeight: collapsedHeight, expandedHeight: expandedHeight)
+    }
 
-        guard abs(stagePortraitHeight.constant - target) > 1.5 else { return }
+    static func resolvedPortraitCollapseTarget(currentProgress: CGFloat, panVelocityY: CGFloat) -> CGFloat {
+        if panVelocityY < -250 { return 1.0 }
+        if panVelocityY > 250 { return 0.0 }
+        return currentProgress >= 0.5 ? 1.0 : 0.0
+    }
+
+    static func resolvedPortraitCollapseTarget(currentProgress: CGFloat, scrollVelocityY: CGFloat) -> CGFloat {
+        if scrollVelocityY > 0.25 { return 1.0 }
+        if scrollVelocityY < -0.25 { return 0.0 }
+        return currentProgress >= 0.5 ? 1.0 : 0.0
+    }
+
+    private func currentVideoAspectRatio() -> CGFloat {
+        let vSize = engine.state.videoSize
+        if vSize.width > 0 && vSize.height > 0 {
+            return vSize.height / vSize.width
+        } else if let s = session {
+            if s.card.isVertical {
+                return 16.0 / 9.0
+            } else if s.aspectRatio > 0 {
+                return 1.0 / CGFloat(s.aspectRatio)
+            } else {
+                return 9.0 / 16.0
+            }
+        } else if card.isVertical || card.aspect == .vertical || card.aspect == .portrait {
+            return 1.15
+        } else {
+            return 9.0 / 16.0
+        }
+    }
+
+    private func syncPortraitCollapseChrome(collapsible: Bool) {
+        isCollapsiblePortraitVideo = collapsible
+        portraitGrabberView.isHidden = !collapsible
+        tabBarPanGesture?.isEnabled = collapsible
+    }
+
+    private func resetPortraitCollapseProgress() {
+        portraitCollapseCardId = card.id
+        portraitCollapseProgress = 0
+        isNestedScrollDragging = false
+    }
+
+    private func setPortraitCollapseProgress(_ progress: CGFloat, animated: Bool) {
+        let clamped = isCollapsiblePortraitVideo ? max(0, min(1, progress)) : 0
+        portraitCollapseProgress = clamped
+        let targetHeight = portraitStageMetrics.height(for: clamped)
+        guard abs(stagePortraitHeight.constant - targetHeight) > 0.5 else { return }
+        stagePortraitHeight.constant = targetHeight
+        if animated && isViewLoaded && view.window != nil {
+            UIView.animate(
+                withDuration: 0.22,
+                delay: 0,
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.view.layoutIfNeeded()
+            }
+        } else if isViewLoaded {
+            view.layoutIfNeeded()
+        }
+    }
+
+    /// Gives landscape 16:9 streams an exact 16:9 stage (matching official Bilibili) and expands
+    /// smoothly for vertical or square videos instead of boxing them into 16:9. Preserves the
+    /// user's collapse progress for the active video across layout, buffering, and HUD updates.
+    private func updatePortraitStageHeight(for size: CGSize, animated: Bool) {
+        if card.id != portraitCollapseCardId {
+            portraitCollapseCardId = card.id
+            portraitCollapseProgress = 0
+        }
+        guard size.width > 0, size.height > 0, stageLayoutMode(for: size) == .portraitStacked, !useGrid else {
+            syncPortraitCollapseChrome(collapsible: false)
+            return
+        }
+        let metrics = Self.portraitStageMetrics(for: size, videoRatio: currentVideoAspectRatio())
+        portraitStageMetrics = metrics
+        if !metrics.isCollapsible {
+            portraitCollapseProgress = 0
+        }
+        syncPortraitCollapseChrome(collapsible: metrics.isCollapsible)
+
+        let target = metrics.height(for: portraitCollapseProgress)
+        guard abs(stagePortraitHeight.constant - target) > 0.5 else { return }
         stagePortraitHeight.constant = target
         if animated && isViewLoaded && view.window != nil {
             UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
                 self.view.layoutIfNeeded()
             }
         }
+    }
+
+    @objc func handleTabBarPan(_ gesture: UIPanGestureRecognizer) {
+        guard isCollapsiblePortraitVideo else { return }
+        let travel = portraitStageMetrics.travel
+        guard travel > 0 else { return }
+
+        switch gesture.state {
+        case .began:
+            tabBarPanStartProgress = portraitCollapseProgress
+            if commentInputField.isFirstResponder {
+                commentInputField.resignFirstResponder()
+            }
+        case .changed:
+            let translationY = gesture.translation(in: view).y
+            let nextProgress = tabBarPanStartProgress - (translationY / travel)
+            setPortraitCollapseProgress(nextProgress, animated: false)
+        case .ended, .cancelled, .failed:
+            let velocityY = gesture.velocity(in: view).y
+            let target = Self.resolvedPortraitCollapseTarget(
+                currentProgress: portraitCollapseProgress,
+                panVelocityY: velocityY
+            )
+            setPortraitCollapseProgress(target, animated: true)
+        default:
+            break
+        }
+    }
+
+    private func handleNestedPortraitCollapseScroll(for scrollView: UIScrollView) -> Bool {
+        guard !isAdjustingNestedScroll else { return true }
+        guard isNestedScrollDragging, isCollapsiblePortraitVideo else {
+            nestedScrollLastOffsetY = scrollView.contentOffset.y
+            return false
+        }
+        let travel = portraitStageMetrics.travel
+        guard travel > 0 else {
+            nestedScrollLastOffsetY = scrollView.contentOffset.y
+            return false
+        }
+
+        let currentY = scrollView.contentOffset.y
+        let topOffsetY = -scrollView.adjustedContentInset.top
+        let dy = currentY - nestedScrollLastOffsetY
+
+        if dy > 0 && currentY > topOffsetY && portraitCollapseProgress < 1.0 {
+            let upwardDelta = min(dy, currentY - topOffsetY)
+            let remainingCollapse = (1.0 - portraitCollapseProgress) * travel
+            let consumed = min(upwardDelta, remainingCollapse)
+            let nextProgress = min(1.0, portraitCollapseProgress + (consumed / travel))
+            let heldY = currentY - consumed
+
+            isAdjustingNestedScroll = true
+            defer { isAdjustingNestedScroll = false }
+            setPortraitCollapseProgress(nextProgress, animated: false)
+            scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: heldY)
+            nestedScrollLastOffsetY = heldY
+            return true
+        }
+
+        if dy < 0 && currentY < topOffsetY && portraitCollapseProgress > 0.0 {
+            let pullDelta = min(-dy, topOffsetY - currentY)
+            let remainingExpand = portraitCollapseProgress * travel
+            let consumed = min(pullDelta, remainingExpand)
+            let nextProgress = max(0.0, portraitCollapseProgress - (consumed / travel))
+            let heldY = currentY + consumed
+
+            isAdjustingNestedScroll = true
+            defer { isAdjustingNestedScroll = false }
+            setPortraitCollapseProgress(nextProgress, animated: false)
+            scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: heldY)
+            nestedScrollLastOffsetY = heldY
+            return true
+        }
+
+        nestedScrollLastOffsetY = currentY
+        return false
     }
 
     // MARK: - Stage Content Refresh
@@ -4126,8 +4326,10 @@ final class LongPlayerViewController: UIViewController {
     private func playEpisode(_ index: Int) {
         guard let episode = currentEpisodes.first(where: { $0.index == index }) else { return }
         episodeIndex = index
+        resetPortraitCollapseProgress()
         engine.reopen({ $0.episodeIndex = index; $0.episodeId = episode.id }, keepPosition: false)
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         rebuildInfoTab()
     }
 
@@ -4342,6 +4544,7 @@ final class LongPlayerViewController: UIViewController {
         engine.close()
         stopDanmaku()
         card = next
+        resetPortraitCollapseProgress()
         detail = store.coreRepository == nil ? store.repository.detail(for: next) : Self.emptyDetail(for: next, seasons: seasons)
         comments = detail.comments
         commentsLoadedFor = ""
@@ -5085,6 +5288,7 @@ final class LongPlayerViewController: UIViewController {
         }
         activeLiveTileIndex = sender.tag
         card = liveRooms[sender.tag]
+        resetPortraitCollapseProgress()
         detail = store.coreRepository == nil ? store.repository.detail(for: card) : Self.emptyDetail(for: card)
         comments = detail.comments
         commentsLoadedFor = ""
@@ -5374,8 +5578,10 @@ final class LongPlayerViewController: UIViewController {
             onSelectEpisode: { [weak self] epIdx in
                 guard let self, let ep = season.episodes.first(where: { $0.index == epIdx }) else { return }
                 self.episodeIndex = epIdx
+                self.resetPortraitCollapseProgress()
                 self.engine.reopen({ $0.routeId = "season"; $0.episodeIndex = epIdx; $0.episodeId = ep.id }, keepPosition: false)
                 self.refreshStageContent()
+                self.updatePortraitStageHeight(for: self.view.bounds.size, animated: true)
                 self.rebuildInfoTab()
             }
         )
@@ -5543,6 +5749,13 @@ extension LongPlayerViewController: UIGestureRecognizerDelegate {
         if gestureRecognizer === dismissCommentKeyboardTap {
             return commentInputField.isFirstResponder
         }
+        if gestureRecognizer === tabBarPanGesture {
+            guard isCollapsiblePortraitVideo, let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+                return false
+            }
+            let velocity = pan.velocity(in: view)
+            return abs(velocity.y) > abs(velocity.x)
+        }
         if gestureRecognizer === stageSingleTap {
             return !useGrid
         }
@@ -5556,6 +5769,9 @@ extension LongPlayerViewController: UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === tabBarPanGesture {
+            return isCollapsiblePortraitVideo
+        }
         if gestureRecognizer === dismissCommentKeyboardTap {
             guard commentInputField.isFirstResponder else { return false }
             let pt = touch.location(in: commentFooterContainer)
@@ -5583,6 +5799,11 @@ extension LongPlayerViewController: UIScrollViewDelegate {
         if scrollView === tabsPagingScrollView {
             isProgrammaticTabScroll = false
             hasBuiltLiveChatForCurrentSwipe = false
+            return
+        }
+        if scrollView === introScrollView || scrollView === commentsScrollView {
+            isNestedScrollDragging = true
+            nestedScrollLastOffsetY = scrollView.contentOffset.y
         }
     }
 
@@ -5616,6 +5837,11 @@ extension LongPlayerViewController: UIScrollViewDelegate {
             }
             return
         }
+        if scrollView === introScrollView || scrollView === commentsScrollView {
+            if handleNestedPortraitCollapseScroll(for: scrollView) {
+                return
+            }
+        }
         guard scrollView === commentsScrollView, commentsHasMore, !isLoadingComments else { return }
         let remaining = scrollView.contentSize.height - scrollView.contentOffset.y - scrollView.bounds.height
         if remaining < 240 {
@@ -5623,9 +5849,37 @@ extension LongPlayerViewController: UIScrollViewDelegate {
         }
     }
 
+    func scrollViewWillEndDragging(
+        _ scrollView: UIScrollView,
+        withVelocity velocity: CGPoint,
+        targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        guard scrollView === introScrollView || scrollView === commentsScrollView else { return }
+        guard isCollapsiblePortraitVideo,
+              portraitCollapseProgress > 0.001,
+              portraitCollapseProgress < 0.999 else { return }
+        let target = Self.resolvedPortraitCollapseTarget(
+            currentProgress: portraitCollapseProgress,
+            scrollVelocityY: velocity.y
+        )
+        let topOffsetY = -scrollView.adjustedContentInset.top
+        targetContentOffset.pointee.y = max(topOffsetY, scrollView.contentOffset.y)
+        setPortraitCollapseProgress(target, animated: true)
+    }
+
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if scrollView === tabsPagingScrollView, !decelerate {
             finishTabPagingTransition()
+            return
+        }
+        if scrollView === introScrollView || scrollView === commentsScrollView {
+            isNestedScrollDragging = false
+            if isCollapsiblePortraitVideo,
+               portraitCollapseProgress > 0.001,
+               portraitCollapseProgress < 0.999 {
+                let target: CGFloat = portraitCollapseProgress >= 0.5 ? 1.0 : 0.0
+                setPortraitCollapseProgress(target, animated: true)
+            }
         }
     }
 
