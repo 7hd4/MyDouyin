@@ -2295,12 +2295,39 @@ class AppViewModel internal constructor(
                 // Each category advertises different years, regions, styles and sort IDs.
                 mapOf(key to value)
             }
+            mode == Mode.FANQIE && ch == "discover" && key == "gender" && value != (old[key] ?: "") -> {
+                // Switching 男频 / 女频 / 全部 swaps the category list; keep status/score if chosen.
+                buildMap {
+                    if (value.isNotEmpty()) put("gender", value)
+                    old["status"]?.takeIf { it.isNotEmpty() }?.let { put("status", it) }
+                    old["score"]?.takeIf { it.isNotEmpty() }?.let { put("score", it) }
+                }
+            }
+            mode == Mode.FANQIE && ch == "discover" && key == "category" && value != (old[key] ?: "") -> {
+                // Switching category resets category-specific upstream filter keys while keeping gender/status/score.
+                buildMap {
+                    old["gender"]?.takeIf { it.isNotEmpty() }?.let { put("gender", it) }
+                    if (value.isNotEmpty()) put("category", value)
+                    old["status"]?.takeIf { it.isNotEmpty() }?.let { put("status", it) }
+                    old["score"]?.takeIf { it.isNotEmpty() }?.let { put("score", it) }
+                }
+            }
             else -> old + (key to value)
         }
         if (mode == Mode.YOUTUBE && ch == YOUTUBE_SUBS && key == "shorts") {
             modePreferences.edit().putBoolean(PREF_YOUTUBE_HIDE_SHORTS, value == "hide").apply()
         }
         loadFeed(mode, ch, next)
+    }
+
+    /** Switches a filter on the active creator profile (e.g. B站 UP主 投稿视频 / 动态, #1134). */
+    fun setCreatorFilter(key: String, value: String) {
+        val ui = creator ?: return
+        val feedKey = feedKey(ui.source, ui.channel)
+        val old = feeds[feedKey]?.filter ?: emptyMap()
+        val next = (old + (key to value)).filterValues { it.isNotEmpty() }
+        if (next == old) return
+        loadFeed(ui.source, ui.channel, next)
     }
 
     private fun FeedState.ready(key: String, page: FeedPage): FeedState {
@@ -2424,6 +2451,21 @@ class AppViewModel internal constructor(
             }
         }
         if (m == mode && page == Page.FEED) channelId?.let { ensureFeed(m, it) }
+    }
+
+    /**
+     * Invalidates only Fanqie's personal shelf/recent channels (and Hongguo's synced track shelf),
+     * leaving 推荐 (discover) and 排行 (rank) intact so returning from a book never auto-refreshes (#1308).
+     */
+    private fun invalidateFanqieShelves() {
+        feeds.remove(feedKey(Mode.FANQIE, "shelf"))
+        feeds.remove(feedKey(Mode.FANQIE, "recent"))
+        feeds.remove(feedKey(Mode.HONGGUO, "track"))
+        if (mode == Mode.HONGGUO && page == Page.FEED && channelId == "track") {
+            ensureFeed(Mode.HONGGUO, "track")
+        } else if (mode == Mode.FANQIE && page == Page.FEED && (channelId == "shelf" || channelId == "recent")) {
+            channelId?.let { ensureFeed(Mode.FANQIE, it) }
+        }
     }
 
     private fun invalidateAllModes() {
@@ -2812,8 +2854,8 @@ class AppViewModel internal constructor(
         private set
 
     fun openDetail(card: MediaCard) {
-        // A photo note has no episodes to play: its page is the note itself, from the shelves too (#1100).
-        if (card.isPhotoNote) return openDynamicPost(card)
+        // Dynamic posts and photo notes have no episodes to play: open the post sheet directly (#1100, #1134).
+        if (card.isDynamicPostCard) return openDynamicPost(card)
         beginPhoneRoute()
         val ui = DetailUi(card)
         detail = ui
@@ -3175,7 +3217,11 @@ class AppViewModel internal constructor(
             runCatching { c.interact(InteractRequest(card.source, card.id, action, target, card.authorId)) }
                 .onSuccess { a ->
                     detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
-                    if (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA || card.source == Mode.WEREAD || isComicMode(card.source)) invalidateMode(card.source)
+                    if (card.source == Mode.FANQIE) {
+                        invalidateFanqieShelves()
+                    } else if (card.source == Mode.XIMALAYA || card.source == Mode.WEREAD || isComicMode(card.source)) {
+                        invalidateMode(card.source)
+                    }
                     if (card.source == Mode.YOUTUBE && action == InteractAction.COLLECT) {
                         feeds.remove(feedKey(Mode.YOUTUBE, "library"))
                         showToast(actionToast(card.source, action, a))
@@ -6028,7 +6074,11 @@ class AppViewModel internal constructor(
         readerNext = null
         viewModelScope.launch {
             saved?.join()
-            invalidateMode(Mode.FANQIE)
+            if (book == null || book.source == Mode.FANQIE) {
+                invalidateFanqieShelves()
+            } else {
+                invalidateMode(book.source)
+            }
             refreshHistory()
             val d = detail
             if (book != null && d != null && d.card.id == book.id) fetchDetail(d.card)
