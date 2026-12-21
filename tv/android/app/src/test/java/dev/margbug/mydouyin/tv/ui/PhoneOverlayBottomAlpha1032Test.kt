@@ -131,7 +131,11 @@ class PhoneOverlayBottomAlpha1032Test {
         assertEquals(0.8f, OverlayAppearance(captionShown = false, captionAlpha = 0.1f, controlsAlpha = 0.8f).effectiveControlsAlpha(), 0.001f)
     }
 
-    private fun advanceFrames() {
+    private fun advanceFrames(ms: Long = 0L) {
+        if (ms > 0L) {
+            compose.mainClock.advanceTimeBy(ms)
+            ShadowLooper.idleMainLooper()
+        }
         repeat(3) {
             compose.mainClock.advanceTimeByFrame()
             ShadowLooper.idleMainLooper()
@@ -149,7 +153,8 @@ class PhoneOverlayBottomAlpha1032Test {
             vm.embeddedFeedKey == "douyin/recommend" && vm.playback.session?.id == "d0"
         }
         compose.runMain { vm.playback.onFirstFrameRendered() }
-        advanceFrames()
+        // Let PhoneShell's AnimatedVisibility exit animation for PhoneFloatingDock (300ms) finish cleanly before sampling.
+        advanceFrames(ms = 600L)
 
         // All three controls from the #1032 report are present: 弹幕 toggle, 横屏 (fullscreen) pill, progress+time.
         compose.onNodeWithContentDescription("弹幕").assertExists()
@@ -191,7 +196,7 @@ class PhoneOverlayBottomAlpha1032Test {
             vm.embeddedFeedKey == "hongguo/recommend" && vm.playback.session?.id == "h0"
         }
         compose.runMain { vm.playback.onFirstFrameRendered() }
-        advanceFrames()
+        advanceFrames(ms = 600L)
 
         compose.onNodeWithTag(SHORT_DRAMA_BAR_TAG).assertExists()
         val dramaFull = brightest(compose.onNodeWithTag(SHORT_DRAMA_BAR_TAG))
