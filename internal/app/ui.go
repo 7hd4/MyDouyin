@@ -655,8 +655,8 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { a.stepZoom(1) }) // ⌘+ where + takes Shift
 	c.OnWindowShortcut(ui.Cmd, ui.KeyMinus, func() { a.stepZoom(-1) })
 	c.OnWindowShortcut(ui.Cmd, ui.Key0, func() { a.stepZoom(0) })
-	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.zoomWheel)
-	a.mainVideo.wheel = a.zoomWheel
+	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.windowWheel)
+	a.mainVideo.wheel = a.windowWheel
 	a.dragTrack.watch(root)
 	root.ObserveInput(func(ev ui.InputEvent) {
 		a.autoScrollInput(c, ev)
@@ -2326,7 +2326,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 	}
 	stageW := box.LayoutBounds().W // the wheel's halves (#972), in its own units as ev.X
 	box.HandleInput(func(ev ui.InputEvent) bool {
-		if a.zoomWheel(ev) {
+		if a.windowWheel(ev) {
 			return true
 		}
 		// Ctrl/Cmd+Wheel or trackpad pinch zooms the video stage instead of
@@ -4374,7 +4374,7 @@ func (a *app) toggleFullScreen() {
 
 func (a *app) volumeWheel(nudge func(float64)) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
-		if a.zoomWheel(ev) {
+		if a.windowWheel(ev) {
 			return true
 		}
 		delta, ok := a.wheelVolume(ev)
@@ -4539,7 +4539,7 @@ func (a *app) refreshFunc() func() {
 // than going to another episode.
 func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
-		if a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) || a.zoomWheel(ev) {
+		if a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) || a.windowWheel(ev) {
 			return true
 		}
 		switch {

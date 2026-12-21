@@ -242,7 +242,7 @@ func (a *app) pluginNoteStep(p *pluginApp, workID string, delta int) {
 // momentum steps no further.
 func (a *app) pluginNoteWheel(p *pluginApp, workID string) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
-		if a.zoomWheel(ev) {
+		if a.windowWheel(ev) {
 			return true
 		}
 		if ev.Kind != ui.InputScroll || ev.DY == 0 {

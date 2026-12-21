@@ -1213,7 +1213,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		Padding(padTop, rightPad, 0, leftPad).Gap(4).
 		AlignItems(ui.Center).
 		Background(cs.stripBg).
-		DragWindow()
+		DragWindow().HandleInput(a.browserTabBarWheel)
 	if floating {
 		bar.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	}
@@ -1567,7 +1567,8 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 	bar := ui.Column(c.Key("browser-sidebar")).Width(browserSideBarWidth).FillHeight().
 		Padding(topPad, 10, 10, 10).Gap(8).
 		Background(onOff(floating, pal.popover, pal.raised)).
-		BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline)
+		BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).
+		HandleInput(a.browserTabBarWheel)
 
 	bar.Children(func() {
 		ui.Row(c.Key("browser-side-header")).Height(28).AlignItems(ui.Center).Gap(6).DragWindow().Children(func() {
