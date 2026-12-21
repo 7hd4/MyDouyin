@@ -30,9 +30,9 @@ var radioCoverPalettes = []radioCoverPalette{
 }
 
 // isRadioPlugin: the 阅读听书 group's listening plugins; its reading ones
-// (reader capability, like MyWXRead) show books, not stations.
+// (reader/comic capability, like MyWXRead/MyComic) show books/comics, not stations.
 func isRadioPlugin(p *pluginApp) bool {
-	return p != nil && (p.manifest.EffectiveGroup() == plugin.GroupReadListen && !p.hasCap(plugin.CapReader) || p.id == "radio")
+	return p != nil && (p.manifest.EffectiveGroup() == plugin.GroupReadListen && !p.hasCap(plugin.CapReader) && !p.hasCap(plugin.CapComic) || p.id == "radio")
 }
 
 func isRadioCard(p *pluginApp, card plugin.CatalogCard) bool {
@@ -186,6 +186,9 @@ func (a *app) pluginView(c *ui.Context) {
 	}
 	a.pluginEnsureLoadedFor(p)
 	a.ensurePluginUIPrefsLoaded(p)
+	if p.hasCap(plugin.CapComicSources) {
+		a.pluginComicDrainNotices(p)
+	}
 
 	_, winH := a.roomSize(c)
 	prefix := "pl-" + p.id
@@ -207,6 +210,10 @@ func (a *app) pluginView(c *ui.Context) {
 			a.pluginReaderView(c, p, top) // full-canvas, as in MyFanqie
 			return
 		}
+		if top := p.top(); top != nil && top.kind == pluginPageComicReader {
+			a.pluginComicReaderView(c, p, top) // full-canvas comic reader
+			return
+		}
 		a.pluginDock(c, p, winH)
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
@@ -226,6 +233,8 @@ func (a *app) pluginView(c *ui.Context) {
 						a.pluginPlayerView(c, p, top)
 					case pluginPageGallery:
 						a.pluginGalleryView(c, p, top)
+					case pluginPageComicDetail:
+						a.pluginComicDetailView(c, p, top)
 					}
 					return
 				}
@@ -266,7 +275,7 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 		case pluginRootHome:
 			items = append(items, pluginDockItem{key: "home", icon: iconCompass, label: "推荐", root: pluginRootHome})
 		case pluginRootCatalog:
-			catLbl := onOff(p.hasCap(plugin.CapReader), "分类", onOff(isRadioPlugin(p), "电台库", "影视库"))
+			catLbl := onOff(p.hasCap(plugin.CapReader) || p.hasCap(plugin.CapComic), "分类", onOff(isRadioPlugin(p), "电台库", "影视库"))
 			items = append(items, pluginDockItem{key: "catalog", icon: iconGrid, label: catLbl, root: pluginRootCatalog})
 		case pluginRootShortDrama:
 			items = append(items, pluginDockItem{key: "short", icon: iconDrama, label: "短剧", root: pluginRootShortDrama})
@@ -449,6 +458,9 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 	if p == nil {
 		return
 	}
+	if p.hasCap(plugin.CapComicSources) {
+		a.pluginComicTopRight(c, p)
+	}
 	if pluginIsFeed(p) {
 		a.pluginFeedTopRight(c, p)
 	}
@@ -507,6 +519,9 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 
 func (a *app) pluginDialogs(c *ui.Context) {
 	p := a.activePlugin()
+	if p != nil && p.hasCap(plugin.CapComicSources) && a.pluginComicDialogs(c, p) {
+		return
+	}
 	if p != nil && p.webLogin != nil {
 		a.pluginWebDialog(c, p)
 		return
@@ -949,6 +964,9 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 			a.pluginReaderHero(c, p, innerW)
 		} else {
 			a.pluginHomeHead(c, p)
+			if p.hasCap(plugin.CapComicSources) {
+				a.pluginComicExploreBar(c, p)
+			}
 		}
 
 		if reader {
@@ -965,13 +983,19 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 
 		if (p.homeLoading || p.hasCap(plugin.CapWebLogin) && p.authLoading) && len(p.homeSections) == 0 {
 			loadMsg := onOff(isRadioPlugin(p), "正在加载推荐电台…", "正在加载推荐片单…")
-			if reader {
+			if p.hasCap(plugin.CapComic) {
+				loadMsg = "正在加载漫画…"
+			} else if reader {
 				loadMsg = "正在加载…"
 			}
 			ui.Text(c, tl(loadMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
 		if p.homeLoaded && len(p.homeSections) == 0 && p.homeErr == "" {
+			if p.hasCap(plugin.CapComicSources) {
+				a.pluginComicEmptyState(c, p)
+				return
+			}
 			ui.Text(c, tl(onOff(reader, "书架还是空的，去搜索框找一本书", "暂无推荐内容"))).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			if !p.manifest.HomePreload || !p.homeHasMore {
 				return
@@ -1041,7 +1065,9 @@ func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
 	ui.Row(c.Key(prefix + "-home-head")).AlignItems(ui.Center).Children(func() {
 		title := p.displayLabel() + "推荐"
 		sub := "热播影视精选与你的续看片单"
-		if isRadioPlugin(p) {
+		if p.hasCap(plugin.CapComic) {
+			sub = "追更书架与多源漫画发现"
+		} else if isRadioPlugin(p) {
 			sub = "全球直播电台精选与最近收听"
 		} else if p.hasCap(plugin.CapShortDrama) {
 			sub = "热播电影、剧集、动漫、短剧与你的续看片单"
@@ -1107,6 +1133,10 @@ func (a *app) pluginContinueWatchingRail(c *ui.Context, p *pluginApp, entries []
 }
 
 func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
+	if p.hasCap(plugin.CapComicSources) {
+		a.pluginComicCatalogView(c, p)
+		return
+	}
 	inset, cols, cardW := a.pluginPosterLayout(c)
 	prefix := "pl-" + p.id
 	fgs := p.catalogFilterGroups()
@@ -1140,12 +1170,18 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 		a.pluginErrorBanner(c, prefix+":catalog", p.catalog.err, func() { a.pluginLoadCatalogFor(p, false) })
 
 		if p.catalog.loading && len(p.catalog.items) == 0 {
-			loadMsg := onOff(p.hasCap(plugin.CapReader), "正在加载分类内容…", onOff(isRadioPlugin(p), "正在检索电台库…", "正在检索影视库…"))
+			loadMsg := onOff(p.hasCap(plugin.CapComic), "正在加载漫画分类…", onOff(p.hasCap(plugin.CapReader), "正在加载分类内容…", onOff(isRadioPlugin(p), "正在检索电台库…", "正在检索影视库…")))
 			ui.Text(c, tl(loadMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
 		if p.catalog.loaded && len(p.catalog.items) == 0 && p.catalog.err == "" {
-			emptyMsg := onOff(p.hasCap(plugin.CapReader), "没有符合筛选条件的内容", onOff(isRadioPlugin(p), "没有符合筛选条件的电台", "没有符合筛选条件的影视"))
+			if p.hasCap(plugin.CapComicSources) {
+				if mgr := pluginComicManager(p); mgr == nil || len(mgr.EnabledSources()) == 0 {
+					a.pluginComicEmptyState(c, p)
+					return
+				}
+			}
+			emptyMsg := onOff(p.hasCap(plugin.CapComic), "没有符合筛选条件的漫画", onOff(p.hasCap(plugin.CapReader), "没有符合筛选条件的内容", onOff(isRadioPlugin(p), "没有符合筛选条件的电台", "没有符合筛选条件的影视")))
 			ui.Text(c, tl(emptyMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
@@ -1400,7 +1436,9 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 			rawText(c, onOff(pg.list != "", pg.title, pg.query)).FontSize(18.5).FontWeight(700).TextColor(pal.strong).SingleLine().Shrink(1).MinWidth(0)
 			if l.loaded && pg.list == "" {
 				foundMsg := fmt.Sprintf("共找到 %d 部相关影视", len(l.items))
-				if isRadioPlugin(p) {
+				if p.hasCap(plugin.CapComic) {
+					foundMsg = fmt.Sprintf("共找到 %d 部相关漫画", len(l.items))
+				} else if isRadioPlugin(p) {
 					foundMsg = fmt.Sprintf("共找到 %d 个相关电台", len(l.items))
 				} else if p.hasCap(plugin.CapReader) {
 					foundMsg = fmt.Sprintf("共找到 %d 本相关书籍", len(l.items))
@@ -1433,7 +1471,9 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 
 		if l.loading && len(l.items) == 0 {
 			searchLoad := onOff(isRadioPlugin(p), "正在搜索电台库…", "正在搜索片库…")
-			if p.hasCap(plugin.CapReader) {
+			if p.hasCap(plugin.CapComic) {
+				searchLoad = "正在搜索漫画…"
+			} else if p.hasCap(plugin.CapReader) {
 				searchLoad = "正在搜索书籍…"
 			} else if isInsPlugin(p) {
 				searchLoad = "正在搜索帖子…"
@@ -1445,7 +1485,9 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		}
 		if l.loaded && len(l.items) == 0 && l.err == "" {
 			emptyMsg := onOff(hasAI, "没有找到匹配的影视，可点击右上角「改用 AI 智能找片」试试剧情检索", "没有找到匹配的影视")
-			if isRadioPlugin(p) {
+			if p.hasCap(plugin.CapComic) {
+				emptyMsg = "没有找到相关漫画"
+			} else if isRadioPlugin(p) {
 				emptyMsg = "没有找到匹配的电台"
 			} else if p.hasCap(plugin.CapReader) {
 				emptyMsg = "没有找到相关书籍"

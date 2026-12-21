@@ -51,6 +51,12 @@ const (
 	// CapAudio declares the plugin's works are listened to (radio, podcasts,
 	// music): the desktop shows its library and history as audio.
 	CapAudio = "audio"
+	// CapComic declares the plugin serves image-page manga/comic chapters
+	// (comicChapter/saveComicProgress hooks or ComicReader).
+	CapComic = "comic"
+	// CapComicSources declares the plugin hosts user-managed third-party comic
+	// source subscriptions such as Venera JS sources.
+	CapComicSources = "comic_sources"
 )
 
 // RuntimeConfig configures network and persistence paths for one plugin instance.
@@ -182,12 +188,14 @@ func (m Manifest) HasCapability(capName string) bool {
 
 // IsAudio reports whether the plugin serves audio. Plugins that predate
 // CapAudio count as audio when they sit in the read/listen group without
-// serving text chapters.
+// serving text or comic chapters.
 func (m Manifest) IsAudio() bool {
 	switch {
 	case m.HasCapability(CapAudio):
 		return true
 	case m.HasCapability(CapReader):
+		return false
+	case m.HasCapability(CapComic):
 		return false
 	}
 	return m.EffectiveGroup() == GroupReadListen
@@ -914,6 +922,54 @@ type ChapterProgress struct {
 type ChapterReader interface {
 	ReadChapter(ctx context.Context, bookID, itemID string) (ChapterContent, error)
 	SaveChapterProgress(ctx context.Context, p ChapterProgress) error
+}
+
+// ComicPage is one image page in a comic chapter (manifest capability "comic").
+type ComicPage struct {
+	Index    int    `json:"index"`
+	URL      string `json:"url"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	ImageKey string `json:"image_key,omitempty"`
+}
+
+// ComicChapter is one image-page comic chapter returned by ComicReader.
+type ComicChapter struct {
+	BookID    string      `json:"book_id"`
+	BookTitle string      `json:"book_title,omitempty"`
+	ChapterID string      `json:"chapter_id"`
+	Title     string      `json:"title"`
+	Index     int         `json:"index"`
+	Total     int         `json:"total"`
+	PrevID    string      `json:"prev_id,omitempty"`
+	NextID    string      `json:"next_id,omitempty"`
+	PageIndex int         `json:"page_index,omitempty"`
+	Pages     []ComicPage `json:"pages,omitempty"`
+}
+
+// ComicProgress is a reading position upload for one comic chapter.
+type ComicProgress struct {
+	BookID         string  `json:"book_id"`
+	ChapterID      string  `json:"chapter_id"`
+	ChapterTitle   string  `json:"chapter_title,omitempty"`
+	ChapterIndex   int     `json:"chapter_index,omitempty"`
+	PageIndex      int     `json:"page_index,omitempty"`
+	TotalPages     int     `json:"total_pages,omitempty"`
+	ScrollFraction float64 `json:"scroll_fraction,omitempty"`
+}
+
+// ComicReader is optionally implemented by plugin runtimes that serve
+// image-page comic chapters (manifest capability "comic").
+type ComicReader interface {
+	ComicChapter(ctx context.Context, bookID, chapterID string) (ComicChapter, error)
+	SaveComicProgress(ctx context.Context, p ComicProgress) error
+}
+
+// ImageFetcher is optionally implemented by plugin runtimes that fetch,
+// authenticate, or descramble images directly in Go. Returning ok=false
+// instructs the caller to fall back to standard HTTP image fetching.
+type ImageFetcher interface {
+	FetchImage(ctx context.Context, rawURL string) (data []byte, contentType string, ok bool, err error)
 }
 
 // Factory builds an Instance for a custom/mock registered plugin (used in tests

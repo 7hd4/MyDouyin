@@ -18,6 +18,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.serializer
@@ -112,6 +113,7 @@ class CoreClient(
      */
     private val healthHttp by lazy { this.http.newBuilder().callTimeout(HEALTH_TIMEOUT_S, TimeUnit.SECONDS).build() }
     private val updateHttp by lazy { this.http.newBuilder().callTimeout(UPDATE_TIMEOUT_S, TimeUnit.SECONDS).build() }
+    private val comicLongHttp by lazy { this.http.newBuilder().readTimeout(COMIC_INTERACTIVE_TIMEOUT_S, TimeUnit.SECONDS).build() }
 
     /**
      * 重置内核连接: drops the calls still waiting for a slot and the idle sockets, so the next calls start on fresh
@@ -357,6 +359,87 @@ class CoreClient(
     suspend fun fanqieAudioStream(request: FanqieAudioStreamRequest): FanqieAudioStream =
         post(v1("fanqie", "audio", "stream"), request)
 
+    // --- Comic (Plan C / Venera) ---
+
+    suspend fun comicChapter(mode: Mode, bookId: String, chapterId: String = ""): ComicChapter =
+        get(v1("modes", mode.id, "comic", "chapter").addQueryParameter("id", bookId).addQueryParameter("ep", chapterId))
+
+    suspend fun saveComicProgress(mode: Mode, progress: ComicProgress) {
+        post<ComicProgress, Map<String, Boolean>>(v1("modes", mode.id, "comic", "progress"), progress)
+    }
+
+    suspend fun comicSources(mode: Mode): ComicSourcesPayload =
+        get(v1("modes", mode.id, "comic", "sources"))
+
+    suspend fun addComicRepo(mode: Mode, url: String): ComicRepoSubscription =
+        post(v1("modes", mode.id, "comic", "repos"), ComicRepoUrlRequest(url))
+
+    suspend fun refreshComicRepo(mode: Mode, url: String): ComicRepoSubscription =
+        post(v1("modes", mode.id, "comic", "repos", "refresh"), ComicRepoUrlRequest(url))
+
+    suspend fun removeComicRepo(mode: Mode, url: String) {
+        send<Unit>("DELETE", v1("modes", mode.id, "comic", "repos").addQueryParameter("url", url))
+    }
+
+    suspend fun installComicSource(
+        mode: Mode,
+        url: String = "",
+        script: String = "",
+        repoUrl: String = "",
+        allowLocal: Boolean = false,
+    ): ComicSourceMeta =
+        post(v1("modes", mode.id, "comic", "sources"), ComicInstallSourceRequest(url, script, repoUrl, allowLocal))
+
+    suspend fun updateComicSource(
+        mode: Mode,
+        key: String,
+        enabled: Boolean? = null,
+        allowLocal: Boolean? = null,
+        networkMode: String? = null,
+        proxyUrl: String? = null,
+        settings: Map<String, JsonElement>? = null,
+        callbackKey: String? = null,
+    ): ComicSourceMeta =
+        send(
+            "PUT",
+            v1("modes", mode.id, "comic", "sources", key),
+            json(ComicUpdateSourceRequest(enabled, allowLocal, networkMode, proxyUrl, settings, callbackKey)),
+            if (!callbackKey.isNullOrBlank()) comicLongHttp else http,
+        )
+
+    suspend fun removeComicSource(mode: Mode, key: String) {
+        send<Unit>("DELETE", v1("modes", mode.id, "comic", "sources", key))
+    }
+
+    suspend fun authComicSource(
+        mode: Mode,
+        key: String,
+        action: String,
+        username: String = "",
+        password: String = "",
+        cookie: String = "",
+        url: String = "",
+        userAgent: String = "",
+    ): ComicSourceAuthResult =
+        post(
+            v1("modes", mode.id, "comic", "sources", key, "auth"),
+            ComicSourceAuthRequest(action, username, password, cookie, url, userAgent),
+            if (action.equals("login", ignoreCase = true)) comicLongHttp else http,
+        )
+
+    suspend fun comicPrompts(mode: Mode, drain: Boolean = false): ComicPromptsPayload =
+        get(v1("modes", mode.id, "comic", "prompts").apply { if (drain) addQueryParameter("drain", "1") })
+
+    suspend fun respondComicPrompt(mode: Mode, id: String, reply: ComicPromptReply) {
+        post<ComicPromptReply, Map<String, Boolean>>(v1("modes", mode.id, "comic", "prompts", id), reply)
+    }
+
+    suspend fun comicShelf(mode: Mode): List<ComicShelfItem> =
+        get<ComicShelfPayload>(v1("modes", mode.id, "comic", "shelf")).items
+
+    suspend fun checkComicShelfUpdates(mode: Mode): List<ComicShelfItem> =
+        post<Map<String, String>, ComicShelfPayload>(v1("modes", mode.id, "comic", "shelf", "check-updates"), emptyMap()).items
+
     // --- Hongguo ---
 
     suspend fun deleteHongguoReservation(itemId: String, seriesId: String, online: Boolean) {
@@ -482,11 +565,18 @@ class CoreClient(
     private suspend inline fun <reified T> getNow(url: HttpUrl.Builder, transport: OkHttpClient): T =
         decode(serializer(), execute("GET", url.build(), null, transport, queued = false))
 
-    private suspend inline fun <reified B, reified T> post(url: HttpUrl.Builder, body: B): T =
-        send("POST", url, json(body))
+    private suspend inline fun <reified B, reified T> post(
+        url: HttpUrl.Builder,
+        body: B,
+        transport: OkHttpClient = http,
+    ): T = send("POST", url, json(body), transport)
 
-    private suspend inline fun <reified T> send(method: String, url: HttpUrl.Builder, body: RequestBody? = null): T =
-        decode(serializer(), execute(method, url.build(), body))
+    private suspend inline fun <reified T> send(
+        method: String,
+        url: HttpUrl.Builder,
+        body: RequestBody? = null,
+        transport: OkHttpClient = http,
+    ): T = decode(serializer(), execute(method, url.build(), body, transport))
 
     private inline fun <reified B> json(body: B): RequestBody =
         CoreJson.encodeToString(serializer<B>(), body).toRequestBody(JSON)
@@ -530,6 +620,7 @@ class CoreClient(
 
         private const val HEALTH_TIMEOUT_S = 6L
         private const val UPDATE_TIMEOUT_S = 40L
+        private const val COMIC_INTERACTIVE_TIMEOUT_S = 125L
 
         /**
          * Every call goes to the core's one loopback host:port, so OkHttp's default of 5 calls per host let five slow

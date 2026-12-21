@@ -1170,6 +1170,36 @@ func (s *scriptInstance) SaveChapterProgress(ctx context.Context, p ChapterProgr
 	}, nil)
 }
 
+// ComicChapter implements ComicReader when the plugin exports comicChapter.
+func (s *scriptInstance) ComicChapter(ctx context.Context, bookID, chapterID string) (ComicChapter, error) {
+	if !s.compiled.hooks.comicChapter.ok {
+		return ComicChapter{}, ErrUnsupported
+	}
+	var out ComicChapter
+	err := s.callHook(ctx, s.compiled.hooks.comicChapter, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(bookID), moejs.String(chapterID)}, nil
+	}, &out)
+	if err != nil {
+		return ComicChapter{}, err
+	}
+	return cloneComicChapter(out), nil
+}
+
+// SaveComicProgress implements ComicReader when the plugin exports
+// saveComicProgress.
+func (s *scriptInstance) SaveComicProgress(ctx context.Context, p ComicProgress) error {
+	if !s.compiled.hooks.saveComicProgress.ok {
+		return ErrUnsupported
+	}
+	return s.callHook(ctx, s.compiled.hooks.saveComicProgress, func(rt *moejs.Runtime) ([]moejs.Value, error) {
+		arg, err := rt.FromGo(p)
+		if err != nil {
+			return nil, err
+		}
+		return []moejs.Value{arg}, nil
+	}, nil)
+}
+
 // QRSessionPoll implements QRAuthenticator when the plugin exports qrPoll.
 func (s *scriptInstance) QRSessionPoll(ctx context.Context, sessionID string) (QRSessionPoll, error) {
 	if !s.compiled.hooks.qrPoll.ok {

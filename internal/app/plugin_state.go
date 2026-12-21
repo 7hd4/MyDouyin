@@ -24,6 +24,7 @@ import (
 	mygonetproxy "github.com/egoist/mygo/netproxy"
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/comic"
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
@@ -208,7 +209,9 @@ func pluginSubtitle(m plugin.Manifest) string {
 		return "懂片帝 · AI 找片 · 影视 · 短剧"
 	}
 	catalogLbl := "影视库"
-	if m.HasCapability(plugin.CapReader) {
+	if m.HasCapability(plugin.CapComic) {
+		catalogLbl = "漫画库"
+	} else if m.HasCapability(plugin.CapReader) {
 		catalogLbl = "分类"
 	} else if m.EffectiveGroup() == plugin.GroupReadListen || strings.TrimSpace(m.ID) == "radio" {
 		catalogLbl = "电台库"
@@ -421,6 +424,8 @@ const (
 	pluginPageGallery
 	pluginPageReader
 	pluginPageFeedQuestion
+	pluginPageComicDetail
+	pluginPageComicReader
 )
 
 var defaultPluginKindOptions = []plugin.FilterOption{
@@ -542,16 +547,18 @@ type pluginAISearchState struct {
 }
 
 type pluginPage struct {
-	kind    pluginPageKind
-	title   string
-	query   string
-	sort    string // search sort mode (e.g. Top / Latest / Media for timeline search)
-	list    string // a full list (查看全部, a category) instead of a search
-	search  *pluginCardList
-	player  *pluginPlayer
-	gallery *pluginGallery
-	user    *pluginUserPage     // someone's page (plugin_people.go), its notes the search list
-	feedQ   *pluginFeedQuestion // an in-feed question detail page (plugin_feed.go)
+	kind        pluginPageKind
+	title       string
+	query       string
+	sort        string // search sort mode (e.g. Top / Latest / Media for timeline search)
+	list        string // a full list (查看全部, a category) instead of a search
+	search      *pluginCardList
+	player      *pluginPlayer
+	gallery     *pluginGallery
+	user        *pluginUserPage         // someone's page (plugin_people.go), its notes the search list
+	feedQ       *pluginFeedQuestion     // an in-feed question detail page (plugin_feed.go)
+	comicDetail *pluginComicDetailState // a comic's detail and chapters (plugin_comic.go)
+	comicReader *pluginComicReaderState // a comic chapter reader (plugin_comic.go)
 
 	// A reader page hosts MyFanqie's reader (plugin_reader.go).
 	readerOpening bool               // waiting for the book's resume position
@@ -589,6 +596,7 @@ type pluginApp struct {
 	img      *images
 
 	bookSource *pluginBookSource // a reader plugin's books in MyFanqie's reader
+	comic      pluginComicState  // comic reader prefs & source manager state (plugin_comic*.go)
 
 	root  pluginRootKind
 	stack []*pluginPage
@@ -660,9 +668,9 @@ type pluginApp struct {
 	importing   bool
 	logoutBusy  bool
 	authErr     string
-	qr        pluginQRLogin
-	cookieWeb pluginCookieWebLogin
-	webSign   pluginWebSign
+	qr          pluginQRLogin
+	cookieWeb   pluginCookieWebLogin
+	webSign     pluginWebSign
 	// authByCookie / authByWeb: the sign-in dialog of a plugin that takes
 	// cookies shows 导入 Cookie or 网页扫码 in place of its native QR code.
 	authByCookie bool
@@ -855,6 +863,14 @@ func (p *pluginApp) initImages(a *app) {
 	referer := strings.TrimSpace(p.manifest.Network.ImageReferer)
 	pid := p.id
 	im := newImages(func(rawURL string) ([]byte, error) {
+		if fetcher, ok := p.inst.(plugin.ImageFetcher); ok {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			data, _, handled, err := fetcher.FetchImage(ctx, rawURL)
+			cancel()
+			if handled {
+				return data, err
+			}
+		}
 		u, err := url.Parse(strings.TrimSpace(rawURL))
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return nil, fmt.Errorf("plugin %s: invalid poster url", pid)
@@ -918,6 +934,10 @@ func (p *pluginApp) initImages(a *app) {
 		im.keep, im.budget = pluginWaterfallPictureKeep, pluginWaterfallPictureBudget
 		im.slots = make(chan struct{}, 24)
 		im.decoding = make(chan struct{}, 6)
+	} else if p.hasCap(plugin.CapComic) {
+		im.keep, im.budget = 48, 64<<20
+		im.slots = make(chan struct{}, 16)
+		im.soft = make(chan struct{}, 4)
 	}
 	p.img = im
 }
@@ -1004,6 +1024,11 @@ func (a *app) pluginSuspend(id string) {
 		p.closeCookieWebLogin()
 		a.pluginStopWebSign(p)
 		p.authOpen = false
+		p.comic.sourcesOpen = false
+		a.pluginComicCloseWebModal(p)
+		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil {
+			a.pluginComicSaveProgress(p, top.comicReader)
+		}
 		if p.ai.cancel != nil {
 			p.ai.cancel()
 			p.ai.cancel = nil
@@ -1063,7 +1088,7 @@ func (p *pluginApp) inputFocused(c *ui.Context) bool {
 		return false
 	}
 	if c.Focused(p.searchBox) || c.Focused(p.ai.inputBox) || c.Focused(p.cookieBox) ||
-		c.Focused(p.tl.composerBox) || p.feed.commentInputFocused(c) {
+		c.Focused(p.tl.composerBox) || p.feed.commentInputFocused(c) || p.comic.inputFocused(c) {
 		return true
 	}
 	if top := p.top(); top != nil {
@@ -1079,7 +1104,7 @@ func (p *pluginApp) inputFocused(c *ui.Context) bool {
 
 func (a *app) pluginModalOpen() bool {
 	p := a.activePlugin()
-	return p != nil && (p.webLogin != nil || p.authOpen && p.hasCap(plugin.CapCookieAuth))
+	return p != nil && (p.webLogin != nil || p.comic.sourcesOpen || p.comic.sources.webModal != nil || a.pluginComicHasPendingPrompt(p) || p.authOpen && p.hasCap(plugin.CapCookieAuth))
 }
 
 func (a *app) pluginPopFor(p *pluginApp) bool {
@@ -1099,6 +1124,12 @@ func (a *app) pluginPopFor(p *pluginApp) bool {
 		a.pluginCloseReader(p)
 		a.pluginSyncReading(p, false)
 	}
+	if top.kind == pluginPageComicReader {
+		a.pluginComicCloseReader(p, top.comicReader)
+	}
+	if top.kind == pluginPageComicDetail {
+		a.pluginComicCloseDetail(top.comicDetail)
+	}
 	return true
 }
 
@@ -1112,8 +1143,24 @@ func (a *app) pluginEscape() bool {
 		a.pluginDismissLogin(p)
 		return true
 	}
+	if p != nil && p.comic.sources.webModal != nil {
+		a.pluginComicCloseWebModal(p)
+		return true
+	}
+	if p != nil && a.pluginComicCancelActivePrompt(p) {
+		return true
+	}
+	if p != nil && p.comic.sourcesOpen {
+		p.comic.sourcesOpen = false
+		return true
+	}
 	if p != nil && p.authOpen {
 		p.authOpen = false
+		p.comic.sourcesOpen = false
+		a.pluginComicCloseWebModal(p)
+		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil {
+			a.pluginComicSaveProgress(p, top.comicReader)
+		}
 		p.stopQR()
 		p.closeCookieWebLogin()
 		p.cookieWeb.relogin = false
@@ -1130,6 +1177,12 @@ func (a *app) pluginEscape() bool {
 	}
 	if a.pluginPlayerEscape(p) {
 		return true
+	}
+	if p != nil {
+		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil && top.comicReader.tocOpen {
+			top.comicReader.tocOpen = false
+			return true
+		}
 	}
 	if a.pluginFeedEscape(p) {
 		return true
@@ -1254,9 +1307,27 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 	p.homeErr = ""
 	gen := p.homeGen
 	inst := p.inst
+	var comicMgr *comic.Manager
+	var comicExploreSrc string
+	var comicExploreTab int
+	if p.hasCap(plugin.CapComicSources) {
+		comicMgr = pluginComicManager(p)
+		comicExploreSrc = p.comic.explore.sourceKey
+		comicExploreTab = p.comic.explore.tabIdx
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
-		feed, err := inst.HomeFeed(ctx, cursor)
+		var (
+			feed           plugin.HomeFeed
+			err            error
+			chosenComicSrc string
+			chosenComicTab int
+		)
+		if comicMgr != nil {
+			feed, chosenComicSrc, chosenComicTab, err = pluginComicFetchHomeFeed(ctx, comicMgr, comicExploreSrc, comicExploreTab, cursor, more)
+		} else {
+			feed, err = inst.HomeFeed(ctx, cursor)
+		}
 		cancel()
 		a.post(func() {
 			if !a.pluginAlive(p) || p.homeGen != gen {
@@ -1269,6 +1340,10 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 			}
 			p.homeLoaded = true
 			p.homeErr = ""
+			if comicMgr != nil && chosenComicSrc != "" {
+				p.comic.explore.sourceKey = chosenComicSrc
+				p.comic.explore.tabIdx = chosenComicTab
+			}
 			if p.homeSecIndex == nil {
 				p.homeSecIndex = map[string]int{}
 			}
@@ -1280,10 +1355,11 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 				}
 			}
 			before := len(p.homePreload.seen)
+			addedComicCards := 0
 			for _, sec := range feed.Sections {
 				key := strings.TrimSpace(sec.ID)
 				idx, exists := p.homeSecIndex[key]
-				if exists && (!more || !p.manifest.HomePreload) {
+				if exists && (!more || (!p.manifest.HomePreload && comicMgr == nil)) {
 					continue
 				}
 				if p.manifest.HomePreload {
@@ -1294,16 +1370,26 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 				}
 				if exists {
 					dst := &p.homeSections[idx]
-					dst.Cards = append(dst.Cards, sec.Cards...)
+					if comicMgr != nil {
+						var added int
+						dst.Cards, added = appendUniqueComicCards(dst.Cards, sec.Cards)
+						addedComicCards += added
+					} else {
+						dst.Cards = append(dst.Cards, sec.Cards...)
+					}
 					continue
 				}
 				if key != "" {
 					p.homeSecIndex[key] = len(p.homeSections)
 				}
+				addedComicCards += len(sec.Cards)
 				p.homeSections = append(p.homeSections, sec)
 			}
 			p.homeCursor = strings.TrimSpace(feed.NextCursor)
 			p.homeHasMore = feed.HasMore && p.homeCursor != ""
+			if comicMgr != nil && more && addedComicCards == 0 {
+				p.homeHasMore = false
+			}
 			p.homePreload.stalled = p.manifest.HomePreload && more &&
 				(p.homeCursor == cursor || len(p.homePreload.seen) == before)
 			a.pluginFillReading(p)
@@ -1317,6 +1403,12 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 func (a *app) pluginLoadCatalogFor(p *pluginApp, more bool) {
 	if p == nil || p.inst == nil || p.catalog == nil || p.catalog.loading {
 		return
+	}
+	if p.hasCap(plugin.CapComicSources) {
+		if mgr := pluginComicManager(p); mgr != nil {
+			a.pluginComicLoadCatalog(p, mgr, more)
+			return
+		}
 	}
 	l := p.catalog
 	reqPage := 1
@@ -2049,6 +2141,10 @@ func (a *app) pluginImportCookieFor(p *pluginApp, raw string) {
 				return
 			}
 			p.authOpen = false
+			p.comic.sourcesOpen = false
+			if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil {
+				a.pluginComicSaveProgress(p, top.comicReader)
+			}
 			p.closeCookieWebLogin()
 			p.cookieWeb.relogin = false
 			p.cookieWeb.initialized = false
@@ -2121,6 +2217,10 @@ func (a *app) pluginLogoutFor(p *pluginApp) {
 			p.authInfo = plugin.AuthInfo{}
 			p.authChecked = true
 			p.authOpen = false
+			p.comic.sourcesOpen = false
+			if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil {
+				a.pluginComicSaveProgress(p, top.comicReader)
+			}
 			p.cookieWeb.relogin = false
 			p.cookieWeb.initialized = false
 			a.pluginClearCookieWebSessions(p)
@@ -2208,6 +2308,8 @@ func pluginKindLabel(kind string) string {
 		return "短剧"
 	case "radio":
 		return "电台"
+	case "comic":
+		return "漫画"
 	case plugin.ContentKindGallery:
 		return "图文"
 	default:

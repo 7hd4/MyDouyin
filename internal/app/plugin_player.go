@@ -1100,6 +1100,10 @@ func (a *app) pluginOpenCardFor(p *pluginApp, card plugin.CatalogCard) {
 		a.pluginOpenListFor(p, card.Title, card.ID)
 		return
 	}
+	if p.hasCap(plugin.CapComic) || strings.EqualFold(strings.TrimSpace(card.ContentKind), "comic") {
+		a.pluginOpenComicDetail(p, card)
+		return
+	}
 	if p.hist != nil && strings.TrimSpace(card.ID) != "" {
 		if saved, ok := p.hist.Get(strings.TrimSpace(card.ID)); ok {
 			if card.Title == "" {
@@ -1119,6 +1123,16 @@ func (a *app) pluginOpenCardFor(p *pluginApp, card plugin.CatalogCard) {
 }
 
 func (a *app) pluginOpenHistoryEntryFor(p *pluginApp, e plugin.HistoryEntry) {
+	if p != nil && (p.hasCap(plugin.CapComic) || strings.EqualFold(strings.TrimSpace(e.ContentKind), "comic")) {
+		a.pluginOpenComicDetail(p, plugin.CatalogCard{
+			ID:          e.VariantID,
+			Title:       e.Title,
+			PosterURL:   e.PosterURL,
+			ContentKind: "comic",
+			Remarks:     e.Remarks,
+		})
+		return
+	}
 	a.pluginOpenWorkWithEpisodeID(p, plugin.CatalogCard{
 		ID:          e.VariantID,
 		Title:       e.Title,
@@ -1208,6 +1222,10 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 	if pluginReaderOf(p) != nil && !strings.EqualFold(strings.TrimSpace(card.ContentKind), "video") {
 		// Where to resume is the reader's record, not the watch history's episode.
 		a.pluginOpenReaderWork(p, card)
+		return
+	}
+	if p.hasCap(plugin.CapComic) || strings.EqualFold(strings.TrimSpace(card.ContentKind), "comic") {
+		a.pluginOpenComicDetail(p, card)
 		return
 	}
 

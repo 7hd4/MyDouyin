@@ -415,12 +415,12 @@ final class LibraryViewController: UIViewController {
     /// A plugin's own shelf: the first of these channels it has.
     static let pluginShelfChannels = ["shelf", "mine", "track"]
 
-    /// The tab's built-in shelves, then each installed plugin's own shelf channel: a reader or audio
+    /// The tab's built-in shelves, then each installed plugin's own shelf channel: a reader, comic or audio
     /// plugin's under 书架订阅, any other's under 收藏追剧.
     static func remoteShelves(for tab: LibraryTab, plugins: [ModeID], channels: (ModeID) -> [ChannelTab]) -> [RemoteShelf] {
         var shelves = builtinShelves[tab] ?? []
         for mode in plugins {
-            let wantsBookshelf = mode.isReaderMode || mode.isAudioMode
+            let wantsBookshelf = mode.isReaderMode || mode.isAudioMode || mode.isComicMode
             let tabs = channels(mode)
             guard tab == (wantsBookshelf ? .bookshelf : .collections),
                   let channel = pluginShelfChannels.compactMap({ id in tabs.first { $0.id == id } }).first
@@ -1097,15 +1097,17 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
                     guard let self else { return }
                     self.router.openDetail(for: card, from: self)
                 }
+                let isBookshelf = card.source.isReaderMode || card.source.isComicMode
                 let collectAction = UIAction(
-                    title: collected ? "移出收藏" : "加入收藏",
+                    title: collected ? (isBookshelf ? "移出书架" : "移出收藏") : (isBookshelf ? "加入书架" : "加入收藏"),
                     image: UIImage(systemName: collected ? "bookmark.slash" : "bookmark")
                 ) { [weak self] _ in
                     Task { [weak self] in
                         do {
                             try await self?.store.setCollectedRemotely(!collected, card: card)
                             guard let self else { return }
-                            ToastPresenter.show(collected ? "已移出收藏" : "已加入收藏「\(card.title)」", in: self)
+                            let word = isBookshelf ? "书架" : "收藏"
+                            ToastPresenter.show(collected ? "已移出\(word)" : "已加入\(word)「\(card.title)」", in: self)
                         } catch {
                             guard let self else { return }
                             ToastPresenter.show("操作失败：\(error.localizedDescription)", in: self)
@@ -1145,10 +1147,16 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
                         guard let self else { return }
                         self.router.openNovelReader(book: card, chapterIndex: max(0, card.episode - 1), from: self)
                     })
+                } else if card.source.isComicMode {
+                    actions.append(UIAction(title: "继续阅读", image: UIImage(systemName: "book")) { [weak self] _ in
+                        guard let self else { return }
+                        self.router.openComicReader(comic: card, chapterId: nil, detail: nil, from: self)
+                    })
                 }
                 if isInCollectionsTab {
+                    let isBookshelf = card.source.isReaderMode || card.source.isComicMode
                     actions.append(UIAction(
-                        title: "取消收藏",
+                        title: isBookshelf ? "移出书架" : "取消收藏",
                         image: UIImage(systemName: "bookmark.slash"),
                         attributes: .destructive
                     ) { [weak self] _ in

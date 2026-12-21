@@ -481,3 +481,39 @@ func cloneCommentsPage(in CommentsPage) CommentsPage {
 		ReplyHasMore: in.ReplyHasMore,
 	}
 }
+
+func cloneComicPage(in ComicPage) ComicPage {
+	return ComicPage{
+		Index:    in.Index,
+		URL:      strings.Clone(in.URL),
+		Width:    in.Width,
+		Height:   in.Height,
+		ImageKey: strings.Clone(in.ImageKey),
+	}
+}
+
+func cloneComicPages(in []ComicPage) []ComicPage {
+	if in == nil {
+		return nil
+	}
+	out := make([]ComicPage, len(in))
+	for i, p := range in {
+		out[i] = cloneComicPage(p)
+	}
+	return out
+}
+
+func cloneComicChapter(in ComicChapter) ComicChapter {
+	return ComicChapter{
+		BookID:    strings.Clone(in.BookID),
+		BookTitle: strings.Clone(in.BookTitle),
+		ChapterID: strings.Clone(in.ChapterID),
+		Title:     strings.Clone(in.Title),
+		Index:     in.Index,
+		Total:     in.Total,
+		PrevID:    strings.Clone(in.PrevID),
+		NextID:    strings.Clone(in.NextID),
+		PageIndex: in.PageIndex,
+		Pages:     cloneComicPages(in.Pages),
+	}
+}

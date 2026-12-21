@@ -17,9 +17,11 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"douyin/internal/comic"
 	"douyin/internal/dy"
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
+	"douyin/internal/plugin"
 )
 
 const version = "tvcore-1"
@@ -112,6 +114,24 @@ func (c *Core) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/weread/progress", c.handle(c.legacyWeReadProgress))
 	mux.HandleFunc("GET /api/v1/modes/{mode}/chapter", c.handle(c.modeChapter))
 	mux.HandleFunc("POST /api/v1/modes/{mode}/progress", c.handle(c.modeProgress))
+	mode("GET /api/v1/modes/{mode}/comic/chapter", c.comicChapter)
+	mode("POST /api/v1/modes/{mode}/comic/progress", c.comicProgress)
+	mux.HandleFunc("GET /api/v1/modes/{mode}/comic/image", c.comicImage)
+	mode("GET /api/v1/modes/{mode}/comic/sources", c.comicSources)
+	mode("POST /api/v1/modes/{mode}/comic/repos", c.comicAddRepo)
+	mode("POST /api/v1/modes/{mode}/comic/repos/refresh", c.comicRefreshRepo)
+	mode("DELETE /api/v1/modes/{mode}/comic/repos", c.comicRemoveRepo)
+	mode("POST /api/v1/modes/{mode}/comic/sources", c.comicInstallSource)
+	mode("PUT /api/v1/modes/{mode}/comic/sources/{key}", c.comicUpdateSource)
+	mode("DELETE /api/v1/modes/{mode}/comic/sources/{key}", c.comicRemoveSource)
+	mode("POST /api/v1/modes/{mode}/comic/sources/{key}/auth", c.comicSourceAuth)
+	mode("GET /api/v1/modes/{mode}/comic/categories", c.comicCategories)
+	mode("GET /api/v1/modes/{mode}/comic/shelf", c.comicShelf)
+	mode("POST /api/v1/modes/{mode}/comic/shelf", c.comicAddToShelf)
+	mode("DELETE /api/v1/modes/{mode}/comic/shelf", c.comicRemoveFromShelf)
+	mode("POST /api/v1/modes/{mode}/comic/shelf/check-updates", c.comicCheckShelfUpdates)
+	mode("GET /api/v1/modes/{mode}/comic/prompts", c.comicPrompts)
+	mode("POST /api/v1/modes/{mode}/comic/prompts/{id}", c.comicRespondPrompt)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
@@ -1001,15 +1021,23 @@ func (p recentProvider) Search(context.Context, string) ([]hub.Item, error) {
 func (c *Core) itemCard(it hub.Item) MediaCard {
 	m := Mode(it.Source)
 	meta := c.modeMetaOf(m)
+	cover := c.env.ImageURL(m, it.Cover)
+	if ticket, ok := strings.CutPrefix(strings.TrimSpace(it.Cover), comic.ImageScheme); ok && ticket != "" {
+		q := url.Values{"ticket": {ticket}, "token": {c.env.token}}
+		cover = c.env.apiBase + "/api/v1/modes/" + string(m) + "/comic/image?" + q.Encode()
+	}
 	card := MediaCard{
 		Source: m, ID: it.ID, Title: it.Title, Author: it.Author, AuthorID: it.UID,
-		Cover: c.env.ImageURL(m, it.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
+		Cover: cover, CoverFormat: "auto", Aspect: Aspect16x9,
 		DurationSec: int(it.Duration.Seconds()), ProgressSec: int(it.Progress.Seconds()),
 		Episode: it.Episode, TotalEpisodes: it.TotalEpisodes, Ref: it.Ref, IsLive: it.Live, IsVertical: meta.IsVertical,
 		Subtitle: meta.Label, Extra: map[string]any{},
 	}
 	if meta.IsVertical {
 		card.Aspect = Aspect9x16
+	}
+	if pm, ok := c.pluginManifest(m); ok && pm.HasCapability(plugin.CapComic) {
+		card.Aspect = Aspect2x3
 	}
 	switch m {
 	case ModeHongguo:

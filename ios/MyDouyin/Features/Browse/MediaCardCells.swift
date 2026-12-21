@@ -259,7 +259,7 @@ final class HeroSpotlightCell: UICollectionViewCell {
         }
 
         switch card.source.content {
-        case .reader:
+        case .reader, .comic:
             ctaLabel.text = "立即阅读"
             ctaIcon.image = UIImage(systemName: "book.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
         case .audio:
@@ -496,6 +496,11 @@ final class DramaPosterCardCell: UICollectionViewCell {
         let accent = Theme.accent(for: card.source)
         let bottomTag: String? = {
             if !card.score.isEmpty { return "★ \(card.score)" }
+            if card.source.isComicMode {
+                if !card.badge.isEmpty { return card.badge }
+                if card.totalEpisodes > 1 { return "全\(card.totalEpisodes)话" }
+                return nil
+            }
             if card.totalEpisodes > 1 { return "全\(card.totalEpisodes)集" }
             if !card.badge.isEmpty { return card.badge }
             return nil
@@ -507,7 +512,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
             bottomRightText: bottomTag,
             progress: card.progressFraction,
             progressAccent: accent,
-            bookStyle: card.source.isReaderMode,
+            bookStyle: card.source.isReaderMode || card.source.isComicMode,
             coverURL: card.coverURL
         )
 
@@ -517,6 +522,8 @@ final class DramaPosterCardCell: UICollectionViewCell {
             metaLabel.text = card.likeCountText.isEmpty ? card.publishedText : card.likeCountText
         } else if card.source.isReaderMode {
             metaLabel.text = card.episode > 1 ? "读至第 \(card.episode) 章" : card.author
+        } else if card.source.isComicMode {
+            metaLabel.text = card.episode > 1 ? "读至第 \(card.episode) 话" : (card.subtitle.isEmpty ? card.author : card.subtitle)
         } else if card.source.isAudioMode {
             metaLabel.text = "\(card.author) · \(card.viewerCountText)"
         } else {
@@ -1727,6 +1734,9 @@ final class CinematicHeroCell: UICollectionViewCell {
         case .reader:
             symbolName = "book.fill"
             actionLabel = card.episode > 1 ? "续读 第 \(card.episode) 章" : "开始阅读"
+        case .comic:
+            symbolName = "book.fill"
+            actionLabel = card.episode > 1 ? "继续阅读 第 \(card.episode) 话" : "开始阅读"
         case .audio:
             symbolName = "headphones"
             actionLabel = card.isLive ? "立即收听" : (card.episode > 1 ? "续听 第 \(card.episode) 期" : "立即收听")
@@ -1768,7 +1778,7 @@ final class CinematicHeroCell: UICollectionViewCell {
             if !card.badge.isEmpty { prefixParts.append(card.badge) }
             if !card.author.isEmpty { prefixParts.append(card.author) }
             else { prefixParts.append(card.source.label) }
-        case _ where card.source.group == .vodDrama || [.drama, .reader, .audio].contains(card.source.content):
+        case _ where card.source.group == .vodDrama || [.drama, .reader, .comic, .audio].contains(card.source.content):
             if !card.categoryTag.isEmpty {
                 prefixParts.append(card.categoryTag)
             } else if !card.badge.isEmpty {
@@ -2004,7 +2014,7 @@ final class RankedPosterCardCell: UICollectionViewCell {
             monogram: card.artworkMonogram,
             progress: card.progressFraction,
             progressAccent: accent,
-            bookStyle: card.source.isReaderMode,
+            bookStyle: card.source.isReaderMode || card.source.isComicMode,
             showBottomScrim: card.progressFraction > 0.01,
             coverURL: card.coverURL
         )
@@ -2016,6 +2026,8 @@ final class RankedPosterCardCell: UICollectionViewCell {
             metaLabel.text = card.likeCountText.isEmpty ? card.categoryTag : card.likeCountText
         case _ where card.source.isReaderMode:
             metaLabel.text = card.viewerCountText.isEmpty ? card.author : card.viewerCountText
+        case _ where card.source.isComicMode:
+            metaLabel.text = card.subtitle.isEmpty ? card.author : card.subtitle
         case .bili, .youtube:
             metaLabel.text = card.viewerCountText.isEmpty ? card.author : card.viewerCountText
         default:

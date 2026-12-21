@@ -132,6 +132,114 @@ final class CoreMediaRepository: AsyncMediaRepository {
         Self.chapter(try await client.readChapter(mode: mode, book: bookId, item: itemId))
     }
 
+    // MARK: - Comic
+
+    func comicChapter(mode: ModeID, bookId: String, chapterId: String = "") async throws -> ComicChapterData {
+        var chapter = try await client.comicChapter(mode: mode, bookId: bookId, chapterId: chapterId)
+        chapter.pages = chapter.pages.map { page in
+            var copy = page
+            if let resolved = client.iconURL(page.url) {
+                copy.url = resolved.absoluteString
+            }
+            return copy
+        }
+        return chapter
+    }
+
+    func saveComicProgress(mode: ModeID, _ progress: ComicProgressRequest) async throws {
+        try await client.saveComicProgress(mode: mode, progress)
+    }
+
+    func comicSources(mode: ModeID) async throws -> ComicSourcesData {
+        try await client.comicSources(mode: mode)
+    }
+
+    func addComicRepo(mode: ModeID, url: String) async throws -> ComicRepoSubscriptionData {
+        try await client.addComicRepo(mode: mode, url: url)
+    }
+
+    func refreshComicRepo(mode: ModeID, url: String) async throws -> ComicRepoSubscriptionData {
+        try await client.refreshComicRepo(mode: mode, url: url)
+    }
+
+    func removeComicRepo(mode: ModeID, url: String) async throws {
+        try await client.removeComicRepo(mode: mode, url: url)
+    }
+
+    func installComicSource(
+        mode: ModeID,
+        url: String = "",
+        script: String = "",
+        repoUrl: String = "",
+        allowLocal: Bool = false
+    ) async throws -> ComicSourceMetaData {
+        try await client.installComicSource(mode: mode, url: url, script: script, repoUrl: repoUrl, allowLocal: allowLocal)
+    }
+
+    func updateComicSource(
+        mode: ModeID,
+        key: String,
+        enabled: Bool? = nil,
+        allowLocal: Bool? = nil,
+        networkMode: String? = nil,
+        proxyUrl: String? = nil,
+        settings: [String: JSONValue]? = nil,
+        callbackKey: String? = nil
+    ) async throws -> ComicSourceMetaData {
+        try await client.updateComicSource(
+            mode: mode,
+            key: key,
+            enabled: enabled,
+            allowLocal: allowLocal,
+            networkMode: networkMode,
+            proxyUrl: proxyUrl,
+            settings: settings,
+            callbackKey: callbackKey
+        )
+    }
+
+    func removeComicSource(mode: ModeID, key: String) async throws {
+        try await client.removeComicSource(mode: mode, key: key)
+    }
+
+    func authComicSource(
+        mode: ModeID,
+        key: String,
+        action: String,
+        username: String = "",
+        password: String = "",
+        cookie: String = "",
+        url: String = "",
+        userAgent: String = ""
+    ) async throws -> CoreComicSourceAuthResponse {
+        try await client.authComicSource(
+            mode: mode,
+            key: key,
+            action: action,
+            username: username,
+            password: password,
+            cookie: cookie,
+            url: url,
+            userAgent: userAgent
+        )
+    }
+
+    func comicPrompts(mode: ModeID, drain: Bool = false, source: String = "") async throws -> ComicPromptsResponse {
+        try await client.comicPrompts(mode: mode, drain: drain, source: source)
+    }
+
+    func respondComicPrompt(mode: ModeID, id: String, reply: CoreComicPromptReplyRequest) async throws {
+        try await client.respondComicPrompt(mode: mode, id: id, reply: reply)
+    }
+
+    func comicShelf(mode: ModeID) async throws -> [ComicShelfEntryData] {
+        try await client.comicShelf(mode: mode)
+    }
+
+    func checkComicShelfUpdates(mode: ModeID) async throws -> [ComicShelfEntryData] {
+        try await client.checkComicShelfUpdates(mode: mode)
+    }
+
     func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData] {
         let response = try await client.search(query: query, mode: mode, cursor: cursor)
         return searchSections(response)
@@ -307,7 +415,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             switch mode.content {
             case .reader: return .books
             case .audio: return .audio
-            case .shortVideo, .drama, .video: return kind == "grid" || kind == "mine" ? .grid : .shelves
+            case .comic, .shortVideo, .drama, .video: return kind == "grid" || kind == "mine" ? .grid : .shelves
             }
         }
     }

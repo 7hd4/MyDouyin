@@ -167,7 +167,7 @@ final class BrowseViewController: UIViewController {
             case .shortVideo: return .shortVideo
             case .reader: return .books
             case .audio: return .audio
-            case .drama: return .poster
+            case .drama, .comic: return .poster
             case .video: return mode.group == .videoCommunity || firstAspect == .landscape ? .landscape : .poster
             }
         }
@@ -180,6 +180,8 @@ final class BrowseViewController: UIViewController {
         case empty(String)
         /// MyLive's followed rooms are empty or offline: how to add one (#1111).
         case noLiveRooms
+        /// A comic plugin with `.comicSources` has no cards yet: prompt to open 漫源管理.
+        case noComicSources(String)
         case failed(message: String, action: CoreErrorAction)
     }
 
@@ -231,10 +233,17 @@ final class BrowseViewController: UIViewController {
     private var channelsError: (any Error)?
     private var channelsTask: Task<Void, Never>?
     private var sections: [BrowseSection] = []
+    /// One channel within a mode, used to preserve the last filter bar while a new filter page loads.
+    private struct ChannelFilterScope: Hashable {
+        let mode: ModeID
+        let channelId: String
+    }
+
     /// The chosen value per filter group key; reset when the channel changes.
     private var selectedFilter: [String: String] = [:]
     /// The filter rows past the first are open; reset with `selectedFilter`.
     private var filtersExpanded = false
+    private var lastFiltersByChannel: [ChannelFilterScope: [FilterGroupItem]] = [:]
     private var feedStates: [FeedKey: FeedState] = [:]
     private var feedTasks: [FeedKey: Task<Void, Never>] = [:]
     private var diskStack: [DiskLocation] = []
@@ -396,6 +405,12 @@ final class BrowseViewController: UIViewController {
             self,
             selector: #selector(handleLiveFollowsDidChange),
             name: .myDouyinLiveFollowsDidChange,
+            object: store
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleComicSourcesDidChange),
+            name: .myDouyinComicSourcesDidChange,
             object: store
         )
     }
@@ -698,7 +713,13 @@ final class BrowseViewController: UIViewController {
             browseQuickActionButton.configure(symbolName: "plus", title: "添加")
             browseQuickActionButton.accessibilityLabel = "添加主播或开启多宫格同播"
         default:
-            browseQuickActionButton.isHidden = true
+            if store.activeMode.capabilities.contains(.comicSources) {
+                browseQuickActionButton.isHidden = false
+                browseQuickActionButton.configure(symbolName: "puzzlepiece.extension", title: "漫源管理")
+                browseQuickActionButton.accessibilityLabel = "漫源管理"
+            } else {
+                browseQuickActionButton.isHidden = true
+            }
         }
     }
 
@@ -1264,7 +1285,7 @@ final class BrowseViewController: UIViewController {
         channels = store.channels(for: mode)
         channelsError = nil
         selectedFilter = [:]
-        filtersExpanded = false
+        filtersExpanded = Self.defaultFiltersExpanded(mode: mode, channelId: activeChannel?.id)
         diskStack = []
         loadChannels(for: mode)
 
@@ -1304,7 +1325,7 @@ final class BrowseViewController: UIViewController {
 
         if renderedMode != mode || renderedChannelId != currentChannel?.id {
             selectedFilter = [:]
-            filtersExpanded = false
+            filtersExpanded = Self.defaultFiltersExpanded(mode: mode, channelId: currentChannel?.id)
             diskStack = []
         }
         renderedMode = mode
@@ -1398,6 +1419,7 @@ final class BrowseViewController: UIViewController {
                     next.filters = page.filters
                     next.items = page.snapshot.gridItems
                     next.firstPageCount = page.snapshot.gridItems.count
+                    self.lastFiltersByChannel[ChannelFilterScope(mode: key.mode, channelId: key.channelId)] = page.filters
                 } else {
                     let seen = Set(next.items.map { "\($0.source.rawValue)/\($0.id)" })
                     appendedItems = page.snapshot.gridItems.filter { !seen.contains("\($0.source.rawValue)/\($0.id)") }
@@ -1502,9 +1524,43 @@ final class BrowseViewController: UIViewController {
         }
     }
 
+    static func defaultFiltersExpanded(mode: ModeID, channelId: String?) -> Bool {
+        guard mode.isComicMode || mode.supportsComicSources else { return false }
+        return channelId == "explore" || channelId == "category"
+    }
+
+    /// Returns the next filter map after selecting `value` for `key`.
+    /// In comic modes, changing `source` clears stale `tab`, `category` and `opt*` keys;
+    /// changing `category` clears stale `opt*` keys.
+    static func updatedFilter(
+        _ current: [String: String],
+        selecting value: String,
+        forKey key: String,
+        mode: ModeID
+    ) -> [String: String] {
+        var next = current
+        next[key] = value
+        if mode.isComicMode || mode.supportsComicSources {
+            if key == "source" {
+                next.removeValue(forKey: "tab")
+                next.removeValue(forKey: "category")
+                for existingKey in Array(next.keys) where existingKey.hasPrefix("opt") {
+                    next.removeValue(forKey: existingKey)
+                }
+            } else if key == "category" {
+                for existingKey in Array(next.keys) where existingKey.hasPrefix("opt") {
+                    next.removeValue(forKey: existingKey)
+                }
+            }
+        }
+        return next
+    }
+
     private func selectFilter(_ value: String, for group: FilterGroupItem) {
+        let currentEffective = selectedFilter[group.key] ?? group.options.first?.value ?? ""
+        guard currentEffective != value else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        selectedFilter[group.key] = value
+        selectedFilter = Self.updatedFilter(selectedFilter, selecting: value, forKey: group.key, mode: store.activeMode)
         reloadFeedContent(scrollToTop: false)
     }
 
@@ -1674,9 +1730,10 @@ final class BrowseViewController: UIViewController {
         let feed = state.snapshot(for: key)
         var result = editorialSections(mode: mode, channel: channel, feed: feed, firstPageCount: state.firstPageCount)
 
-        if !state.filters.isEmpty {
+        let activeFilters = resolvedFilters(for: key, state: state)
+        if !activeFilters.isEmpty {
             let heroCount = hasHero(result) ? 1 : 0
-            result.insert(.filterBar(groups: state.filters, expanded: filtersExpanded), at: heroCount)
+            result.insert(.filterBar(groups: activeFilters, expanded: filtersExpanded), at: heroCount)
         }
 
         let hasCards = !feed.gridItems.isEmpty || !feed.shelves.isEmpty || feed.hero != nil
@@ -1684,12 +1741,36 @@ final class BrowseViewController: UIViewController {
             result.append(.status(Self.failure(error)))
         } else if !hasCards {
             let followedLive = mode == .live && !["rec_bili", "rec_dy"].contains(channel.id)
-            let empty: BrowseStatus = followedLive ? .noLiveRooms : .empty("这里还没有内容")
+            let empty: BrowseStatus
+            if followedLive {
+                empty = .noLiveRooms
+            } else if mode.capabilities.contains(.comicSources) {
+                if !activeFilters.isEmpty && channel.id != "shelf" {
+                    empty = .empty("当前筛选条件下暂无漫画")
+                } else {
+                    let text = channel.id == "shelf"
+                        ? "书架还没有漫画\n去发现页找漫画，或在「漫源管理」添加 Venera 漫画源"
+                        : "还没有可用的漫画源\n点击下方「漫源管理」订阅 Venera 源仓库或导入 .js 漫源"
+                    empty = .noComicSources(text)
+                }
+            } else {
+                empty = .empty("这里还没有内容")
+            }
             result.append(.status(state.isLoading ? .loading : empty))
         } else if state.isLoading || state.hasMore {
             result.append(.status(.loadingMore))
         }
         return result
+    }
+
+    private func resolvedFilters(for key: FeedKey, state: FeedState) -> [FilterGroupItem] {
+        if !state.filters.isEmpty {
+            return state.filters
+        }
+        if state.isLoading || state.error != nil {
+            return lastFiltersByChannel[ChannelFilterScope(mode: key.mode, channelId: key.channelId)] ?? []
+        }
+        return []
     }
 
     private func hasHero(_ sections: [BrowseSection]) -> Bool {
@@ -1963,7 +2044,7 @@ final class BrowseViewController: UIViewController {
     private func toggleCollection(_ card: MediaCard) {
         let wanted = !store.isCollected(card)
         let actionVerb: String
-        if card.source.isReaderMode {
+        if card.source.isReaderMode || card.source.isComicMode {
             actionVerb = wanted ? "已加入书架" : "已移出书架"
         } else if card.source.group == .vodDrama || card.source.content == .drama {
             actionVerb = wanted ? "已加入追剧" : "已取消追剧"
@@ -2028,7 +2109,9 @@ final class BrowseViewController: UIViewController {
         case .live:
             presentLiveActions()
         default:
-            break
+            if store.activeMode.capabilities.contains(.comicSources) {
+                router.openComicSources(mode: store.activeMode, from: self)
+            }
         }
     }
 
@@ -2199,6 +2282,23 @@ final class BrowseViewController: UIViewController {
         reloadFeedContent(scrollToTop: false)
     }
 
+    @objc private func handleComicSourcesDidChange(_ note: Notification) {
+        let mode = (note.userInfo?["mode"] as? ModeID) ?? store.activeMode
+        for key in feedStates.keys where key.mode == mode {
+            feedTasks.removeValue(forKey: key)?.cancel()
+            feedStates[key] = nil
+        }
+        lastFiltersByChannel = lastFiltersByChannel.filter { $0.key.mode != mode }
+        guard store.activeMode == mode else { return }
+        selectedFilter.removeAll()
+        filtersExpanded = Self.defaultFiltersExpanded(mode: mode, channelId: activeChannel?.id)
+        loadChannels(for: mode)
+        if let key = currentFeedKey {
+            loadFeed(key, reset: true)
+        }
+        reloadFeedContent(scrollToTop: false)
+    }
+
     private static func isHongguoTrack(_ key: FeedKey) -> Bool {
         key.mode == .hongguo && key.channelId == "track"
     }
@@ -2335,8 +2435,10 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             var toggle: FilterChipBarCell.Toggle?
             if indexPath.item == 0, groups.count > 1 {
                 let setCount = groups.dropFirst().filter { group in
-                    let chosen = selectedFilter[group.key] ?? ""
-                    return !chosen.isEmpty && chosen != group.options.first?.value
+                    guard let chosen = selectedFilter[group.key],
+                          !chosen.isEmpty,
+                          group.options.contains(where: { $0.value == chosen }) else { return false }
+                    return chosen != group.options.first?.value
                 }.count
                 toggle = FilterChipBarCell.Toggle(expanded: expanded, activeCount: setCount) { [weak self] in
                     guard let self else { return }
@@ -2345,9 +2447,19 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                     self.reloadFeedContent(scrollToTop: false)
                 }
             }
+            let selectedValue: String
+            if let group {
+                if let chosen = selectedFilter[group.key], group.options.contains(where: { $0.value == chosen }) {
+                    selectedValue = chosen
+                } else {
+                    selectedValue = group.options.first?.value ?? ""
+                }
+            } else {
+                selectedValue = ""
+            }
             cell.configure(
                 group: group,
-                selectedValue: group.map { selectedFilter[$0.key] ?? $0.options.first?.value ?? "" } ?? "",
+                selectedValue: selectedValue,
                 accent: Theme.accent(for: store.activeMode),
                 toggle: toggle,
                 onSelect: { [weak self] value in
@@ -2363,10 +2475,14 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 for: indexPath
             ) as? BrowseStatusCell else { return UICollectionViewCell() }
             cell.statusView.configure(status: status, accent: Theme.accent(for: store.activeMode)) { [weak self] action in
-                if case .noLiveRooms = status {
-                    self?.presentAddLiveRoom()
-                } else {
-                    self?.performStatusAction(action)
+                guard let self else { return }
+                switch status {
+                case .noLiveRooms:
+                    self.presentAddLiveRoom()
+                case .noComicSources:
+                    self.router.openComicSources(mode: self.store.activeMode, from: self)
+                default:
+                    self.performStatusAction(action)
                 }
             }
             return cell
@@ -3640,6 +3756,8 @@ private final class ContinueResumeStripCell: UICollectionViewCell {
         var metaParts: [String] = ["继续观看"]
         if card.source.isReaderMode {
             metaParts = ["继续阅读", "第 \(max(1, card.episode)) 章"]
+        } else if card.source.isComicMode {
+            metaParts = ["继续阅读", "第 \(max(1, card.episode)) 话"]
         } else if card.source.isAudioMode {
             metaParts = ["继续收听", "第 \(max(1, card.episode)) 期"]
         } else {
@@ -3654,7 +3772,7 @@ private final class ContinueResumeStripCell: UICollectionViewCell {
         eyebrowLabel.textColor = accent
         titleLabel.text = card.title
 
-        let symbol = card.source.isReaderMode ? "book.fill" : (card.source.isAudioMode ? "headphones" : "play.fill")
+        let symbol = (card.source.isReaderMode || card.source.isComicMode) ? "book.fill" : (card.source.isAudioMode ? "headphones" : "play.fill")
         let cfg = UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
         playBadge.image = UIImage(systemName: symbol, withConfiguration: cfg)
         playBadge.tintColor = accent
@@ -3736,6 +3854,8 @@ private final class BrowseStatusView: UIView {
                 "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音的直播间链接或房间号来关注，或到「B站热门」「抖音热门」逛逛",
                 "粘贴链接添加主播"
             )
+        case .noComicSources(let text):
+            (spinning, message, actionTitle) = (false, text, "漫源管理")
         case .failed(let text, let failureAction):
             (spinning, message, action) = (false, text, failureAction)
             switch failureAction {
