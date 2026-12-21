@@ -425,3 +425,114 @@ func TestZhihuChapterImageFitsInsideDockedSheetAt120Scale(t *testing.T) {
 	checkImageFits("1280x860 120%", false)
 }
 
+func TestZhihuAnswerCardLoadsQuestionAnswerCountAndVisibleDescription(t *testing.T) {
+	env := newPluginTestEnv(t)
+	t.Cleanup(func() { hub.UnregisterSource(hub.Source("zhihu_qmeta")) })
+
+	_, err := env.a.applyInstalledBundle(plugin.Bundle{
+		ID: "zhihu_qmeta",
+		ManifestJSON: []byte(`{
+			"id":"zhihu_qmeta",
+			"version":"0.1.0",
+			"name":"MyZhihu",
+			"label":"知乎",
+			"group":"read_listen",
+			"accentColor":"#1772F6",
+			"layout":"feed",
+			"entry":"plugin.ts",
+			"capabilities":["home","catalog","detail","search","reader","comments","interact","cookie_auth"],
+			"channels":[{"id":"recommend","title":"推荐","kind":"grid"}]
+		}`),
+		Files: map[string][]byte{"plugin.ts": []byte(`
+			export function authStatus() {
+				return { signed_in: true, user_id: "u1", nickname: "知乎测试员" };
+			}
+			export function channels() {
+				return [{ id: "recommend", title: "推荐", kind: "grid" }];
+			}
+			export function browseCatalog(q: any) {
+				if (q?.filters?.list === "hot_search") {
+					return { cards: [], page: 1, has_more: false };
+				}
+				return {
+					cards: [{
+						id: "answer:7201",
+						work_id: "question:7201",
+						title: "为什么在家里炒的包菜没有饭店里的好吃？",
+						content_kind: "answer",
+						actors: ["荔枝"],
+						description: "回答摘要。",
+						heat_value: 210,
+						score: "19"
+					}],
+					page: 1,
+					has_more: false
+				};
+			}
+			export function detail(id: string) {
+				return {
+					card: {
+						id,
+						work_id: id,
+						title: "为什么在家里炒的包菜没有饭店里的好吃？",
+						content_kind: "question",
+						genres: ["美食", "烹饪"],
+						remarks: "284 个回答"
+					},
+					description: "家里灶台火力一般，但同样是手撕包菜，为什么饭店炒出来又脆又香？",
+					total_episode_count: 284,
+					episode_progress_text: "关注者 1,520 · 被浏览 980,000"
+				};
+			}
+			export function readChapter(bookId: string) {
+				return {
+					book_id: bookId,
+					item_id: bookId,
+					paragraphs: ["包菜拿到手，撕掉外皮，一劈两半。"],
+					index: 0,
+					total: 1
+				};
+			}
+		`)},
+	})
+	if err != nil {
+		t.Fatalf("applyInstalledBundle: %v", err)
+	}
+
+	env.tt.SetSize(1400, 900)
+	env.a.switchMode(pluginMode("zhihu_qmeta"))
+	t.Cleanup(env.a.pluginsClose)
+
+	// Viewing an answer:... card automatically fetches Detail("question:7201") and shows
+	// the short question description directly under the title plus "284 个回答" beside "全部回答 ›".
+	env.wait(t, "answer card loaded parent question meta and visible description", func() bool {
+		return env.tt.HasText("包菜拿到手，撕掉外皮，一劈两半。") &&
+			env.tt.HasText("家里灶台火力一般，但同样是手撕包菜，为什么饭店炒出来又脆又香？") &&
+			env.tt.HasText("全部回答 ›") &&
+			env.tt.HasText("284 个回答") &&
+			env.tt.HasText("1,520 人关注")
+	})
+
+	// Short description (<= 80 runes, no images) is shown in full directly without an extra expand toggle.
+	if env.tt.HasText("展开问题背景 ∨") {
+		t.Fatalf("short question description should display directly without 展开问题背景 ∨ toggle")
+	}
+
+	// "284 个回答" sits immediately to the right of "全部回答 ›" on the same row.
+	drillRect, ok := env.tt.Find("全部回答 ›")
+	if !ok {
+		t.Fatal("missing 全部回答 ›")
+	}
+	countRect, ok := env.tt.Find("284 个回答")
+	if !ok {
+		t.Fatal("missing 284 个回答")
+	}
+	if countRect.X <= drillRect.X {
+		t.Fatalf("expected 284 个回答 (%+v) to the right of 全部回答 › (%+v)", countRect, drillRect)
+	}
+	if d := (countRect.Y + countRect.H/2) - (drillRect.Y + drillRect.H/2); d < -2 || d > 2 {
+		t.Fatalf("expected 284 个回答 (%+v) aligned on same row as 全部回答 › (%+v)", countRect, drillRect)
+	}
+}
+
+
