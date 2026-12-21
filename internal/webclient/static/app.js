@@ -11,6 +11,12 @@ const suggest = document.querySelector('#suggest')
 const modes = new Map()
 const params = data => new URLSearchParams(data).toString()
 const feedLink = (mode, channel = '', filter = {}) => '#feed?' + params({mode, channel, filter: params(filter)})
+const searchLink = (mode, q, filter = {}) => {
+  const clean = {}
+  for (const [k, v] of Object.entries(filter)) if (v) clean[k] = v
+  const f = params(clean)
+  return '#search?' + params(f ? {mode, q, filter: f} : {mode, q})
+}
 const label = mode => modes.get(mode)?.label || mode
 let page, previous
 
@@ -204,14 +210,41 @@ async function disk(root, args, signal) {
   root.append(entries.length ? grid(entries.map(e => ({...e, source: 'tvbox', title: e.name, extra: {sourceId, path: e.path, isDir: e.isDir}}))) : status('空目录'))
 }
 
-async function search(root, mode, q, signal) {
+function searchFilters(groups, mode, q, current) {
+  const row = el('div', {class: 'row filters'})
+  for (const group of groups) {
+    if (!group.options?.length) continue
+    const hasCurrent = Object.prototype.hasOwnProperty.call(current, group.key)
+    const rawVal = hasCurrent ? current[group.key] : undefined
+    const matched = rawVal !== undefined && (rawVal !== '' || group.options.some(o => o.value === ''))
+      ? group.options.find(o => o.value === rawVal)
+      : undefined
+    const activeVal = matched ? matched.value : group.options[0].value
+    const select = el('select', {'aria-label': group.label}, group.options.map(o =>
+      el('option', {value: o.value, selected: o.value === activeVal}, o.label)))
+    select.value = activeVal
+    select.onchange = () => {
+      location.hash = searchLink(mode, q, {...current, [group.key]: select.value})
+    }
+    row.append(el('label', {}, group.label, select))
+  }
+  return row
+}
+
+async function search(root, mode, q, filter, signal) {
   query.value = q
   scope.value = mode
   root.append(el('h1', {}, `“${q}” 的搜索结果`))
   const loading = status('搜索中…')
   root.append(loading)
+  const currentFilter = Object.fromEntries(new URLSearchParams(filter))
   async function load(cursor = '') {
-    const {sections} = await api('/search?' + params({q, mode, cursor}), {signal})
+    const queryParams = filter ? {q, mode, filter, cursor} : {q, mode, cursor}
+    const {sections} = await api('/search?' + params(queryParams), {signal})
+    if (!cursor && mode !== 'all') {
+      const groups = sections.find(s => s.filters?.length)?.filters
+      if (groups?.length) root.append(searchFilters(groups, mode, q, currentFilter))
+    }
     for (const section of sections) {
       if (!section.items?.length && !section.error) continue
       const heading = el('h2', {class: 'row'}, section.label || label(section.source))
@@ -286,7 +319,7 @@ async function render() {
       case 'settings': return await settings(root, [...modes.values()], signal)
       case 'accounts': return await accounts(root, [...modes.values()], signal)
       case 'history': return await watchHistory(root, signal)
-      case 'search': return await search(root, mode, args.get('q'), signal)
+      case 'search': return await search(root, mode, args.get('q'), args.get('filter') || '', signal)
       case 'disk': return await disk(root, args, signal)
       case 'comic-sources': return await openComicSources(root, selected, signal)
       case 'item': {
