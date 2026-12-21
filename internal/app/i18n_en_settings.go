@@ -251,6 +251,7 @@ var enTextSettings = map[string]string{
 	"手动按住 %s":       "Hold %s by hand",
 	"展开 F13–F24 按键选择": "Show or hide F13–F24 key picker",
 	"选择按键 %s":         "Pick key %s",
+	"菜单栏未显示托盘图标，请在系统设置 → 菜单栏允许 MyDouyin 或清理刘海区图标": "Menu bar icon is hidden by macOS. Allow MyDouyin in System Settings → Menu Bar or free space beside the notch",
 	"右侧面板显示标签时，与右侧面板切换标签页相同的键归面板":        "While a side panel shows its tabs, a key it shares with switching panel tabs goes to the panel",
 	"当前标签页后退 / 前进（另设快捷键见「窗口」的页面后退 / 前进）": "Back / forward in the current tab (set other keys under Window: Page back / forward)",
 	"「%s」加上了 %s": "\"%s\" now also uses %s",

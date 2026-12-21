@@ -678,8 +678,11 @@ type app struct {
 	uiFontCustom bool            // whether the 自定义字体 input row is open in Settings
 	uiFontBox    ui.Handle       // focus handle for 自定义字体 input
 	uiFontListFn func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
-	tray         trayHandle
-	newTray      func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
+	tray          trayHandle
+	trayVisTimer  *time.Timer
+	newTray       func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
+	setDockVisFn  func(visible bool)         // nil uses mygo.App.Dock.Show/Hide when a.win != nil
+	trayCheckWait time.Duration              // 0 uses 400ms for post-layout occlusion recheck (#1214)
 
 	heapTrimBusy atomic.Bool
 	heapTrimFn   func() // nil uses debug.FreeOSMemory when a.win != nil
