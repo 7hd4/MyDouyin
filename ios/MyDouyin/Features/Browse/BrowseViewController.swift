@@ -413,13 +413,13 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         refreshSidebarRevealButton()
         reloadForActiveMode(scrollToTop: false)
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: BrowseViewController, _) in
-            self.updateBrowseHeaderActions()
-            self.updateBrowseHeaderAppearance(progress: self.headerSolidProgress, force: true)
-            self.bottomTabVeilView.updateColors()
+        observeUserInterfaceStyleChange { vc in
+            vc.updateBrowseHeaderActions()
+            vc.updateBrowseHeaderAppearance(progress: vc.headerSolidProgress, force: true)
+            vc.bottomTabVeilView.updateColors()
         }
-        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: BrowseViewController, _) in
-            self.updateBottomTabVeilVisibility()
+        observeHorizontalSizeClassChange { vc in
+            vc.updateBottomTabVeilVisibility()
         }
 
         NotificationCenter.default.addObserver(
@@ -1141,7 +1141,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(280))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(Theme.Space.md)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
@@ -1229,7 +1229,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(210))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(10)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
@@ -1253,7 +1253,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(96))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(Theme.Space.md)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
@@ -1279,7 +1279,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(200))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(gutter)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
@@ -1303,7 +1303,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(122))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(Theme.Space.md)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
@@ -1327,7 +1327,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(90))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(Theme.Space.md)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
@@ -2714,7 +2714,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     private func openTimelineLink(_ url: URL, source: ModeID) {
         if url.scheme == "mydouyin" {
-            if url.host() == "x-user" {
+            if url.host == "x-user" {
                 let handle = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 if !handle.isEmpty {
                     router.openCreator(authorId: handle, name: "@\(handle)", source: source, from: self)
@@ -3471,8 +3471,8 @@ private final class ChannelTabCell: UICollectionViewCell {
             indicatorBottomConstraint,
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ChannelTabCell, _) in
-            self.applyStyle()
+        observeUserInterfaceStyleChange { cell in
+            cell.applyStyle()
         }
     }
 
@@ -3615,8 +3615,8 @@ private final class FloatingModePillButton: UIControl {
             chevronView.centerYAnchor.constraint(equalTo: pillBackground.centerYAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: FloatingModePillButton, _) in
-            self.applyColors()
+        observeUserInterfaceStyleChange { view in
+            view.applyColors()
         }
         applyColors()
     }
@@ -3741,8 +3741,8 @@ private final class FloatingHeaderActionButton: UIControl {
             trailingConstraint,
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: FloatingHeaderActionButton, _) in
-            self.applyColors()
+        observeUserInterfaceStyleChange { view in
+            view.applyColors()
         }
         applyColors()
     }
@@ -3929,8 +3929,8 @@ private final class BottomTabVeilView: UIView {
         backgroundColor = .clear
         isUserInteractionEnabled = false
         layer.addSublayer(gradientLayer)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: BottomTabVeilView, _) in
-            self.updateColors()
+        observeUserInterfaceStyleChange { view in
+            view.updateColors()
         }
         updateColors()
     }
@@ -4204,8 +4204,8 @@ private final class ContinueResumeStripCell: UICollectionViewCell {
             progressFillWidth,
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ContinueResumeStripCell, _) in
-            self.cardContainer.applyCardChrome(cornerRadius: 14)
+        observeUserInterfaceStyleChange { cell in
+            cell.cardContainer.applyCardChrome(cornerRadius: 14)
         }
     }
 
@@ -4472,8 +4472,8 @@ private final class InlineFilterButton: UIControl {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: InlineFilterButton, _) in
-            self.updateAppearance()
+        observeUserInterfaceStyleChange { view in
+            view.updateAppearance()
         }
     }
 
@@ -4576,8 +4576,8 @@ private final class MultiLiveBannerControl: UIControl {
             chevronView.centerYAnchor.constraint(equalTo: pillContainer.centerYAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: MultiLiveBannerControl, _) in
-            self.updateAppearance()
+        observeUserInterfaceStyleChange { view in
+            view.updateAppearance()
         }
     }
 
@@ -4696,8 +4696,8 @@ private final class BrowseSourceRowCell: UICollectionViewCell {
             statusStack.centerYAnchor.constraint(equalTo: cardContainer.centerYAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: BrowseSourceRowCell, _) in
-            self.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
+        observeUserInterfaceStyleChange { cell in
+            cell.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
         }
         cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
     }

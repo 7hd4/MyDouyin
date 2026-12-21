@@ -449,8 +449,8 @@ final class LongPlayerViewController: UIViewController {
         refreshPortraitTabAppearance()
         rebuildPortraitTabContent(preservingScroll: false)
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: LongPlayerViewController, _) in
-            self.refreshDynamicChrome()
+        observeUserInterfaceStyleChange { vc in
+            vc.refreshDynamicChrome()
         }
 
         NotificationCenter.default.addObserver(
@@ -634,9 +634,23 @@ final class LongPlayerViewController: UIViewController {
             setFillsScreen(mask != .portrait)
             return
         }
-        setNeedsUpdateOfSupportedInterfaceOrientations()
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { [weak self] _ in
-            Task { @MainActor in self?.setFillsScreen(mask != .portrait) }
+        if #available(iOS 16.0, *) {
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { [weak self] _ in
+                Task { @MainActor in self?.setFillsScreen(mask != .portrait) }
+            }
+        } else {
+            let target: UIInterfaceOrientation = mask == .portrait ? .portrait : .landscapeRight
+            UIDevice.current.setValue(target.rawValue, forKey: "orientation")
+            UIViewController.attemptRotationToDeviceOrientation()
+            let wantsLandscape = mask != .portrait
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let isLandscape = self.view.window?.windowScene?.interfaceOrientation.isLandscape ?? false
+                if isLandscape != wantsLandscape {
+                    self.setFillsScreen(wantsLandscape)
+                }
+            }
         }
     }
 
@@ -4588,7 +4602,7 @@ final class LongPlayerViewController: UIViewController {
         if thenPlay {
             stageSpinner.startAnimating()
             Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleepCompat(milliseconds: 1500)
                 guard let self, self.detailStartToken == token, self.detailStreamStartedForToken != token else { return }
                 self.detailStreamStartedForToken = token
                 self.startStream()
@@ -5431,11 +5445,7 @@ final class LongPlayerViewController: UIViewController {
             }
         )
         if let sheet = sheetVC.sheetPresentationController {
-            let pickerDetent = UISheetPresentationController.Detent.custom(identifier: .init("longPlayerPicker")) { context in
-                context.maximumDetentValue * 0.65
-            }
-            sheet.detents = [pickerDetent]
-            sheet.selectedDetentIdentifier = pickerDetent.identifier
+            sheet.applyCompatCustomDetent(identifier: "longPlayerPicker", fraction: 0.65)
             sheet.prefersGrabberVisible = false
             sheet.preferredCornerRadius = 16
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
@@ -5586,11 +5596,7 @@ final class LongPlayerViewController: UIViewController {
             }
         )
         if let sheet = sheetVC.sheetPresentationController {
-            let pickerDetent = UISheetPresentationController.Detent.custom(identifier: .init("longPlayerPicker")) { context in
-                context.maximumDetentValue * 0.65
-            }
-            sheet.detents = [pickerDetent]
-            sheet.selectedDetentIdentifier = pickerDetent.identifier
+            sheet.applyCompatCustomDetent(identifier: "longPlayerPicker", fraction: 0.65)
             sheet.prefersGrabberVisible = false
             sheet.preferredCornerRadius = 16
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false

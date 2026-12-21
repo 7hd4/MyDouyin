@@ -206,11 +206,11 @@ final class MainShellController: UIViewController {
         syncAccentColors()
         syncAudioBar(animated: false)
 
-        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: MainShellController, _) in
-            self.updateAdaptiveLayout(force: false)
+        observeHorizontalSizeClassChange { vc in
+            vc.updateAdaptiveLayout(force: false)
         }
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: MainShellController, _) in
-            self.updateTraitDependentAppearance()
+        observeUserInterfaceStyleChange { vc in
+            vc.updateTraitDependentAppearance()
         }
 
         NotificationCenter.default.addObserver(
@@ -1388,8 +1388,8 @@ private final class SidebarRowButton: UIControl {
         ])
 
         addTarget(self, action: #selector(didTap), for: .touchUpInside)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SidebarRowButton, _) in
-            self.updateAppearance()
+        observeUserInterfaceStyleChange { view in
+            view.updateAppearance()
         }
     }
 
@@ -1498,8 +1498,8 @@ private final class SidebarModeRowButton: UIControl {
         ])
 
         addTarget(self, action: #selector(didTap), for: .touchUpInside)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SidebarModeRowButton, _) in
-            self.updateAppearance()
+        observeUserInterfaceStyleChange { view in
+            view.updateAppearance()
         }
     }
 
@@ -1619,8 +1619,8 @@ private final class SidebarPluginTileButton: UIControl {
         ])
 
         addTarget(self, action: #selector(didTap), for: .touchUpInside)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SidebarPluginTileButton, _) in
-            self.updateAppearance()
+        observeUserInterfaceStyleChange { view in
+            view.updateAppearance()
         }
     }
 

@@ -179,7 +179,9 @@ final class MobileChromeSeparationTests: XCTestCase {
         store.selectMode(ModeID(rawValue: "weread"))
 
         let shell = MainShellController(store: store, router: AppRouter(store: store), defaults: defaults)
-        shell.traitOverrides.horizontalSizeClass = .regular
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = .regular
+        }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         window.rootViewController = shell
         window.makeKeyAndVisible()

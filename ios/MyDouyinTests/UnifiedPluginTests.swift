@@ -59,7 +59,7 @@ final class UnifiedPluginTests: XCTestCase {
     func testPluginsTakeTheirNameIconAccountAndSearchFromTheCore() {
         XCTAssertEqual(weread.label, "微信读书")
         XCTAssertTrue(weread.isPlugin)
-        XCTAssertEqual(weread.iconURL?.path(), "/api/v1/modes/weread/icon")
+        XCTAssertEqual(weread.iconURL?.path, "/api/v1/modes/weread/icon")
         XCTAssertTrue(weread.supportsAccount, "qr_login and cookie_auth sign in")
         XCTAssertTrue(xhs.supportsAccount)
         XCTAssertTrue(dongpian.supportsAccount, "cookie_auth signs in")
@@ -246,15 +246,15 @@ final class UnifiedPluginTests: XCTestCase {
         MockURLProtocol.respond(200, Data(#"{"bookId":"b1","itemId":"c1","title":"第一章","paragraphs":["正文"]}"#.utf8))
         let chapter = try await CoreMediaRepository(client: client).chapter(mode: weread, bookId: "b1", itemId: "")
         XCTAssertEqual(chapter.paragraphs, ["正文"])
-        XCTAssertEqual(MockURLProtocol.last?.request.url?.path(), "/api/v1/modes/weread/chapter")
+        XCTAssertEqual(MockURLProtocol.last?.request.url?.path, "/api/v1/modes/weread/chapter")
 
         MockURLProtocol.respond(200, Data(#"{"ok":true}"#.utf8))
         try await client.saveReadProgress(mode: weread, CoreReadProgress(bookId: "b1", itemId: "c1", paragraph: 3))
         XCTAssertEqual(MockURLProtocol.last?.request.httpMethod, "POST")
-        XCTAssertEqual(MockURLProtocol.last?.request.url?.path(), "/api/v1/modes/weread/progress")
+        XCTAssertEqual(MockURLProtocol.last?.request.url?.path, "/api/v1/modes/weread/progress")
 
         _ = try await client.readChapter(mode: .fanqie, book: "fq1")
-        XCTAssertEqual(MockURLProtocol.last?.request.url?.path(), "/api/v1/modes/fanqie/chapter", "番茄 reads through the same route")
+        XCTAssertEqual(MockURLProtocol.last?.request.url?.path, "/api/v1/modes/fanqie/chapter", "番茄 reads through the same route")
     }
 
     func testLibraryGathersEachPluginsOwnShelf() {

@@ -1092,7 +1092,7 @@ final class TweetDetailViewController: UIViewController {
 
     private func openURL(_ url: URL) {
         if url.scheme == "mydouyin" {
-            if url.host() == "x-user" {
+            if url.host == "x-user" {
                 let handle = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 if !handle.isEmpty {
                     router.openCreator(authorId: handle, name: "@\(handle)", source: initialCard.source, from: self)

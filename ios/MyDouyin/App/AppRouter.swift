@@ -64,11 +64,7 @@ final class AppRouter: AppRouting {
     func presentModeDeck(from presenter: UIViewController) {
         let vc = ModeDeckSheetController(store: store, router: self)
         if let sheet = vc.sheetPresentationController {
-            let deckDetent = UISheetPresentationController.Detent.custom(identifier: .init("modeDeck")) { context in
-                min(context.maximumDetentValue * 0.78, 620)
-            }
-            sheet.detents = [deckDetent]
-            sheet.selectedDetentIdentifier = deckDetent.identifier
+            sheet.applyCompatCustomDetent(identifier: "modeDeck", fraction: 0.78, maxHeight: 620)
             sheet.prefersGrabberVisible = true
             sheet.preferredCornerRadius = Theme.Radius.sheet
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
@@ -251,11 +247,7 @@ final class AppRouter: AppRouting {
             defaultToEpisode: defaultToEpisode
         )
         if let sheet = vc.sheetPresentationController {
-            let douyinDetent = UISheetPresentationController.Detent.custom(identifier: .init("commentsSheet")) { context in
-                context.maximumDetentValue * 0.70
-            }
-            sheet.detents = [douyinDetent]
-            sheet.selectedDetentIdentifier = douyinDetent.identifier
+            sheet.applyCompatCustomDetent(identifier: "commentsSheet", fraction: 0.70)
             sheet.prefersGrabberVisible = false
             sheet.preferredCornerRadius = 16
             sheet.prefersEdgeAttachedInCompactHeight = true

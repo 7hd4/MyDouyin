@@ -15,7 +15,7 @@ final class StartupAndHongguoPillTests: XCTestCase {
         defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         tempCacheDir = FileManager.default.temporaryDirectory
-            .appending(path: "MyDouyinStartupTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+            .appendingPathComponent("MyDouyinStartupTests-\(UUID().uuidString)", isDirectory: true)
     }
 
     override func tearDown() {
@@ -60,16 +60,16 @@ final class StartupAndHongguoPillTests: XCTestCase {
             coreClientConfiguration: mockSessionConfiguration()
         )
 
-        let startedAt = ContinuousClock.now
+        let startedAt = ProcessInfo.processInfo.systemUptime
         store.bootstrapCore()
         let repo = try await store.media()
         let tabs = try await repo.channels(for: .douyin)
-        let elapsed = ContinuousClock.now - startedAt
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
 
         XCTAssertEqual(tabs.map(\.id), ["recommend"])
         XCTAssertLessThan(
             elapsed,
-            .seconds(1.2),
+            1.2,
             "media() must unblock right after attachCore without waiting for slow refreshAll() endpoints"
         )
         store.shutdown()
@@ -143,9 +143,9 @@ final class StartupAndHongguoPillTests: XCTestCase {
         XCTAssertEqual(browseVC.view.backgroundColor, .black)
 
         // Wait briefly for the async Task to dispatch HTTP requests while channels is still delayed (1.5s).
-        let deadline = ContinuousClock.now + .milliseconds(800)
-        while MockURLProtocol.captured(path: "/api/v1/modes/douyin/feed").isEmpty && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(25))
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        while MockURLProtocol.captured(path: "/api/v1/modes/douyin/feed").isEmpty && ProcessInfo.processInfo.systemUptime < deadline {
+            try await Task.sleepCompat(milliseconds: 25)
         }
         XCTAssertFalse(
             MockURLProtocol.captured(path: "/api/v1/modes/douyin/feed").isEmpty,
@@ -196,10 +196,10 @@ final class StartupAndHongguoPillTests: XCTestCase {
         oldStore.saveFeedSnapshot(page, mode: .bili, channelId: "home")
 
         // Wait for the background disk write to flush.
-        let diskFile = tempCacheDir.appending(path: "bili__home.json")
-        let writeDeadline = ContinuousClock.now + .seconds(2)
-        while !FileManager.default.fileExists(atPath: diskFile.path) && ContinuousClock.now < writeDeadline {
-            try await Task.sleep(for: .milliseconds(20))
+        let diskFile = tempCacheDir.appendingPathComponent("bili__home.json", isDirectory: false)
+        let writeDeadline = ProcessInfo.processInfo.systemUptime + 2.0
+        while !FileManager.default.fileExists(atPath: diskFile.path) && ProcessInfo.processInfo.systemUptime < writeDeadline {
+            try await Task.sleepCompat(milliseconds: 20)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: diskFile.path), "snapshot should persist to disk")
 

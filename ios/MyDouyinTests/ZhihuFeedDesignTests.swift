@@ -178,7 +178,7 @@ final class ZhihuFeedDesignTests: XCTestCase {
         XCTAssertEqual(ch.images[0].index, 1)
         XCTAssertEqual(ch.images[0].ratio, 0.75, accuracy: 0.001)
         XCTAssertEqual(ch.images[0].url.scheme, "http")
-        XCTAssertEqual(ch.images[0].url.host(), "127.0.0.1")
+        XCTAssertEqual(ch.images[0].url.host, "127.0.0.1")
         XCTAssertTrue(ch.images[0].url.absoluteString.contains("/api/v1/image"))
         XCTAssertTrue(ch.images[0].url.absoluteString.contains("token=test-token"))
 
@@ -269,7 +269,7 @@ final class ZhihuFeedDesignTests: XCTestCase {
         vc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         vc.view.layoutIfNeeded()
 
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleepCompat(milliseconds: 150)
         vc.view.layoutIfNeeded()
 
         let titleLabel = findView(in: vc.view, id: "zhihu.article.title") as? UILabel
@@ -409,12 +409,12 @@ final class ZhihuFeedDesignTests: XCTestCase {
 
         // 1. Render Mobile Zhihu Feed (Light)
         // Wait briefly for the test host's startup mode refresh, then install our test plugin registry.
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleepCompat(milliseconds: 500)
         ModeRegistry.shared.update(plugins: Self.plugins) { URL(string: "http://127.0.0.1:43210" + $0) }
         store.selectMode(zhihu)
         let browseVC = BrowseViewController(store: store, router: router)
         let feedWin = makeWindow(root: UINavigationController(rootViewController: browseVC), style: .light)
-        try await Task.sleep(for: .milliseconds(450))
+        try await Task.sleepCompat(milliseconds: 450)
         XCTAssertTrue(zhihu.isFeedLayout)
         feedWin.layoutIfNeeded()
         let feedImage = UIGraphicsImageRenderer(size: feedWin.bounds.size).image { _ in
@@ -441,7 +441,7 @@ final class ZhihuFeedDesignTests: XCTestCase {
             let articleVC = ZhihuArticleViewController(card: articleCard, store: store, router: router)
             let nav = UINavigationController(rootViewController: articleVC)
             let win = makeWindow(root: nav, style: style)
-            try await Task.sleep(for: .milliseconds(450))
+            try await Task.sleepCompat(milliseconds: 450)
             win.layoutIfNeeded()
             let img = UIGraphicsImageRenderer(size: win.bounds.size).image { _ in
                 win.drawHierarchy(in: win.bounds, afterScreenUpdates: true)
@@ -613,7 +613,7 @@ final class ZhihuFeedDesignTests: XCTestCase {
         win.overrideUserInterfaceStyle = .light
         win.rootViewController = nav
         win.makeKeyAndVisible()
-        try await Task.sleep(for: .milliseconds(250))
+        try await Task.sleepCompat(milliseconds: 250)
         win.layoutIfNeeded()
 
         let metaBtn = findView(in: vc.view, id: "zhihu.article.meta") as? UIButton

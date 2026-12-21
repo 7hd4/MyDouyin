@@ -54,7 +54,7 @@ enum BackupFile: CaseIterable, Sendable {
 final class CoreClient: Sendable {
     let endpoint: CoreEndpoint
     let apiBaseURL: URL
-    private let sessionLock: OSAllocatedUnfairLock<URLSession>
+    private let sessionLock: UnfairLock<URLSession>
     let onLoopbackTransportError: (@Sendable () async -> CoreClient?)?
 
     var session: URLSession {
@@ -73,7 +73,7 @@ final class CoreClient: Sendable {
         }
         self.endpoint = endpoint
         self.apiBaseURL = base
-        self.sessionLock = OSAllocatedUnfairLock(initialState: URLSession(configuration: Self.loopbackConfiguration(configuration)))
+        self.sessionLock = UnfairLock(initialState: URLSession(configuration: Self.loopbackConfiguration(configuration)))
         self.onLoopbackTransportError = onLoopbackTransportError
     }
 
@@ -640,9 +640,21 @@ final class CoreClient: Sendable {
     }
 
     private func url(_ segments: [String], query: [String: String] = [:]) throws -> URL {
-        var url = apiBaseURL.appending(path: "api/v1")
+        var url = apiBaseURL.appendingPathComponent("api/v1")
         for segment in segments {
-            url = url.appending(component: segment)
+            if #available(iOS 16.0, *) {
+                url = url.appending(component: segment)
+            } else {
+                let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+                let encoded = segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
+                if var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                    let prefix = comps.percentEncodedPath.hasSuffix("/") ? comps.percentEncodedPath : comps.percentEncodedPath + "/"
+                    comps.percentEncodedPath = prefix + encoded
+                    url = comps.url ?? url.appendingPathComponent(segment)
+                } else {
+                    url = url.appendingPathComponent(segment)
+                }
+            }
         }
         guard !query.isEmpty else { return url }
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
