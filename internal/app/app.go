@@ -554,6 +554,8 @@ type app struct {
 	dyf            dyFilterState      // how far 跳过广告带货 goes, and 推荐流过滤与屏蔽 (#908, #909; dy_filter.go)
 	quietLikes     bool               // 点赞不计入通知红点: the bell counts no likes (#766)
 	hideDouyinHot  bool               // 隐藏抖音热搜: no 热搜 under the search box (#753)
+	hideGuess      bool               // 隐藏抖音猜你想搜: no 猜你想搜 under it, and none asked for (#1188)
+	guess          dyGuess            // 猜你想搜 under the empty search box (#1188)
 	loudnessNorm   bool               // 音量均衡: level every stream's loudness
 	comp           companionSvc       // 客厅伴侣服务 (companion.go)
 	dmOff          bool               // bullet comments hidden in a mode whose 弹 was never toggled: the one 弹 of before #771
@@ -4110,6 +4112,45 @@ func (a *app) loadDouyinHot() {
 				}
 			})
 		}
+	}()
+}
+
+// dyGuess is 猜你想搜: the words Douyin last picked for the account, and
+// whether they were asked for. gen drops the reply of a request made before
+// the switch was turned or the account changed.
+type dyGuess struct {
+	words       []string
+	busy, tried bool
+	gen         int
+}
+
+// setHideDouyinGuess hides or brings back 猜你想搜 under the search box,
+// whatever 隐藏抖音热搜 is (#1188).
+func (a *app) setHideDouyinGuess(on bool) {
+	a.hideGuess = on
+	a.guess = dyGuess{gen: a.guess.gen + 1}
+}
+
+// loadDouyinGuess asks for 猜你想搜 the first time a signed-in 抖音's empty
+// search box drops its list, and again at 换一换. A failed or empty reply
+// keeps what was shown, none at first.
+func (a *app) loadDouyinGuess(again bool) {
+	if a.hideGuess || !a.signedIn || a.c == nil || a.guess.busy || (a.guess.tried && !again) {
+		return
+	}
+	a.guess.busy, a.guess.tried = true, true
+	gen, c := a.guess.gen, a.c
+	go func() {
+		words, err := c.GuessSearch()
+		a.post(func() {
+			if a.guess.gen != gen {
+				return
+			}
+			a.guess.busy = false
+			if err == nil && len(words) > 0 {
+				a.guess.words = words
+			}
+		})
 	}()
 }
 

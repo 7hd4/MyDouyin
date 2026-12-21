@@ -57,6 +57,7 @@ type settings struct {
 	SkipLive              bool          `json:"skipLive,omitempty"`
 	LiveStay              bool          `json:"liveStay,omitempty"` // 连播刷到直播间 stays there (#1020); false, as before it was a choice, skips it after 10 s
 	HideDouyinHot         bool          `json:"hideDouyinHot,omitempty"`
+	HideDouyinGuess       bool          `json:"hideDouyinGuess,omitempty"` // 隐藏抖音猜你想搜 (#1188)
 	SkipAds               bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
 	DouyinFilter          dyFilter      `json:"douyinFilter,omitzero"`  // how far SkipAds goes, and 推荐流过滤与屏蔽 (#908, #909)
 	QuietLikes            bool          `json:"quietLikes,omitempty"`   // 点赞不计入通知红点 (#766)
@@ -337,6 +338,7 @@ func (s settings) equal(other settings) bool {
 		s.DouyinFilter.equal(other.DouyinFilter) &&
 		s.QuietLikes == other.QuietLikes &&
 		s.HideDouyinHot == other.HideDouyinHot &&
+		s.HideDouyinGuess == other.HideDouyinGuess &&
 		s.LoudnessNorm == other.LoudnessNorm &&
 		s.Danmaku == other.Danmaku &&
 		maps.Equal(s.DanmakuByMode, other.DanmakuByMode) &&
@@ -769,6 +771,7 @@ func (a *app) loadSettings(file string) {
 	a.setSkipAds(s.SkipAds)
 	a.quietLikes = s.QuietLikes
 	a.hideDouyinHot = s.HideDouyinHot
+	a.hideGuess = s.HideDouyinGuess
 	a.setDanmakuStyle(danmakuStyle{
 		Speed:   s.DanmakuSpeed,
 		Size:    s.DanmakuSize,
@@ -1153,6 +1156,7 @@ func (a *app) current() settings {
 		DouyinFilter:     a.dyf.rules,
 		QuietLikes:       a.quietLikes,
 		HideDouyinHot:    a.hideDouyinHot,
+		HideDouyinGuess:  a.hideGuess,
 		LoudnessNorm:     a.loudnessNorm,
 		Danmaku:          !a.dmOff,
 		DanmakuByMode:    negated(a.dmOffBy),
@@ -2520,6 +2524,12 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				on := a.hideDouyinHot
 				if ui.Switch(c.Key("hideDouyinHot"), &on).Label(tl("隐藏抖音热搜开关")).Changed() {
 					a.setHideDouyinHot(on)
+				}
+			})
+			s.row("隐藏抖音猜你想搜", "搜索框下不再展示按你的观看与搜索推荐的搜索词，也不再请求；与「隐藏抖音热搜」互不影响", func() {
+				on := a.hideGuess
+				if ui.Switch(c.Key("hideDouyinGuess"), &on).Label(tl("隐藏抖音猜你想搜开关")).Changed() {
+					a.setHideDouyinGuess(on)
 				}
 			})
 			a.gridLayoutRows(s)
