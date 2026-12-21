@@ -207,3 +207,57 @@ func TestPluginFeedLayoutMapsCardMetadataAndEmptyCovers(t *testing.T) {
 	}
 	wantProxied(t, "chapter.Images[0].URL", ch.Images[0].URL, "https://picx.zhimg.com/v2-inline.jpg", mode)
 }
+
+func TestPluginFeedAnswerDetailForwardsQuestionMetadataAndImages(t *testing.T) {
+	c := startCore(t, Config{EnableRemoteWeb: true})
+	fake := &fakeFeedInstance{
+		detail: plugin.WorkDetail{
+			Card: plugin.CatalogCard{
+				ID:          "answer:101",
+				WorkID:      "question:900",
+				Title:       "如何看待大模型移动端交互？",
+				ContentKind: "answer",
+				Actors:      []string{"答主甲"},
+				Genres:      []string{"人工智能", "移动开发"},
+			},
+			Description:         "单条回答摘要",
+			QuestionDesc:        "随着端侧与云端模型提速，手机端阅读体验该如何重新设计？",
+			QuestionImages:      []plugin.GalleryImage{{URL: "https://picx.zhimg.com/v2-q-desc.jpg"}},
+			FollowerCount:       3988,
+			CurrentEpisodeCount: 1,
+			TotalEpisodeCount:   1524,
+			EpisodeProgressText: "关注者 3,988 · 被浏览 120,000",
+			Social:              &plugin.NoteSocial{Likes: 288, Comments: 52},
+		},
+	}
+	c.Plugins().RegisterCustom(feedManifest(), func(m plugin.Manifest, cfg plugin.RuntimeConfig, h *plugin.HistoryStore) (plugin.Instance, error) {
+		fake.M, fake.Hist, fake.cfg = m, h, cfg
+		return fake, nil
+	})
+	const mode = Mode("zhihu_feed_test")
+
+	var det Detail
+	if st := call(t, c, "GET", "/api/v1/modes/zhihu_feed_test/detail?id=answer:101", nil, &det); st != http.StatusOK {
+		t.Fatalf("detail status = %d", st)
+	}
+	if det.PostBody != nil {
+		t.Fatalf("answer detail should not synthesize gallery PostBody from questionImages")
+	}
+	if got := det.Card.Extra["answerCount"]; got != float64(1524) {
+		t.Fatalf("answer detail answerCount = %#v, want 1524", got)
+	}
+	if got := det.Card.Extra["followerCount"]; got != float64(3988) {
+		t.Fatalf("answer detail followerCount = %#v, want 3988", got)
+	}
+	if got := det.Card.Extra["progressText"]; got != "关注者 3,988 · 被浏览 120,000" {
+		t.Fatalf("answer detail progressText = %#v", got)
+	}
+	if got := det.Card.Extra["questionDesc"]; got != "随着端侧与云端模型提速，手机端阅读体验该如何重新设计？" {
+		t.Fatalf("answer detail questionDesc = %#v", got)
+	}
+	imgs, ok := det.Card.Extra["questionImages"].([]any)
+	if !ok || len(imgs) != 1 {
+		t.Fatalf("answer detail questionImages = %#v, want 1 URL", det.Card.Extra["questionImages"])
+	}
+	wantProxied(t, "questionImages[0]", imgs[0].(string), "https://picx.zhimg.com/v2-q-desc.jpg", mode)
+}

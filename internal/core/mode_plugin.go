@@ -1349,11 +1349,42 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		}
 	}
 	if p.isArticleFeedLayout() {
-		if totalEps > 0 && strings.EqualFold(det.Card.ContentKind, "question") {
+		kind := strings.ToLower(strings.TrimSpace(det.Card.ContentKind))
+		hasParentQuestion := strings.HasPrefix(strings.ToLower(strings.TrimSpace(det.Card.WorkID)), "question:")
+		if totalEps > 0 && (kind == "question" || (kind == "answer" && (det.TotalEpisodeCount > 1 || (hasParentQuestion && det.TotalEpisodeCount > 0)))) {
 			card.Extra["answerCount"] = totalEps
+		}
+		if det.FollowerCount > 0 {
+			card.Extra["followerCount"] = det.FollowerCount
 		}
 		if det.EpisodeProgressText != "" {
 			card.Extra["progressText"] = det.EpisodeProgressText
+		}
+		qDesc := strings.TrimSpace(det.QuestionDesc)
+		if qDesc == "" && kind == "question" {
+			qDesc = strings.TrimSpace(det.Description)
+		}
+		if qDesc != "" {
+			card.Extra["questionDesc"] = qDesc
+		}
+		rawQImgs := det.QuestionImages
+		if len(rawQImgs) == 0 && kind == "question" {
+			if len(det.Images) > 0 {
+				rawQImgs = det.Images
+			} else if len(det.Card.Media) > 0 {
+				rawQImgs = det.Card.Media
+			}
+		}
+		if len(rawQImgs) > 0 {
+			qImgURLs := make([]string, 0, len(rawQImgs))
+			for _, img := range rawQImgs {
+				if u := p.mediaImageURL(img.URL); u != "" {
+					qImgURLs = append(qImgURLs, u)
+				}
+			}
+			if len(qImgURLs) > 0 {
+				card.Extra["questionImages"] = qImgURLs
+			}
 		}
 	}
 	if strings.EqualFold(det.Card.ContentKind, plugin.ContentKindGallery) || len(det.Images) > 0 {

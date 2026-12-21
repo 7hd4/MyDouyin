@@ -558,6 +558,9 @@ type WorkDetail struct {
 	Card                CatalogCard      `json:"card"`
 	Images              []GalleryImage   `json:"images,omitempty"` // reading order, for content_kind "gallery"
 	Description         string           `json:"description,omitempty"`
+	QuestionDesc        string           `json:"question_desc,omitempty"`
+	QuestionImages      []GalleryImage   `json:"question_images,omitempty"`
+	FollowerCount       int64            `json:"follower_count,omitempty"`
 	Translation         *PostTranslation `json:"translation,omitempty"`
 	CurrentEpisodeCount int              `json:"current_episode_count,omitempty"`
 	TotalEpisodeCount   int              `json:"total_episode_count,omitempty"`

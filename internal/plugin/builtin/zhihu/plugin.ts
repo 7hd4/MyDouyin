@@ -125,6 +125,9 @@ interface WorkDetail {
   card: CatalogCard;
   images?: GalleryImage[];
   description?: string;
+  question_desc?: string;
+  question_images?: GalleryImage[];
+  follower_count?: number;
   current_episode_count?: number;
   total_episode_count?: number;
   episode_progress_text?: string;
@@ -1585,6 +1588,43 @@ function buildGuestQuestionDetail(qid: string): WorkDetail {
   };
 }
 
+function cacheQuestionMeta(qid: string, meta: any): void {
+  if (!qid || !meta || typeof meta !== "object") return;
+  try {
+    cacheSet("zh_qmeta_" + qid, JSON.stringify(meta));
+  } catch {
+    // ignore
+  }
+}
+
+function loadQuestionMeta(qid: string): any | null {
+  if (!qid) return null;
+  const raw = cacheGet("zh_qmeta_" + qid);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeQuestionMeta(primary: any, fallback: any): any {
+  const a = primary && typeof primary === "object" ? primary : {};
+  const b = fallback && typeof fallback === "object" ? fallback : {};
+  const out: any = { ...b, ...a };
+  if (!str(out.title) && str(b.title)) out.title = b.title;
+  if (!str(out.detail) && str(b.detail)) out.detail = b.detail;
+  if (!str(out.excerpt) && str(b.excerpt)) out.excerpt = b.excerpt;
+  if (num(out.answer_count) <= 0 && num(b.answer_count) > 0) out.answer_count = b.answer_count;
+  if (num(out.follower_count) <= 0 && num(b.follower_count) > 0) out.follower_count = b.follower_count;
+  if (num(out.visit_count) <= 0 && num(b.visit_count) > 0) out.visit_count = b.visit_count;
+  if ((!Array.isArray(out.topics) || out.topics.length === 0) && Array.isArray(b.topics) && b.topics.length > 0) {
+    out.topics = b.topics;
+  }
+  return out;
+}
+
 export async function detail(variantId: string): Promise<WorkDetail> {
   if (isLiveGuest()) {
     const p = resolveParsedIdLocal(variantId);
@@ -1603,6 +1643,7 @@ export async function detail(variantId: string): Promise<WorkDetail> {
       let metaErr: unknown = null;
       try {
         meta = await fetchQuestionMeta(p.id);
+        if (meta) cacheQuestionMeta(p.id, meta);
       } catch (e) {
         metaErr = e;
       }
@@ -1651,6 +1692,9 @@ export async function detail(variantId: string): Promise<WorkDetail> {
         },
         images: qImages.length > 0 ? qImages : undefined,
         description: desc,
+        question_desc: desc || undefined,
+        question_images: qImages.length > 0 ? qImages : undefined,
+        follower_count: followerCount > 0 ? followerCount : undefined,
         current_episode_count: loaded || total || 1,
         total_episode_count: total || 1,
         episode_progress_text: progressText,
@@ -1670,14 +1714,57 @@ export async function detail(variantId: string): Promise<WorkDetail> {
     const ans = toCachedAnswer(raw);
     if (!ans) throw new Error("回答数据解析失败");
     cacheSet("zh_ans_" + ans.id, JSON.stringify(ans));
+
+    let qMeta: any = raw?.question && typeof raw.question === "object" ? { ...raw.question } : {};
+    if (ans.qid) {
+      const cachedMeta = loadQuestionMeta(ans.qid);
+      if (cachedMeta) {
+        qMeta = mergeQuestionMeta(qMeta, cachedMeta);
+      }
+      const needsMeta =
+        num(qMeta?.answer_count) <= 0 ||
+        (!str(qMeta?.detail) && !str(qMeta?.excerpt));
+      if (needsMeta) {
+        try {
+          const fetchedMeta = await fetchQuestionMeta(ans.qid);
+          if (fetchedMeta && typeof fetchedMeta === "object") {
+            cacheQuestionMeta(ans.qid, fetchedMeta);
+            qMeta = mergeQuestionMeta(qMeta, fetchedMeta);
+          }
+        } catch {
+          // Keep inline answer question fields if question metadata cannot be fetched.
+        }
+      }
+    }
+    const hot = ans.qid ? loadHotItem(ans.qid) : null;
+    const parsedQDetail = htmlToChapter(str(qMeta?.detail || ""));
+    const qImages: GalleryImage[] = parsedQDetail.images.map((im) => ({ url: im.url }));
+    const qDetailText = parsedQDetail.paragraphs
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join("\n");
+    const questionDesc =
+      qDetailText || stripHtml(str(qMeta?.detail || qMeta?.excerpt)) || hot?.excerpt || "";
+    const answerCount = Math.max(num(qMeta?.answer_count), hot?.answerCount || 0);
+    const followerCount = num(qMeta?.follower_count);
+    const visitCount = num(qMeta?.visit_count);
+    const topics: string[] = Array.isArray(qMeta?.topics)
+      ? qMeta.topics.map((tp: any) => stripHtml(str(tp?.name))).filter(Boolean)
+      : [];
+    const progressText =
+      followerCount > 0 || visitCount > 0
+        ? "关注者 " + fmtCommaInt(followerCount) + " · 被浏览 " + fmtCommaInt(visitCount)
+        : undefined;
+
     const card: CatalogCard = {
       id: "answer:" + ans.id,
-      work_id: "answer:" + ans.id,
-      title: ans.questionTitle || "知乎回答",
+      work_id: ans.qid ? "question:" + ans.qid : "answer:" + ans.id,
+      title: ans.questionTitle || stripHtml(str(qMeta?.title)) || hot?.title || "知乎回答",
       content_kind: "answer",
       poster_url: normalizeUrl(str(raw.thumbnail || ans.authorAvatar)),
       remarks: ans.authorName + (ans.voteupCount > 0 ? " · " + fmtCount(ans.voteupCount) + " 赞同" : ""),
       description: ans.excerpt,
+      genres: topics.length > 0 ? topics : undefined,
       actors: [ans.authorName],
       directors: ans.authorHeadline ? [ans.authorHeadline] : undefined,
       avatar_url: ans.authorAvatar || undefined,
@@ -1688,8 +1775,12 @@ export async function detail(variantId: string): Promise<WorkDetail> {
     return {
       card,
       description: ans.excerpt,
+      question_desc: questionDesc || undefined,
+      question_images: qImages.length > 0 ? qImages : undefined,
+      follower_count: followerCount > 0 ? followerCount : undefined,
       current_episode_count: 1,
-      total_episode_count: 1,
+      total_episode_count: answerCount > 0 ? answerCount : 1,
+      episode_progress_text: progressText,
       social: {
         author_id: ans.authorToken || str(raw?.author?.id) || undefined,
         author_name: ans.authorName,

@@ -533,4 +533,124 @@ final class ZhihuFeedDesignTests: XCTestCase {
         }
         return nil
     }
+
+    // MARK: - Parent Question Answer Count & Visible Question Description (#24)
+
+    func testAnswerDetailShowsRealAnswerCountAndCollapsibleQuestionDescription() async throws {
+        // 1. Formatter extracts real parent answerCount & followerCount on an answer: card.
+        let answerCard = makeZhihuCard(
+            id: "answer:5501",
+            title: "如何看待大模型移动端阅读体验？",
+            contentKind: "answer",
+            author: "答主甲",
+            upvotes: 288,
+            extra: [
+                "workId": .string("question:8801"),
+                "answerCount": .int(1524),
+                "followerCount": .int(3988),
+                "questionDesc": .string("随着端侧与云端模型提速，越来越多用户开始直接在手机上阅读长回答与深度文章，希望结合实际产品案例聊聊排版、信息密度与交互细节。除此之外，还想听听大家在暗黑模式和图文混排上的取舍与经验。"),
+            ]
+        )
+        let metaText = ZhihuArticleFormatter.questionMetaText(card: answerCard, detail: nil, episodes: [])
+        XCTAssertEqual(metaText, "知乎 · 1,524 个回答 · 3,988 个关注 ›")
+
+        // 2. ZhihuArticleViewController renders visible question description & expands/collapses cleanly.
+        let client = try makeClient()
+        let repo = CoreMediaRepository(client: client)
+        let store = AppStore(repository: MockMediaRepository.shared)
+        store.attachCore(state: .stopped, client: client, repository: repo)
+        let router = AppRouter(store: store)
+
+        let longQDesc = "随着端侧与云端模型提速，越来越多用户开始直接在手机上阅读长回答与深度文章，希望结合实际产品案例聊聊排版、信息密度与交互细节。除此之外，还想听听大家在暗黑模式和图文混排上的取舍与经验。"
+        let detailJSON = """
+        {
+          "card": {
+            "source": "zhihu",
+            "id": "answer:5501",
+            "title": "如何看待大模型移动端阅读体验？",
+            "author": "答主甲",
+            "authorId": "author-a",
+            "totalEpisodes": 1524,
+            "extra": {
+              "contentKind": "answer",
+              "workId": "question:8801",
+              "authorHeadline": "移动端架构师",
+              "answerCount": 1524,
+              "followerCount": 3988,
+              "progressText": "关注者 3,988 · 被浏览 120,000",
+              "questionDesc": "\(longQDesc)",
+              "likeCount": 288,
+              "upvoteCount": 288,
+              "collectCount": 98,
+              "commentCount": 52
+            }
+          },
+          "description": "单条回答摘要",
+          "canCollect": true,
+          "collected": false,
+          "canFollow": true,
+          "followed": false
+        }
+        """
+        let chapterJSON = """
+        {
+          "bookId": "answer:5501",
+          "itemId": "answer:5501",
+          "title": "如何看待大模型移动端阅读体验？",
+          "index": 0,
+          "total": 1,
+          "paragraphs": ["第一段正文内容。", "第二段正文内容。"]
+        }
+        """
+        MockURLProtocol.route("/api/v1/modes/zhihu/detail", 200, Data(detailJSON.utf8))
+        MockURLProtocol.route("/api/v1/modes/zhihu/chapter", 200, Data(chapterJSON.utf8))
+
+        let vc = ZhihuArticleViewController(card: answerCard, store: store, router: router)
+        let nav = UINavigationController(rootViewController: vc)
+        let windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let win = windowScene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        win.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        win.overrideUserInterfaceStyle = .light
+        win.rootViewController = nav
+        win.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(250))
+        win.layoutIfNeeded()
+
+        let metaBtn = findView(in: vc.view, id: "zhihu.article.meta") as? UIButton
+        let descBox = findView(in: vc.view, id: "zhihu.article.questionDescBox")
+        let descLabel = findView(in: vc.view, id: "zhihu.article.questionDesc") as? UILabel
+        let toggleBtn = findView(in: vc.view, id: "zhihu.article.questionDescToggle") as? UIButton
+
+        XCTAssertEqual(metaBtn?.configuration?.attributedTitle.map { String($0.characters) }, "知乎 · 1,524 个回答 · 3,988 个关注 ›")
+        XCTAssertEqual(descBox?.isHidden, false, "questionDescBox must be visible when questionDesc is non-empty")
+        XCTAssertEqual(descLabel?.text, longQDesc)
+        XCTAssertEqual(descLabel?.numberOfLines, 3, "long questionDesc starts collapsed to 3 lines")
+        XCTAssertEqual(toggleBtn?.isHidden, false)
+        XCTAssertEqual(toggleBtn?.configuration?.attributedTitle.map { String($0.characters) }, "展开问题描述 ∨")
+
+        if let outDir = ProcessInfo.processInfo.environment["ZHIHU_SNAPSHOT_DIR"], !outDir.isEmpty {
+            let img = UIGraphicsImageRenderer(size: win.bounds.size).image { _ in
+                win.drawHierarchy(in: win.bounds, afterScreenUpdates: true)
+            }
+            try img.pngData()?.write(to: URL(fileURLWithPath: outDir).appendingPathComponent("zhihu-article-qdesc-light.png"))
+        }
+
+        // Toggle expand -> shows full lines & flips label to "收起 ∧".
+        toggleBtn?.sendActions(for: .touchUpInside)
+        win.layoutIfNeeded()
+        XCTAssertEqual(descLabel?.numberOfLines, 0, "expanded questionDesc shows all lines")
+        XCTAssertEqual(toggleBtn?.configuration?.attributedTitle.map { String($0.characters) }, "收起 ∧")
+
+        // Empty questionDesc hides the box completely (zero wasted vertical space).
+        let noDescCard = makeZhihuCard(id: "answer:5502", title: "无补充说明的问题", contentKind: "answer", author: "答主乙")
+        let emptyVC = ZhihuArticleViewController(card: noDescCard, store: store, router: router)
+        emptyVC.loadViewIfNeeded()
+        emptyVC.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        emptyVC.view.layoutIfNeeded()
+        let emptyDescBox = findView(in: emptyVC.view, id: "zhihu.article.questionDescBox")
+        XCTAssertEqual(emptyDescBox?.isHidden, true, "questionDescBox must stay hidden when questionDesc is empty")
+
+        win.isHidden = true
+        win.rootViewController = nil
+    }
 }

@@ -367,10 +367,10 @@ final class CoreMediaRepository: AsyncMediaRepository {
         return client.imageURL(for: raw, source: source)
     }
 
-    /// Resolves nested timeline image URLs (`media`, `linkCard.thumbUrl`, `quoted.authorAvatar`,
-    /// `quoted.posterUrl`) against the core endpoint so relative `/api/v1/image` paths load live.
+    /// Resolves nested image URLs (`media`, `linkCard.thumbUrl`, `quoted.authorAvatar`,
+    /// `quoted.posterUrl`, `questionImages`) against the core endpoint so relative `/api/v1/image` paths load live.
     private func resolveExtraImages(_ extra: [String: JSONValue], source: String) -> [String: JSONValue] {
-        guard extra["media"] != nil || extra["linkCard"] != nil || extra["quoted"] != nil else {
+        guard extra["media"] != nil || extra["linkCard"] != nil || extra["quoted"] != nil || extra["questionImages"] != nil else {
             return extra
         }
         var out = extra
@@ -385,6 +385,12 @@ final class CoreMediaRepository: AsyncMediaRepository {
                     dict["url"] = .string(resolved)
                 }
                 return .object(dict)
+            })
+        }
+        if case .array(let qImgs) = out["questionImages"] {
+            out["questionImages"] = .array(qImgs.map { item in
+                guard let resolved = resolveString(item.stringValue) else { return item }
+                return .string(resolved)
             })
         }
         if case .object(var lc) = out["linkCard"] {

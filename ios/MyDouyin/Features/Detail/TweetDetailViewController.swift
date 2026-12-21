@@ -78,11 +78,8 @@ final class TweetDetailViewController: UIViewController {
     private let linkCardView = XTimelineLinkCardView()
     private let quotedCardView = XTimelineQuotedCardView()
 
-    // Timestamp, stats & action bar
+    // Timestamp, inline stats & action bar
     private let timestampLabel = UILabel()
-    private let statsDividerTop = UIView()
-    private let statsLabel = UILabel()
-    private let statsDividerBottom = UIView()
     private let actionsRow = UIStackView()
     private let replyActionBtn = XTimelineActionButton()
     private let repostActionBtn = XTimelineActionButton()
@@ -173,7 +170,7 @@ final class TweetDetailViewController: UIViewController {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
         appearance.backgroundColor = XTimelinePalette.canvas
-        appearance.shadowColor = XTimelinePalette.hairline
+        appearance.shadowColor = .clear
         appearance.titleTextAttributes = [
             .font: UIFont.systemFont(ofSize: 17, weight: .bold),
             .foregroundColor: XTimelinePalette.textPrimary,
@@ -357,26 +354,12 @@ final class TweetDetailViewController: UIViewController {
         }
         focalStack.addArrangedSubview(quotedCardView)
 
-        // Timestamp + views line
-        timestampLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        // Timestamp + inline views & engagement counts (single clean row, zero stacked hairlines)
+        timestampLabel.font = .systemFont(ofSize: 13.5, weight: .regular)
         timestampLabel.textColor = XTimelinePalette.textSecondary
+        timestampLabel.numberOfLines = 0
         timestampLabel.accessibilityIdentifier = "tweet.timestamp"
         focalStack.addArrangedSubview(timestampLabel)
-
-        // Stats row divider + counts
-        statsDividerTop.backgroundColor = XTimelinePalette.hairline
-        statsDividerTop.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
-        focalStack.addArrangedSubview(statsDividerTop)
-
-        statsLabel.font = .systemFont(ofSize: 14, weight: .regular)
-        statsLabel.textColor = XTimelinePalette.textSecondary
-        statsLabel.numberOfLines = 0
-        statsLabel.accessibilityIdentifier = "tweet.stats"
-        focalStack.addArrangedSubview(statsLabel)
-
-        statsDividerBottom.backgroundColor = XTimelinePalette.hairline
-        statsDividerBottom.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
-        focalStack.addArrangedSubview(statsDividerBottom)
 
         // Action bar
         replyActionBtn.addAction(UIAction { [weak self] _ in self?.beginCompose(nil) }, for: .touchUpInside)
@@ -407,10 +390,11 @@ final class TweetDetailViewController: UIViewController {
         repliesWrapper.axis = .vertical
         repliesWrapper.alignment = .fill
         repliesWrapper.isLayoutMarginsRelativeArrangement = true
-        repliesWrapper.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 20, trailing: 16)
+        repliesWrapper.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 20, trailing: 16)
 
         repliesStack.axis = .vertical
         repliesStack.alignment = .fill
+        repliesStack.spacing = 6
         repliesStack.accessibilityIdentifier = "tweet.replies"
         repliesWrapper.addArrangedSubview(repliesStack)
 
@@ -606,12 +590,6 @@ final class TweetDetailViewController: UIViewController {
         linkCardView.configure(with: model.linkCard)
         quotedCardView.configure(with: model.quoted, source: card.source)
 
-        var timeParts: [String] = []
-        if !model.timeText.isEmpty { timeParts.append(model.timeText) }
-        if !model.viewCountText.isEmpty { timeParts.append("\(model.viewCountText) 次查看") }
-        timestampLabel.text = timeParts.joined(separator: " · ")
-        timestampLabel.isHidden = timeParts.isEmpty
-
         refreshStatsAndActions()
     }
 
@@ -640,31 +618,41 @@ final class TweetDetailViewController: UIViewController {
     }
 
     private func refreshStatsAndActions() {
-        let statsAttr = NSMutableAttributedString()
+        let model = activeModel
+        let metaAttr = NSMutableAttributedString()
         let boldAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .bold),
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold),
             .foregroundColor: XTimelinePalette.textPrimary,
         ]
         let dimAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 14, weight: .regular),
+            .font: UIFont.systemFont(ofSize: 13.5, weight: .regular),
             .foregroundColor: XTimelinePalette.textSecondary,
         ]
+        func appendSep() {
+            if metaAttr.length > 0 {
+                metaAttr.append(NSAttributedString(string: " · ", attributes: dimAttrs))
+            }
+        }
+        if !model.timeText.isEmpty {
+            metaAttr.append(NSAttributedString(string: model.timeText, attributes: dimAttrs))
+        }
+        if !model.viewCountText.isEmpty {
+            appendSep()
+            metaAttr.append(NSAttributedString(string: model.viewCountText, attributes: boldAttrs))
+            metaAttr.append(NSAttributedString(string: " 次查看", attributes: dimAttrs))
+        }
         let pairs: [(Int, String)] = [
             (repostCount, "转帖"),
             (likeCount, "喜欢"),
             (collectCount, "书签"),
         ]
         for (count, label) in pairs where count > 0 {
-            if statsAttr.length > 0 {
-                statsAttr.append(NSAttributedString(string: "   ", attributes: dimAttrs))
-            }
-            statsAttr.append(NSAttributedString(string: XTimelinePostModel.formatCount(count), attributes: boldAttrs))
-            statsAttr.append(NSAttributedString(string: " \(label)", attributes: dimAttrs))
+            appendSep()
+            metaAttr.append(NSAttributedString(string: XTimelinePostModel.formatCount(count), attributes: boldAttrs))
+            metaAttr.append(NSAttributedString(string: " \(label)", attributes: dimAttrs))
         }
-        let hasStats = statsAttr.length > 0
-        statsLabel.attributedText = statsAttr
-        statsLabel.isHidden = !hasStats
-        statsDividerTop.isHidden = !hasStats
+        timestampLabel.attributedText = metaAttr
+        timestampLabel.isHidden = metaAttr.length == 0
 
         let totalReplies = max(commentCount, comments.items.count)
         replyActionBtn.configure(
@@ -853,22 +841,12 @@ final class TweetDetailViewController: UIViewController {
             row.footerStack.addArrangedSubview(expand)
         }
 
-        let divider = UIView()
-        divider.backgroundColor = XTimelinePalette.hairline
-        divider.translatesAutoresizingMaskIntoConstraints = false
-
         container.addSubview(row)
-        container.addSubview(divider)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: container.topAnchor),
+            row.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
             row.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             row.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-
-            divider.topAnchor.constraint(equalTo: row.bottomAnchor),
-            divider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            divider.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            divider.heightAnchor.constraint(equalToConstant: 0.5),
+            row.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -2),
         ])
         return container
     }

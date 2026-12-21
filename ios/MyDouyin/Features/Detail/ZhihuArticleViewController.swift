@@ -101,41 +101,119 @@ enum ZhihuArticleFormatter {
     static func questionMetaText(
         card: MediaCard,
         detail: MediaDetailData?,
-        episodes: [EpisodeItem]
+        episodes: [EpisodeItem],
+        answerDetail: MediaDetailData? = nil
     ) -> String {
-        let extra = detail?.card.extra ?? card.extra
-        let kind = (extra["contentKind"]?.stringValue ?? card.extra["contentKind"]?.stringValue ?? "").lowercased()
+        let extras = [answerDetail?.card.extra, detail?.card.extra, card.extra].compactMap { $0 }
+        func firstString(_ key: String) -> String {
+            for ex in extras {
+                if let v = ex[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+                    return v
+                }
+            }
+            return ""
+        }
+        func maxInt(_ key: String) -> Int {
+            extras.compactMap { $0[key]?.intValue }.max() ?? 0
+        }
+
+        let kind = firstString("contentKind").lowercased()
         let brand = card.source.label.isEmpty ? "知乎" : card.source.label
 
         if kind == "article" {
-            let pub = extra["pubTime"]?.stringValue ?? ""
+            let pub = firstString("pubTime")
             return pub.isEmpty ? "\(brand)专栏" : "\(brand)专栏 · \(pub)"
         }
         if kind == "pin" || kind == "gallery" {
-            let pub = extra["pubTime"]?.stringValue ?? ""
+            let pub = firstString("pubTime")
             return pub.isEmpty ? "\(brand)想法" : "\(brand)想法 · \(pub)"
         }
 
-        let answerCount = max(
-            extra["answerCount"]?.intValue ?? 0,
-            detail?.card.totalEpisodes ?? 0,
-            episodes.count
-        )
+        let explicitAnswerCount = maxInt("answerCount")
+        let workId = firstString("workId").lowercased()
+        let isQuestionLinked = kind == "question" || card.id.hasPrefix("question:") || workId.hasPrefix("question:")
+        let detailEpisodes = max(detail?.card.totalEpisodes ?? 0, answerDetail?.card.totalEpisodes ?? 0)
+        let answerCount: Int
+        if explicitAnswerCount > 0 || isQuestionLinked || detailEpisodes > 1 || episodes.count > 1 {
+            answerCount = max(explicitAnswerCount, detailEpisodes, episodes.count)
+        } else {
+            answerCount = 0
+        }
+
         var parts = [brand]
         if answerCount > 0 {
             parts.append("\(formatWithCommas(answerCount)) 个回答")
         }
-        if let progress = extra["progressText"]?.stringValue, !progress.isEmpty {
+        let progress = firstString("progressText")
+        var addedFollowers = false
+        if !progress.isEmpty {
             let firstSegment = progress.split(separator: "·").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
             if firstSegment.hasPrefix("关注者 ") {
                 let countPart = firstSegment.replacingOccurrences(of: "关注者 ", with: "")
                 if !countPart.isEmpty {
                     parts.append("\(countPart) 个关注")
+                    addedFollowers = true
                 }
+            }
+        }
+        if !addedFollowers {
+            let followerCount = maxInt("followerCount")
+            if followerCount > 0 {
+                parts.append("\(formatWithCommas(followerCount)) 个关注")
             }
         }
         let joined = parts.joined(separator: " · ")
         return episodes.count > 1 || answerCount > 1 ? "\(joined) ›" : joined
+    }
+
+    static func questionDescription(
+        card: MediaCard,
+        rootDetail: MediaDetailData?,
+        answerDetail: MediaDetailData? = nil
+    ) -> String {
+        let extras = [answerDetail?.card.extra, rootDetail?.card.extra, card.extra].compactMap { $0 }
+        for ex in extras {
+            if let desc = ex["questionDesc"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
+                return desc
+            }
+        }
+        let kind = (rootDetail?.card.extra["contentKind"]?.stringValue ?? card.extra["contentKind"]?.stringValue ?? "").lowercased()
+        if kind == "question" || card.id.hasPrefix("question:") {
+            let fallback = (rootDetail?.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fallback.isEmpty {
+                return fallback
+            }
+        }
+        return ""
+    }
+
+    static func questionImageURLs(
+        card: MediaCard,
+        rootDetail: MediaDetailData?,
+        answerDetail: MediaDetailData? = nil
+    ) -> [URL] {
+        let extras = [answerDetail?.card.extra, rootDetail?.card.extra, card.extra].compactMap { $0 }
+        var seen = Set<String>()
+        var urls: [URL] = []
+        for ex in extras {
+            guard case .array(let items) = ex["questionImages"] else { continue }
+            for item in items {
+                guard let raw = item.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !raw.isEmpty,
+                      seen.insert(raw).inserted,
+                      let url = URL(string: raw) else { continue }
+                urls.append(url)
+            }
+            if !urls.isEmpty { break }
+        }
+        return urls
+    }
+
+    static func shouldCollapseQuestionDescription(_ text: String, images: [URL]) -> Bool {
+        if !images.isEmpty { return true }
+        if text.count > 85 { return true }
+        let lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        return lineCount > 3
     }
 
     static func subMetaText(upvoteCount: Int, contentKind: String, pubTime: String) -> String {
@@ -194,6 +272,8 @@ final class ZhihuArticleViewController: UIViewController {
     private var episodes: [EpisodeItem] = []
     private var activeEpisodeIndex: Int = 0
     private var galleryURLs: [URL] = []
+    private var questionImageURLs: [URL] = []
+    private var isQuestionDescExpanded = false
 
     private var social: NoteSocial
     private var downvoted = false
@@ -264,7 +344,13 @@ final class ZhihuArticleViewController: UIViewController {
     private let headerContainer = UIView()
     private let titleLabel = UILabel()
     private let answerPickerCircleButton = UIButton(type: .system)
+    private let headerMetaStack = UIStackView()
     private let questionMetaButton = UIButton(type: .system)
+    private let questionDescBox = UIView()
+    private let questionDescStack = UIStackView()
+    private let questionDescLabel = UILabel()
+    private let questionImagesStack = UIStackView()
+    private let questionDescToggleButton = UIButton(type: .system)
     private let headerHairline = UIView()
 
     // Author bar
@@ -461,9 +547,55 @@ final class ZhihuArticleViewController: UIViewController {
         questionMetaButton.configuration = metaCfg
         questionMetaButton.contentHorizontalAlignment = .leading
         questionMetaButton.accessibilityIdentifier = "zhihu.article.meta"
-        questionMetaButton.addAction(UIAction { [weak self] _ in self?.presentAnswerPicker() }, for: .touchUpInside)
-        questionMetaButton.translatesAutoresizingMaskIntoConstraints = false
-        headerContainer.addSubview(questionMetaButton)
+        questionMetaButton.addAction(UIAction { [weak self] _ in self?.didTapQuestionMeta() }, for: .touchUpInside)
+
+        questionDescBox.backgroundColor = ZhihuArticleFormatter.chipFill
+        questionDescBox.applyContinuousCorners(10)
+        questionDescBox.isHidden = true
+        questionDescBox.accessibilityIdentifier = "zhihu.article.questionDescBox"
+
+        questionDescLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        questionDescLabel.textColor = Theme.textSecondary
+        questionDescLabel.numberOfLines = 3
+        questionDescLabel.lineBreakMode = .byTruncatingTail
+        questionDescLabel.accessibilityIdentifier = "zhihu.article.questionDesc"
+
+        questionImagesStack.axis = .vertical
+        questionImagesStack.alignment = .fill
+        questionImagesStack.spacing = 8
+        questionImagesStack.isHidden = true
+
+        var toggleCfg = UIButton.Configuration.plain()
+        toggleCfg.baseForegroundColor = ZhihuArticleFormatter.zhihuBlue
+        toggleCfg.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 0, bottom: 0, trailing: 6)
+        questionDescToggleButton.configuration = toggleCfg
+        questionDescToggleButton.contentHorizontalAlignment = .leading
+        questionDescToggleButton.isHidden = true
+        questionDescToggleButton.accessibilityIdentifier = "zhihu.article.questionDescToggle"
+        questionDescToggleButton.addAction(UIAction { [weak self] _ in self?.toggleQuestionDescription() }, for: .touchUpInside)
+
+        questionDescStack.axis = .vertical
+        questionDescStack.alignment = .fill
+        questionDescStack.spacing = 6
+        questionDescStack.addArrangedSubview(questionDescLabel)
+        questionDescStack.addArrangedSubview(questionImagesStack)
+        questionDescStack.addArrangedSubview(questionDescToggleButton)
+        questionDescStack.translatesAutoresizingMaskIntoConstraints = false
+        questionDescBox.addSubview(questionDescStack)
+        NSLayoutConstraint.activate([
+            questionDescStack.topAnchor.constraint(equalTo: questionDescBox.topAnchor, constant: 10),
+            questionDescStack.leadingAnchor.constraint(equalTo: questionDescBox.leadingAnchor, constant: 12),
+            questionDescStack.trailingAnchor.constraint(equalTo: questionDescBox.trailingAnchor, constant: -12),
+            questionDescStack.bottomAnchor.constraint(equalTo: questionDescBox.bottomAnchor, constant: -10),
+        ])
+
+        headerMetaStack.axis = .vertical
+        headerMetaStack.alignment = .fill
+        headerMetaStack.spacing = 8
+        headerMetaStack.addArrangedSubview(questionMetaButton)
+        headerMetaStack.addArrangedSubview(questionDescBox)
+        headerMetaStack.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(headerMetaStack)
 
         headerHairline.backgroundColor = Theme.hairline
         headerHairline.translatesAutoresizingMaskIntoConstraints = false
@@ -479,11 +611,11 @@ final class ZhihuArticleViewController: UIViewController {
             answerPickerCircleButton.widthAnchor.constraint(equalToConstant: 32),
             answerPickerCircleButton.heightAnchor.constraint(equalToConstant: 32),
 
-            questionMetaButton.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-            questionMetaButton.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
-            questionMetaButton.trailingAnchor.constraint(lessThanOrEqualTo: headerContainer.trailingAnchor, constant: -16),
+            headerMetaStack.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            headerMetaStack.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
+            headerMetaStack.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -16),
 
-            headerHairline.topAnchor.constraint(equalTo: questionMetaButton.bottomAnchor, constant: 12),
+            headerHairline.topAnchor.constraint(equalTo: headerMetaStack.bottomAnchor, constant: 12),
             headerHairline.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
             headerHairline.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
             headerHairline.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
@@ -952,6 +1084,21 @@ final class ZhihuArticleViewController: UIViewController {
         renderBottomBar()
     }
 
+    private var parentQuestionId: String? {
+        let candidates = [
+            activeAnswerDetail?.card.extra["workId"]?.stringValue,
+            rootDetail?.card.extra["workId"]?.stringValue,
+            card.extra["workId"]?.stringValue,
+        ]
+        for raw in candidates {
+            let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("question:"), trimmed != card.id {
+                return trimmed
+            }
+        }
+        return nil
+    }
+
     private func renderHeader() {
         let rawTitle = (rootDetail?.card.title).flatMap { $0.isEmpty ? nil : $0 } ?? card.title
         let titlePara = NSMutableParagraphStyle()
@@ -965,7 +1112,12 @@ final class ZhihuArticleViewController: UIViewController {
             ]
         )
 
-        let meta = ZhihuArticleFormatter.questionMetaText(card: card, detail: rootDetail, episodes: episodes)
+        let meta = ZhihuArticleFormatter.questionMetaText(
+            card: card,
+            detail: rootDetail,
+            episodes: episodes,
+            answerDetail: activeAnswerDetail
+        )
         var metaCfg = questionMetaButton.configuration ?? .plain()
         metaCfg.attributedTitle = AttributedString(
             meta,
@@ -975,8 +1127,118 @@ final class ZhihuArticleViewController: UIViewController {
             ])
         )
         questionMetaButton.configuration = metaCfg
-        questionMetaButton.isEnabled = episodes.count > 1
+        questionMetaButton.isEnabled = episodes.count > 1 || parentQuestionId != nil
         answerPickerCircleButton.isHidden = episodes.count <= 1
+
+        renderQuestionDescription()
+    }
+
+    private func renderQuestionDescription() {
+        let desc = ZhihuArticleFormatter.questionDescription(
+            card: card,
+            rootDetail: rootDetail,
+            answerDetail: activeAnswerDetail
+        )
+        let imgs = ZhihuArticleFormatter.questionImageURLs(
+            card: card,
+            rootDetail: rootDetail,
+            answerDetail: activeAnswerDetail
+        )
+        questionImageURLs = imgs
+
+        guard !desc.isEmpty || !imgs.isEmpty else {
+            questionDescBox.isHidden = true
+            return
+        }
+        questionDescBox.isHidden = false
+
+        let collapsible = ZhihuArticleFormatter.shouldCollapseQuestionDescription(desc, images: imgs)
+        let expanded = isQuestionDescExpanded || !collapsible
+
+        questionDescLabel.isHidden = desc.isEmpty
+        if !desc.isEmpty {
+            let para = NSMutableParagraphStyle()
+            para.lineSpacing = 4
+            para.lineBreakMode = expanded ? .byWordWrapping : .byTruncatingTail
+            questionDescLabel.numberOfLines = expanded ? 0 : 3
+            questionDescLabel.attributedText = NSAttributedString(
+                string: desc,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 14, weight: .regular),
+                    .foregroundColor: Theme.textSecondary,
+                    .paragraphStyle: para,
+                ]
+            )
+        }
+
+        questionImagesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if expanded && !imgs.isEmpty {
+            questionImagesStack.isHidden = false
+            for (idx, url) in imgs.enumerated() {
+                let iv = ZhihuInlineImageView(url: url, heightToWidthRatio: 0.56) { [weak self] in
+                    guard let self, !self.questionImageURLs.isEmpty else { return }
+                    self.present(ImageGalleryViewController(urls: self.questionImageURLs, startIndex: idx), animated: true)
+                }
+                questionImagesStack.addArrangedSubview(iv)
+            }
+        } else {
+            questionImagesStack.isHidden = true
+        }
+
+        questionDescToggleButton.isHidden = !collapsible
+        if collapsible {
+            var cfg = questionDescToggleButton.configuration ?? .plain()
+            cfg.attributedTitle = AttributedString(
+                isQuestionDescExpanded ? "收起 ∧" : "展开问题描述 ∨",
+                attributes: AttributeContainer([
+                    .font: UIFont.systemFont(ofSize: 13, weight: .medium),
+                    .foregroundColor: ZhihuArticleFormatter.zhihuBlue,
+                ])
+            )
+            questionDescToggleButton.configuration = cfg
+        }
+    }
+
+    private func toggleQuestionDescription() {
+        isQuestionDescExpanded.toggle()
+        renderQuestionDescription()
+        view.layoutIfNeeded()
+    }
+
+    private func didTapQuestionMeta() {
+        if episodes.count > 1 {
+            presentAnswerPicker()
+            return
+        }
+        guard let qid = parentQuestionId else { return }
+        let base = rootDetail?.card ?? card
+        let qCard = MediaCard(
+            id: qid,
+            source: base.source,
+            title: base.title,
+            subtitle: "",
+            author: "",
+            authorId: "",
+            aspect: .landscape,
+            badge: "",
+            categoryTag: "",
+            score: "",
+            durationSec: 0,
+            progressSec: 0,
+            episode: 0,
+            totalEpisodes: base.totalEpisodes,
+            isLive: false,
+            isVertical: false,
+            viewerCountText: "",
+            likeCountText: "",
+            commentCountText: "",
+            publishedText: "",
+            artworkMood: base.artworkMood,
+            artworkMonogram: base.artworkMonogram,
+            coverURL: nil,
+            extra: ["contentKind": .string("question"), "workId": .string(qid)]
+        )
+        router.openDetail(for: qCard, from: self)
     }
 
     private func renderAuthorAndSubMeta() {

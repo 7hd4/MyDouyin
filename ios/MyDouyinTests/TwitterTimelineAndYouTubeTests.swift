@@ -674,4 +674,51 @@ final class TwitterTimelineAndYouTubeTests: XCTestCase {
             ]
         )
     }
+
+    func testTweetDetailMergesStatsIntoTimestampRowWithMinimalHairlines() {
+        let store = AppStore(repository: MockMediaRepository.shared)
+        let router = AppRouter(store: store)
+        let card = MediaCard(
+            id: "tw-hang-9", source: .twitter, title: "Day 8 of shipping until Christmas", subtitle: "",
+            author: "Hang Huang", authorId: "hanghuang_", aspect: .landscape, badge: "", categoryTag: "",
+            score: "", durationSec: 0, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false,
+            isVertical: false, viewerCountText: "475", likeCountText: "29", commentCountText: "7",
+            publishedText: "18 分钟前", artworkMood: .slateCobalt, artworkMonogram: "H", coverURL: nil,
+            extra: [
+                "authorHandle": .string("@hanghuang_"),
+                "authorVerified": .string("blue"),
+                "pubTime": .string("18 分钟前"),
+                "fullText": .string("Day 8 of shipping until Christmas: InstaBox macOS sandboxes now ship with 24 GiB RAM."),
+                "likeCount": .int(29),
+                "commentCount": .int(7),
+                "repostCount": .int(4),
+                "viewCount": .int(475),
+            ]
+        )
+        let detail = MediaDetailData(
+            card: card,
+            seriesTitle: "", seriesMeta: "", studioName: "",
+            description: card.extra["fullText"]?.stringValue ?? "",
+            year: "", area: "", tags: [], actors: [], castMembers: [], seasons: [],
+            activeSeasonIndex: 0, originalNovelCard: nil, routes: [], resumeRouteId: "",
+            resumeEpisodeIndex: 0, resumePositionSec: 0, collected: false, followed: true,
+            related: [], comments: []
+        )
+        let vc = TweetDetailViewController(card: card, detail: detail, store: store, router: router)
+        vc.loadViewIfNeeded()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        vc.view.layoutIfNeeded()
+
+        let navShadow = vc.navigationItem.standardAppearance?.shadowColor
+        XCTAssertTrue(navShadow == nil || navShadow == .clear, "top nav bar should not draw an extra hairline")
+        let allLabels = findAllSubviews(of: UILabel.self, in: vc.view)
+        let tsLabel = allLabels.first { $0.accessibilityIdentifier == "tweet.timestamp" }
+        XCTAssertNotNil(tsLabel)
+        let tsText = tsLabel?.attributedText?.string ?? ""
+        XCTAssertTrue(tsText.contains("18 分钟前"), "timestamp row should include time: \(tsText)")
+        XCTAssertTrue(tsText.contains("475 次查看"), "timestamp row should include views: \(tsText)")
+        XCTAssertTrue(tsText.contains("4 转帖"), "timestamp row should inline reposts: \(tsText)")
+        XCTAssertTrue(tsText.contains("29 喜欢"), "timestamp row should inline likes: \(tsText)")
+        XCTAssertNil(allLabels.first { $0.accessibilityIdentifier == "tweet.stats" }, "separate statsRow must be removed")
+    }
 }
