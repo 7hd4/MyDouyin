@@ -71,6 +71,7 @@ type liveCell struct {
 
 	pl               players
 	surface          nativeSurface
+	rotation         videoRotation
 	videoFit         string      // "contain" or "cover"
 	zoom             dyZoomState // Ctrl/Cmd+Wheel or a pinch, panned by a drag (#933)
 	activeURL        string
@@ -315,6 +316,7 @@ func (cell *liveCell) clearRoom() {
 	cell.echoed = nil
 	cell.menuOpen = ""
 	cell.zoom = dyZoomState{}
+	cell.rotation = videoRotation{}
 }
 
 const liveMaxVolume = media.MaxVolumeGain
@@ -1027,6 +1029,7 @@ func (a *app) liveOpenBroadcastForCell(cell *liveCell, room liveChanDrag) {
 	}
 	if !sameRoom {
 		cell.zoom = dyZoomState{}
+		cell.rotation = videoRotation{}
 		cell.category = ""
 		cell.state = livepkg.StateUnknown
 		cell.plan = livepkg.StreamPlan{}
@@ -2366,6 +2369,8 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 
 func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey string) {
 	slotIdx, hasRoom, lw := cell.idx, cell.hasRoom(), cell.owner
+	cell.rotation.show(rotationTarget{item: cell}, cell.pl.vp)
+	cell.surface.rotation = &cell.rotation
 	inFullScreen := lw == nil && a.fullScreen() && hasRoom
 	stage := ui.Box(c.Key(paneKey + "-stage")).Grow(1).MinHeight(0).Clip()
 	bounds := stage.Bounds()
@@ -2946,6 +2951,7 @@ func (a *app) liveCellMenu(m *ui.Menu, slotIdx int) {
 	}
 	a.liveStreamMenu(m, cell)
 	a.liveDelaySubmenu(m, cell)
+	liveOrientationSubmenu(m, cell)
 	m.Separator()
 	full := a.fullScreen()
 	if m.Item(tl(onOff(full, "退出全屏", "全屏播放"))).Shortcut(0, ui.KeyF).Chosen() {
@@ -2992,6 +2998,20 @@ func (a *app) liveStreamMenu(m *ui.Menu, cell *liveCell) {
 			}
 		})
 	}
+}
+
+func liveOrientationSubmenu(m *ui.Menu, cell *liveCell) {
+	if cell == nil || !cell.hasRoom() {
+		return
+	}
+	m.Submenu(tl("镜像与旋转"), func(m *ui.Menu) {
+		for _, o := range orientChoices {
+			if m.Item(tl(o.label)).Chosen() {
+				cell.rotation.show(rotationTarget{item: cell}, cell.pl.vp)
+				o.do(&cell.rotation.orientation)
+			}
+		}
+	})
 }
 
 // livePickQuality plays a cell at quality q; one locked behind signing in

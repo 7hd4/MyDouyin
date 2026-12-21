@@ -3553,6 +3553,7 @@ func (a *app) pipView(c *ui.Context) {
 	c.SetTheme(&t)
 	a.syncAwake() // paused here while the main window builds no frame
 	a.pipVideo.begin(a.pip)
+	a.pipVideo.rotation = nil
 	defer a.pipVideo.end()
 	box := ui.Box(c).Fill().Font(t.Font).HandleInput(func(ev ui.InputEvent) bool {
 		delta, ok := a.wheelVolume(ev)
@@ -3673,9 +3674,12 @@ func (a *app) pipView(c *ui.Context) {
 		case lcell != nil:
 			a.liveTick(nil) // as the stage does, which the minimized window builds none of
 			paused, title = lcell.paused, fmt.Sprintf("#%d %s", ls+1, lcell.displayTitle())
+			lcell.rotation.show(rotationTarget{item: lcell}, lcell.pl.vp)
+			a.pipVideo.rotation = &lcell.rotation
 			if lcell.pl.vp != nil {
 				a.pipVideo.video(c, lcell.pl.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
-				a.fitPip(lcell.pl.vp.Size())
+				w, h := lcell.pl.vp.Size()
+				a.fitPip(rotatedVideoSize(w, h, lcell.rotation.turns))
 			}
 			if !videoPictureReady(lcell.pl.vp) {
 				waiting = onOff(lcell.paused, "已暂停", "正在连接直播流…")

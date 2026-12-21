@@ -376,6 +376,7 @@ func (lw *liveWindow) menu(m *ui.Menu) {
 	}
 	a.liveStreamMenu(m, cell)
 	a.liveDelaySubmenu(m, cell)
+	liveOrientationSubmenu(m, cell)
 	m.Separator()
 	if m.Item(tl("置顶窗口")).Checked(lw.pinned).Shortcut(ui.Cmd|ui.Shift, ui.KeyT).Chosen() {
 		lw.togglePin()
