@@ -2,6 +2,7 @@ package yt
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,6 +65,7 @@ type Client struct {
 	accounts        []SavedAccount   // the logins kept, see accounts.go
 	activeID        string           // the saved account the session is
 	hidden          Hidden           // see hidden.go
+	recs            homeRecs         // see Home
 	hiddenSaveMu    sync.Mutex       // one write of youtube-hidden.json at a time
 
 	nowFn func() time.Time
@@ -214,8 +216,134 @@ func (c *Client) postInnerTube(ctx context.Context, path string, body map[string
 // less what it hid (Hidden). YouTube gives anonymous visitors, and
 // accounts with watch history paused, an empty home, so they get the topic
 // channels interleaved instead.
+//
+// A home asked for afresh (continuation "") leaves out what the account's
+// home showed lately and carries on from where it got to (#1295): the TV home
+// is one list of about 66 videos in six pages, so its first page asked for
+// again is the same 13. When too few are new it reads on from the furthest
+// page served, asked for alongside the first page, up to homeTries pages; a
+// page that ends the home, sometimes an empty one, goes on through related
+// videos. When none are new the first page comes back as it is, so a refresh
+// never blanks the feed.
 func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error) {
-	return c.dropHidden(c.home(ctx, continuation))
+	if continuation != "" {
+		p, err := c.dropHidden(c.home(ctx, continuation))
+		if err == nil {
+			c.servedHome(p, false)
+		}
+		return p, err
+	}
+	type page struct {
+		p   FeedPage
+		err error
+	}
+	frontier := c.homeFrontier()
+	ahead := make(chan page, 1)
+	if frontier != "" {
+		go func() {
+			p, err := c.dropHidden(c.home(ctx, frontier))
+			ahead <- page{p, err}
+		}()
+	}
+	first, err := c.dropHidden(c.home(ctx, ""))
+	if err != nil {
+		return first, err
+	}
+	out := FeedPage{Items: c.unseenHome(first.Items)}
+	next := first.Continuation
+	for try := 0; try < homeTries && len(out.Items) < homeMinCards; try++ {
+		var p FeedPage
+		if try == 0 && frontier != "" {
+			r := <-ahead
+			p, err = r.p, r.err
+		} else if next != "" {
+			p, err = c.dropHidden(c.home(ctx, next))
+		} else {
+			break
+		}
+		if err != nil {
+			break
+		}
+		out.Items = append(out.Items, c.unseenHome(p.Items)...)
+		next = cmp.Or(p.Continuation, withRelatedTail(first.Items, "").Continuation)
+	}
+	out.Continuation, out.HasMore = next, next != ""
+	if len(out.Items) == 0 {
+		out = first
+	}
+	c.servedHome(out, true)
+	return out, nil
+}
+
+// homeRecs is what the home of the session (gen) showed lately, so a home
+// asked for afresh leaves it out (#1295).
+type homeRecs struct {
+	gen   uint64
+	seen  map[string]bool
+	order []string // seen's keys, oldest first
+	next  string   // the continuation after the furthest page served
+}
+
+const (
+	homeSeenCap  = 400 // recent recommendations a fresh home steers clear of
+	homeMinCards = 12  // fewer new videos than this reads on
+	homeTries    = 3
+)
+
+// homeState is the session's homeRecs, emptied when the session changes.
+// The caller holds c.mu.
+func (c *Client) homeState() *homeRecs {
+	if c.recs.gen != c.sessionGen || c.recs.seen == nil {
+		c.recs = homeRecs{gen: c.sessionGen, seen: map[string]bool{}}
+	}
+	return &c.recs
+}
+
+// show marks v shown and reports whether the home had not shown it lately.
+func (h *homeRecs) show(v Video) bool {
+	k := v.CardKey()
+	if h.seen[k] {
+		return false
+	}
+	h.seen[k] = true
+	h.order = append(h.order, k)
+	return true
+}
+
+// unseenHome keeps the videos of vs the home has not shown lately, and marks
+// them shown.
+func (c *Client) unseenHome(vs []Video) []Video {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h := c.homeState()
+	return slices.DeleteFunc(slices.Clone(vs), func(v Video) bool { return !h.show(v) })
+}
+
+func (c *Client) homeFrontier() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.homeState().next
+}
+
+// servedHome marks p's videos shown and moves the frontier to p's
+// continuation; a scroll moves it only forward from where a fresh home left
+// it, so a later refresh carries on from the furthest page read.
+func (c *Client) servedHome(p FeedPage, fresh bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h := c.homeState()
+	for _, v := range p.Items {
+		h.show(v)
+	}
+	if n := len(h.order) - homeSeenCap; n > 0 {
+		for _, k := range h.order[:n] {
+			delete(h.seen, k)
+		}
+		h.order = slices.Clone(h.order[n:])
+	}
+	if fresh || p.Continuation != "" {
+		h.next = p.Continuation
+	}
 }
 
 func (c *Client) home(ctx context.Context, continuation string) (FeedPage, error) {
@@ -237,7 +365,9 @@ func (c *Client) home(ctx context.Context, continuation string) (FeedPage, error
 	if len(items) == 0 && continuation == "" {
 		return c.topicWall(ctx)
 	}
-	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+	// The home runs out after a few pages; it carries on through related
+	// videos, as a topic's wall does, so a refresh always has more to read.
+	return withRelatedTail(items, cont), nil
 }
 
 // TopicFeed returns a topic channel's wall. The wall is a fixed set of
