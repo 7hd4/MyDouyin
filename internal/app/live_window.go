@@ -15,6 +15,7 @@ import (
 
 // A cell owns the stream and chat. Only its presentation changes on a move.
 type liveWindow struct {
+	menus                   barMenus // its bar menus (#1296)
 	id                      uint64
 	app                     *app
 	win                     *mygo.Window
@@ -53,7 +54,6 @@ func (cell *liveCell) detachSurface() {
 	cell.surface.hide()
 	cell.surface = nativeSurface{}
 	cell.menuOpen, cell.hud = "", hgStageHUD{}
-	cell.volumeRect, cell.volumeHeld = ui.Rect{}, false
 	cell.chatBox = ui.Handle{}
 	cell.occludedSince = time.Time{}
 }
@@ -414,8 +414,7 @@ func (lw *liveWindow) shortcuts(c *ui.Context, root ui.Element) {
 		}
 	})
 	c.OnShortcut(0, ui.KeyEscape, once(func() {
-		if cell.menuOpen != "" {
-			cell.menuOpen = ""
+		if lw.menus.dismiss() { // a bar's menu first (#1296)
 		} else if cell.scOpen {
 			cell.scOpen = false
 		} else if lw.fullScreen() {
@@ -464,6 +463,7 @@ func (lw *liveWindow) view(c *ui.Context) {
 		return
 	}
 	a, cell := lw.app, lw.cell
+	a.beginMenus(&lw.menus)
 	prev := pal
 	defer func() { pal = prev }()
 	pal = a.paletteFor(a.orbitIsDark(), modeLive)

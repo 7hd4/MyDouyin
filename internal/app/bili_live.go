@@ -1186,13 +1186,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				if !lp.audioOnly && show[biliLiveBarQuality] { // Live quality selector
 					qLabel := biliFirstNonEmpty(lp.pb.QualityLabel, "画质")
 					qBtn := chip(c.Key("blive-q"), qLabel, lp.pb.Quality > 0)
-					if qBtn.Clicked() {
-						lp.qualityOpen = !lp.qualityOpen
-						if lp.qualityOpen {
-							lp.volumeOpen, lp.subtitleOpen, lp.dmSettingsOpen = false, false, false
-						}
-					}
-					barMenu(c, "blive-q-menu", qBtn, &lp.qualityOpen, 112, func() {
+					a.pickerMenu(c, "blive-q-menu", qBtn, &lp.qualityOpen, 112, func() {
 						for _, opt := range lp.pb.AcceptQualities {
 							if choice(c, opt.Label, opt.QN == lp.pb.Quality).Clicked() {
 								lp.qualityOpen = false
@@ -1267,13 +1261,7 @@ func (a *app) biliLiveSubtitleMenu(c *ui.Context, lp *biliLivePlayer) {
 	label := onOff(a.aiSub.on, "AI 字幕", "字幕")
 	btn := chip(c.Key("blive-subtitle"), label, a.aiSub.on)
 	btn.Label(tl("字幕：" + label))
-	if btn.Clicked() {
-		lp.subtitleOpen = !lp.subtitleOpen
-		if lp.subtitleOpen {
-			lp.qualityOpen, lp.volumeOpen, lp.dmSettingsOpen = false, false, false
-		}
-	}
-	barMenu(c, "blive-subtitle-menu", btn, &lp.subtitleOpen, 184, func() {
+	a.pickerMenu(c, "blive-subtitle-menu", btn, &lp.subtitleOpen, 184, func() {
 		if choice(c, "关闭字幕", !a.aiSub.on).Clicked() {
 			lp.subtitleOpen = false
 			a.setAISubEnabled(false)
@@ -1310,14 +1298,8 @@ func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 		icon = iconMuted
 	}
 	btn := iconButton(c.Key("blive-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
-	if btn.Clicked() {
-		lp.volumeOpen = !lp.volumeOpen
-		if lp.volumeOpen {
-			lp.qualityOpen, lp.dmSettingsOpen = false, false
-		}
-	}
 	a.volumeMenu(c, "blive-volume-menu", btn, &lp.volumeOpen, a.nudgeVolume, func() {
-		if v, ok := a.volumeControl(c, "blive-volume", "音量大小", a.loudness(), new(bool)); ok {
+		if v, ok := a.volumeControl(c, "blive-volume", "音量大小", a.loudness(), &a.bar().held); ok {
 			a.setVolume(v, false)
 			lp.applyVolume(a.sound(modeBili))
 		}
@@ -1329,7 +1311,7 @@ func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 			a.setVolume(a.volume, !a.muted)
 			lp.applyVolume(a.sound(modeBili))
 		}
-	}, nil)
+	})
 }
 
 func (a *app) biliLiveDrawer(c *ui.Context, b *biliApp, lp *biliLivePlayer, showAnchor bool) {

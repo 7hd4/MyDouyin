@@ -1187,9 +1187,6 @@ func (a *app) pluginEscape() bool {
 	if a.fqHosted() {
 		return a.fqEscape() // its drawers and popovers first, then out of the book
 	}
-	if a.pluginPlayerEscape(p) {
-		return true
-	}
 	if p != nil {
 		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil && top.comicReader.tocOpen {
 			top.comicReader.tocOpen = false

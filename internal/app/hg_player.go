@@ -3048,13 +3048,7 @@ func (a *app) hgSubtitleMenu(c *ui.Context, hp *hgPlayer) {
 	label := onOff(a.aiSub.on, "AI 字幕", "字幕")
 	b := chip(c.Key("hg-subtitle"), label, a.aiSub.on)
 	b.Label(tl("字幕：" + label))
-	if b.Clicked() {
-		hp.subtitleOpen = !hp.subtitleOpen
-		if hp.subtitleOpen {
-			hp.qualityOpen, hp.speedOpen, hp.volumeOpen, hp.dmSettingsOpen = false, false, false, false
-		}
-	}
-	barMenu(c, "hg-subtitle-menu", b, &hp.subtitleOpen, 184, func() {
+	a.pickerMenu(c, "hg-subtitle-menu", b, &hp.subtitleOpen, 184, func() {
 		if choice(c, "关闭字幕", !a.aiSub.on).Clicked() {
 			hp.subtitleOpen = false
 			a.setAISubEnabled(false)
@@ -3139,13 +3133,7 @@ func (a *app) hgQualityMenu(c *ui.Context, hp *hgPlayer) {
 	label := hp.qualityDisplayLabel()
 	b := chip(c.Key("hg-quality"), label, shown != "智能")
 	b.Label(tl("清晰度：" + label))
-	if b.Clicked() {
-		hp.qualityOpen = !hp.qualityOpen
-		if hp.qualityOpen {
-			hp.speedOpen, hp.volumeOpen, hp.subtitleOpen, hp.dmSettingsOpen = false, false, false, false
-		}
-	}
-	barMenu(c, "hg-quality-menu", b, &hp.qualityOpen, 124, func() {
+	a.pickerMenu(c, "hg-quality-menu", b, &hp.qualityOpen, 124, func() {
 		for _, n := range opts {
 			itemLabel := n
 			if n == "智能" && shown == "智能" {
@@ -3166,13 +3154,7 @@ func (a *app) hgSpeedMenu(c *ui.Context, hp *hgPlayer) {
 	}
 	b := chip(c.Key("hg-speed"), label, a.speedOf(modeHongguo) != 1)
 	b.Label(tl("倍速：" + label))
-	if b.Clicked() {
-		hp.speedOpen = !hp.speedOpen
-		if hp.speedOpen {
-			hp.qualityOpen, hp.volumeOpen, hp.subtitleOpen, hp.dmSettingsOpen = false, false, false, false
-		}
-	}
-	barMenu(c, "hg-speed-menu", b, &hp.speedOpen, 84, func() {
+	a.pickerMenu(c, "hg-speed-menu", b, &hp.speedOpen, 84, func() {
 		for _, sp := range speeds {
 			name := strconv.FormatFloat(sp, 'f', -1, 64) + "x"
 			if choice(c, name, sp == a.speedOf(modeHongguo)).Clicked() {
@@ -3189,14 +3171,8 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 		icon = iconMuted
 	}
 	b := iconButton(c.Key("hg-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
-	if b.Clicked() {
-		hp.volumeOpen = !hp.volumeOpen
-		if hp.volumeOpen {
-			hp.qualityOpen, hp.speedOpen, hp.subtitleOpen, hp.dmSettingsOpen = false, false, false, false
-		}
-	}
 	a.volumeMenu(c, "hg-volume-menu", b, &hp.volumeOpen, a.nudgeVolume, func() {
-		if v, ok := a.volumeControl(c, "hg-volume", "音量大小", a.loudness(), new(bool)); ok {
+		if v, ok := a.volumeControl(c, "hg-volume", "音量大小", a.loudness(), &a.bar().held); ok {
 			a.setVolume(v, false)
 		}
 		m := iconButton(c.Key("hg-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
@@ -3206,7 +3182,7 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 			}
 			a.setVolume(a.volume, !a.muted)
 		}
-	}, nil)
+	})
 }
 
 // hgSeasonSeries is season sn of the drama playing as a series, its title

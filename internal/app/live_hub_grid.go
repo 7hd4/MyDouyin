@@ -88,10 +88,8 @@ type liveCell struct {
 	autoReconnects  int
 	lastReconnectAt time.Time
 
-	volume     float64
-	muted      bool
-	volumeRect ui.Rect
-	volumeHeld bool
+	volume float64
+	muted  bool
 
 	paused            bool
 	pausedAt          time.Time
@@ -2809,12 +2807,7 @@ func (a *app) liveCellBar(c *ui.Context, l *liveApp, cell *liveCell, paneKey str
 			if !narrow {
 				open := cell.menuOpen == "dmset"
 				a.danmakuSettingsButton(c, paneKey+"-dm-set", &open, func() { l.focusCell(cell) })
-				switch {
-				case open:
-					cell.menuOpen = "dmset"
-				case cell.menuOpen == "dmset":
-					cell.menuOpen = ""
-				}
+				cell.showMenu("dmset", open)
 			}
 			if lw == nil && !inPip && w >= 300 {
 				a.liveCellSubtitleMenu(c, l, cell, paneKey)
@@ -3131,47 +3124,36 @@ func (a *app) liveCellQualityMenu(c *ui.Context, l *liveApp, cell *liveCell, pan
 	})
 	if btn.Clicked() {
 		l.focusCell(cell)
-		cell.menuOpen = onOff(cell.menuOpen == "quality", "", "quality")
 	}
 	open := cell.menuOpen == "quality"
-	ui.PopoverBase(c.Key(paneKey+"-qmenu"), btn, &open, func(panel ui.Element) {
-		if cell.owner != nil {
-			panel.AttachTo(btn, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 4, 0)
-		} else {
-			panel.AttachTo(btn, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0)
-		}
-		panel.Padding(5).Gap(2).
-			Width(156).Radius(10).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 24, -6, pal.cardShadow)
-		panel.Children(func() {
-			for _, q := range cell.plan.Qualities {
-				opt := q
-				// A locked one is no dead end: it opens the platform's 扫码.
-				item := ui.ButtonBase(c.Key(paneKey + "-q:" + opt.ID)).Row().Height(28).PaddingX(8).Gap(6).Radius(6).
-					AlignItems(ui.Center).FocusRing(false).Label(rawStr(opt.Label))
-				if opt.Active {
-					item.Background(pal.accent.Alpha(0.14))
-				} else if item.Hovered() {
-					item.Background(pal.popoverHover)
-				}
-				item.Children(func() {
-					rawText(c, opt.Label).FontSize(12).FontWeight(onOff(opt.Active, 700, 500)).
-						TextColor(onOff(opt.Active, pal.accent, onOff(opt.Locked, pal.muted, pal.text))).Grow(1).SingleLine()
-					if opt.Locked {
-						ui.Text(c, tl("扫码解锁")).FontSize(10.5).FontWeight(600).TextColor(pal.accent).SingleLine()
-					}
-					if opt.Active {
-						ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.accent)
-					}
-				})
-				if item.Clicked() {
-					a.livePickQualityForCell(cell, opt)
-				}
+	a.liveCellPicker(c, cell, paneKey+"-qmenu", btn, &open, 156, func() {
+		for _, q := range cell.plan.Qualities {
+			opt := q
+			// A locked one is no dead end: it opens the platform's 扫码.
+			item := ui.ButtonBase(c.Key(paneKey + "-q:" + opt.ID)).Row().Height(28).PaddingX(8).Gap(6).Radius(6).
+				AlignItems(ui.Center).FocusRing(false).Label(rawStr(opt.Label))
+			if opt.Active {
+				item.Background(pal.accent.Alpha(0.14))
+			} else if item.Hovered() {
+				item.Background(pal.popoverHover)
 			}
-		})
+			item.Children(func() {
+				rawText(c, opt.Label).FontSize(12).FontWeight(onOff(opt.Active, 700, 500)).
+					TextColor(onOff(opt.Active, pal.accent, onOff(opt.Locked, pal.muted, pal.text))).Grow(1).SingleLine()
+				if opt.Locked {
+					ui.Text(c, tl("扫码解锁")).FontSize(10.5).FontWeight(600).TextColor(pal.accent).SingleLine()
+				}
+				if opt.Active {
+					ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.accent)
+				}
+			})
+			if item.Clicked() {
+				open = false
+				a.livePickQualityForCell(cell, opt)
+			}
+		}
 	})
-	if !open && cell.menuOpen == "quality" {
-		cell.menuOpen = ""
-	}
+	cell.showMenu("quality", open)
 }
 
 func (a *app) liveCellLineMenu(c *ui.Context, l *liveApp, cell *liveCell, paneKey string) {
@@ -3182,44 +3164,64 @@ func (a *app) liveCellLineMenu(c *ui.Context, l *liveApp, cell *liveCell, paneKe
 	})
 	if btn.Clicked() {
 		l.focusCell(cell)
-		cell.menuOpen = onOff(cell.menuOpen == "line", "", "line")
 	}
 	open := cell.menuOpen == "line"
-	ui.PopoverBase(c.Key(paneKey+"-lmenu"), btn, &open, func(panel ui.Element) {
-		if cell.owner != nil {
-			panel.AttachTo(btn, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 4, 0)
-		} else {
-			panel.AttachTo(btn, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0)
-		}
-		panel.Padding(5).Gap(2).
-			Width(172).Radius(10).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 24, -6, pal.cardShadow)
-		panel.Children(func() {
-			for _, ln := range cell.plan.Lines {
-				opt := ln
-				opt.Active = cell.lineActive(ln)
-				item := ui.ButtonBase(c.Key(paneKey + "-ln:" + opt.ID)).Row().Height(28).PaddingX(8).Gap(6).Radius(6).
-					AlignItems(ui.Center).FocusRing(false).Label(rawStr(opt.Label))
-				if opt.Active {
-					item.Background(pal.accent.Alpha(0.14))
-				} else if item.Hovered() {
-					item.Background(pal.popoverHover)
-				}
-				item.Children(func() {
-					rawText(c, opt.Label).FontSize(12).FontWeight(onOff(opt.Active, 700, 500)).
-						TextColor(onOff(opt.Active, pal.accent, pal.text)).Grow(1).SingleLine()
-					if opt.Active {
-						ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.accent)
-					}
-				})
-				if item.Clicked() {
-					cell.lineID = opt.ID
-					cell.menuOpen = ""
-					a.liveLoadStreamForCell(cell, true)
-				}
+	a.liveCellPicker(c, cell, paneKey+"-lmenu", btn, &open, 172, func() {
+		for _, ln := range cell.plan.Lines {
+			opt := ln
+			opt.Active = cell.lineActive(ln)
+			item := ui.ButtonBase(c.Key(paneKey + "-ln:" + opt.ID)).Row().Height(28).PaddingX(8).Gap(6).Radius(6).
+				AlignItems(ui.Center).FocusRing(false).Label(rawStr(opt.Label))
+			if opt.Active {
+				item.Background(pal.accent.Alpha(0.14))
+			} else if item.Hovered() {
+				item.Background(pal.popoverHover)
 			}
+			item.Children(func() {
+				rawText(c, opt.Label).FontSize(12).FontWeight(onOff(opt.Active, 700, 500)).
+					TextColor(onOff(opt.Active, pal.accent, pal.text)).Grow(1).SingleLine()
+				if opt.Active {
+					ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.accent)
+				}
+			})
+			if item.Clicked() {
+				cell.lineID = opt.ID
+				open = false
+				a.liveLoadStreamForCell(cell, true)
+			}
+		}
+	})
+	cell.showMenu("line", open)
+}
+
+// liveCellPicker is a picker of a cell's bar, width wide, rising from btn
+// or, in a window of its own, dropping from it, as hoverOpen opens it.
+func (a *app) liveCellPicker(c *ui.Context, cell *liveCell, key string, btn ui.Element, open *bool, width float32, items func()) {
+	rect := a.hoverOpen(c, key, btn, open)
+	a.barPopover(c, key, open, func() ui.Element {
+		return ui.PopoverBase(c.Key(key), btn, open, func(panel ui.Element) {
+			if cell.owner != nil {
+				panel.AttachTo(btn, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 4, 0)
+			} else {
+				panel.AttachTo(btn, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0)
+			}
+			panel.Padding(5).Gap(2).
+				Width(width).Radius(10).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 24, -6, pal.cardShadow)
+			if rect != nil && panel.Bounds().W > 0 {
+				*rect = panel.Bounds()
+			}
+			panel.Children(items)
 		})
 	})
-	if !open && cell.menuOpen == "line" {
+}
+
+// showMenu has the cell's open menu be kind while open, or none once kind
+// closed.
+func (cell *liveCell) showMenu(kind string, open bool) {
+	switch {
+	case open:
+		cell.menuOpen = kind
+	case cell.menuOpen == kind:
 		cell.menuOpen = ""
 	}
 }
@@ -3237,16 +3239,11 @@ func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, cell *liveCell, p
 		l.focusCell(cell)
 		a.liveToggleMuteForCell(cell)
 	}
-	open := volumeHovered(b, cell.volumeRect, cell.volumeHeld)
-	if open {
-		cell.menuOpen = "volume"
-	} else {
-		cell.volumeRect, cell.volumeHeld = ui.Rect{}, false
-	}
+	open := cell.menuOpen == "volume"
 	a.volumeMenu(c, paneKey+"-vmenu", b, &open, nudge, func() {
 		v := onOff(silent, 0, cell.volume)
 		ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(v*100)))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		if volumeSlider(c.Key(paneKey+"-vslider"), &v, liveMaxVolume, 0.05, "画面音量", &cell.volumeHeld) {
+		if volumeSlider(c.Key(paneKey+"-vslider"), &v, liveMaxVolume, 0.05, "画面音量", &a.bar().held) {
 			l.focusCell(cell)
 			a.liveSetVolumeForCell(cell, v)
 		}
@@ -3259,10 +3256,8 @@ func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, cell *liveCell, p
 			l.focusCell(cell)
 			a.liveSetVolumeForCell(cell, 1)
 		}
-	}, &cell.volumeRect)
-	if !open && cell.menuOpen == "volume" {
-		cell.menuOpen = ""
-	}
+	})
+	cell.showMenu("volume", open)
 }
 
 // --- Cross-Mode Split Side Pane Integration (split.go & split_picker.go) ---

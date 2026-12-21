@@ -389,6 +389,7 @@ var (
 )
 
 func (a *app) view(c *ui.Context) {
+	a.beginMenus(&a.menus)
 	pal = a.paletteFor(a.orbitIsDark(), a.mode)
 	t := onOff(pal.dark, baseDark, baseLight)
 	t.Background, t.Text, t.TextMuted = ui.Color{}, pal.text, pal.muted
@@ -579,12 +580,7 @@ func (a *app) view(c *ui.Context) {
 	if a.gesture.held {
 		c.OnShortcut(0, ui.KeyEscape, a.gesture.cancel)
 	}
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		if a.biliCloseChaptersOnEscape() {
-			return
-		}
-		a.escape()
-	})
+	c.OnShortcut(0, ui.KeyEscape, a.escape)
 	// Before the player's ?, which it takes while 界面快捷键提示 are on (#1004).
 	a.keyHintKeys(c, modalOpen || textFocused)
 	a.playerKeys(c, modalOpen || textFocused, false)
@@ -968,7 +964,6 @@ func (a *app) view(c *ui.Context) {
 		a.rrAccountDialog(c)
 	}
 	if a.mode == modeTVBox {
-		a.tvSiteMenu(c)
 		a.tvSubDialog(c)
 	}
 	if a.mode == modeFanqie {
@@ -2279,16 +2274,13 @@ type likeHeart struct {
 const likeHeartTime = 500 * time.Millisecond
 
 func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
-	if a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) {
+	if a.menus.pictureInput(ev) || a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) {
 		return true
 	}
 	if ev.Button != 0 {
 		return false
 	}
 	if ev.Kind == ui.InputPointerDown {
-		if a.barMoreOpen {
-			return true
-		}
 		a.blurClick.onPointerDown(a.clockNow(), ev.Clicks, a.blurResume != nil)
 		s := a.shownVideo()
 		a.picturePress = picturePress{page: p, slot: s, nav: a.lastNav, x: ev.X, y: ev.Y, mouse: ev.Pointer == ui.PointerMouse}
@@ -3392,12 +3384,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				}
 				place(picture, func() {
 					a.scaleMenu(c, w-fit.width(), live)
-					subWas := a.subtitleOpen
 					a.subtitleMenu(c, s)
-					if !subWas && a.subtitleOpen {
-						a.scaleOpen = false
-						a.chaptersOpen = false
-					}
 				})
 				if !live {
 					a.speedMenu(c)
@@ -3444,7 +3431,7 @@ func (a *app) barMore(c *ui.Context, extra []func()) {
 	if b.Clicked() {
 		a.barMoreOpen = !a.barMoreOpen
 	}
-	barMenu(c, "bar-more-menu", b, &a.barMoreOpen, 356, func() {
+	a.barMenu(c, "bar-more-menu", b, &a.barMoreOpen, 356, func() {
 		ui.Row(c).Wrap().Gap(6).Padding(4).AlignItems(ui.Center).Children(func() {
 			for _, draw := range extra {
 				draw()
@@ -3509,6 +3496,7 @@ func (a *app) inPip(c *ui.Context, cover *ui.Bitmap) {
 // leaves the main window minimized (#177), as a browser's
 // picture-in-picture does (#178). Escape is 回到主窗口.
 func (a *app) pipView(c *ui.Context) {
+	a.beginMenus(&a.pipMenus)
 	a.syncVideoMute() // the main window may not draw under 小窗
 	s := a.shownVideo()
 	shortVOD := s != nil && s.v.Live == nil && !s.v.IsAlbum()
@@ -3923,7 +3911,7 @@ func (a *app) pipSpeedButton(c *ui.Context, bp *biliPlayer, open *bool) {
 	w, _ := c.Size()
 	const cellW = 54
 	cols := onOff(w >= 240, 4, 2)
-	barMenu(c, "pip-speed-menu", b, open, float32(cols*cellW+12), func() {
+	a.barMenu(c, "pip-speed-menu", b, open, float32(cols*cellW+12), func() {
 		ui.Row(c).Wrap().GapY(1).Children(func() {
 			for _, rate := range speeds {
 				item := choice(c, fmt.Sprintf("%gx", rate), rate == base).Size(cellW, 26).PaddingX(3)
@@ -4537,12 +4525,6 @@ func (a *app) volumeWheel(nudge func(float64)) func(ui.InputEvent) bool {
 	}
 }
 
-// volumeMenu is a speaker's slider panel, as barMenuRect opens it, over
-// which the wheel turns the sound as over the speaker (#1000).
-func (a *app) volumeMenu(c *ui.Context, key string, anchor ui.Element, open *bool, nudge func(float64), items func(), rect *ui.Rect) ui.Element {
-	return barMenuRect(c, key, anchor, open, 48, items, rect).HandleInput(a.volumePanelWheel(nudge))
-}
-
 // volumePanelWheel is the input of a volume panel: the wheel turns the
 // sound (#1000), and it takes every other scroll over it, a swipe's
 // momentum and a sideways one, so none reaches the picture under it to
@@ -4690,8 +4672,9 @@ func (a *app) refreshFunc() func() {
 // first click's pause undone; the wheel turns the sound up or down rather
 // than going to another episode.
 func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
+	menus := a.bar()
 	return func(ev ui.InputEvent) bool {
-		if a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) || a.windowWheel(ev) {
+		if menus.pictureInput(ev) || a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) || a.windowWheel(ev) {
 			return true
 		}
 		switch {
@@ -4875,27 +4858,6 @@ func toggleChip(c *ui.Context, label string, on bool) ui.Element {
 	})
 }
 
-// barMenu is a menu that rises from a chip of the bar.
-func barMenu(c *ui.Context, key string, anchor ui.Element, open *bool, width float32, items func()) ui.Element {
-	return barMenuRect(c, key, anchor, open, width, items, nil)
-}
-
-// barMenuRect is barMenu with an optional report of the panel's box, as laid
-// out last, so a menu that opens on hover can treat its anchor and itself as
-// one target.
-func barMenuRect(c *ui.Context, key string, anchor ui.Element, open *bool, width float32, items func(), rect *ui.Rect) ui.Element {
-	return ui.PopoverBase(c.Key(key), anchor, open, func(panel ui.Element) {
-		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 8, 0).Padding(5).Gap(1).Width(width).
-			Radius(10).Background(ui.Hex("#2b2b2e")).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.4)).
-			Role(ui.RoleMenu).FocusGroup(ui.Vertical).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.96, Y: 4}, Exit: &ui.Motion{Scale: 0.98}})
-		if rect != nil && panel.Bounds().W > 0 {
-			*rect = panel.Bounds()
-		}
-		panel.Children(items)
-	})
-}
-
 // choice is an item of a bar's menu, marked while chosen.
 func choice(c *ui.Context, label string, on bool) ui.Element {
 	b := ui.ButtonBase(c.Key(label)).Role(ui.RoleMenuItemRadio).Checked(on).Label(tl(label)).Height(30).PaddingX(10).Radius(7).
@@ -4932,13 +4894,7 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 	}
 	b := chip(c.Key("quality"), shown, shown != "智能")
 	b.Label(tl("清晰度：" + shown))
-	if b.Clicked() {
-		a.qualityOpen = !a.qualityOpen
-		if a.qualityOpen {
-			a.chaptersOpen, a.scaleOpen = false, false
-		}
-	}
-	barMenu(c, "quality-menu", b, &a.qualityOpen, 96, func() {
+	a.pickerMenu(c, "quality-menu", b, &a.qualityOpen, 96, func() {
 		names := []string{"智能"}
 		for _, q := range s.v.Qualities {
 			names = append(names, q.Name)
@@ -4967,13 +4923,7 @@ func (a *app) speedMenu(c *ui.Context) {
 	}
 	b := chip(c.Key("speed"), label, a.playSpeed() != 1)
 	b.Label(tl("倍速：" + label))
-	if b.Clicked() {
-		a.speedOpen = !a.speedOpen
-		if a.speedOpen {
-			a.chaptersOpen, a.scaleOpen = false, false
-		}
-	}
-	barMenu(c, "speed-menu", b, &a.speedOpen, 84, func() {
+	a.pickerMenu(c, "speed-menu", b, &a.speedOpen, 84, func() {
 		for _, sp := range speeds {
 			name := strconv.FormatFloat(sp, 'f', -1, 64) + "x"
 			if choice(c, name, sp == a.playSpeed()).Clicked() {
@@ -5008,19 +4958,16 @@ func (a *app) speakerButton(c *ui.Context) ui.Element {
 	return b
 }
 
-// The speaker and slider hover as one so the gap between them stays open.
+// volumeButton is the speaker, whose slider opens as the pointer comes onto
+// it; a click mutes or unmutes.
 func (a *app) volumeButton(c *ui.Context) {
 	b := a.speakerButton(c)
-	a.volumeOpen = volumeHovered(b, a.volumeRect, a.volumeHeld)
-	if !a.volumeOpen {
-		a.volumeRect, a.volumeHeld = ui.Rect{}, false
-	}
 	a.volumeMenu(c, "volume-menu", b, &a.volumeOpen, a.nudgeVolume, func() {
-		if v, ok := a.volumeControl(c, "volume", "音量大小", a.loudness(), &a.volumeHeld); ok {
+		if v, ok := a.volumeControl(c, "volume", "音量大小", a.loudness(), &a.bar().held); ok {
 			a.unmuteShownVideo() // #980
 			a.setVolume(v, false)
 		}
-	}, &a.volumeRect)
+	})
 }
 
 // volumeControl is a volume menu's reading, its slider up to maxVolume and,
@@ -5043,19 +4990,6 @@ func (a *app) volumeControl(c *ui.Context, key, label string, loud float64, held
 		}
 	}
 	return v, set
-}
-
-// Bridge the gap between speaker and panel, and keep a drag alive outside it.
-func volumeHovered(b ui.Element, panel ui.Rect, held bool) bool {
-	if held || b.Hovered() {
-		return true
-	}
-	bb := b.Bounds()
-	if bb.W == 0 || panel.W == 0 {
-		return false
-	}
-	px, py, _ := b.PointerPosition()
-	return nearby(panel, bb.X+px, bb.Y+py, 12)
 }
 
 func volumeSlider(c *ui.Context, value *float64, maxVolume, step float64, label string, held *bool) bool {

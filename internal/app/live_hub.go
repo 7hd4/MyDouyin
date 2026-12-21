@@ -770,12 +770,6 @@ func (a *app) liveEscape() bool {
 		a.liveCloseAuthDialog()
 		return true
 	}
-	for i := range l.cells {
-		if l.cells[i].menuOpen != "" {
-			l.cells[i].menuOpen = ""
-			return true
-		}
-	}
 	if focused := l.cells[l.focusedPlaySlot()]; focused != nil && focused.scOpen {
 		focused.scOpen = false
 		return true

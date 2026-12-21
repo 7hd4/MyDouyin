@@ -644,8 +644,9 @@ type app struct {
 	dyScale        dyScaleMode
 	zoomState      dyZoomState
 	zoomSlot       *slot        // the short video zoomState last showed over (#933)
-	volumeRect     ui.Rect      // the volume slider's box as laid out last, so the speaker and it hover as one
-	volumeHeld     bool         // the volume slider pressed: it stays open while the drag strays
+	menus          barMenus     // the main window's bar menus (#1296)
+	pipMenus       barMenus     // 小窗's
+	winMenus       *barMenus    // the menus of the window being built (beginMenus)
 	pip            *mygo.Window // 小窗, which shows the current video over other windows
 	pipOn          bool
 	pipGen         int              // counts setPip's turns: a window one made late is not the open 小窗 (#977)
@@ -3757,6 +3758,10 @@ func (a *app) moreComments(sh *sheet) {
 // escape leaves a chat for the inbox, closes what is open beside the page,
 // or else the page on top.
 func (a *app) escape() {
+	// A bar's menu first, before full screen and the page (#1296).
+	if a.menus.dismiss() {
+		return
+	}
 	if a.hubUI.open {
 		a.hubUI.open = false
 		return
@@ -3771,10 +3776,6 @@ func (a *app) escape() {
 	}
 	if a.edge.open {
 		a.edge = modeDock{}
-		return
-	}
-	if a.split.on && !a.split.detached && a.split.menu != sideMenuNone { // the side bar's menu, before the side's full screen
-		a.split.menu = sideMenuNone
 		return
 	}
 	if !a.split.detached && a.split.zoomed {
@@ -3804,13 +3805,6 @@ func (a *app) escape() {
 		if a.theater || a.fullScreen() {
 			a.setFullScreen(false)
 			return
-		}
-		if a.hg != nil && a.hg.player != nil {
-			hp := a.hg.player
-			if hp.qualityOpen || hp.speedOpen || hp.volumeOpen || hp.dmSettingsOpen {
-				hp.qualityOpen, hp.speedOpen, hp.volumeOpen, hp.dmSettingsOpen = false, false, false, false
-				return
-			}
 		}
 		if a.hg != nil && a.hg.root == hgRootOrbit && len(a.hg.stack) == 0 && a.hg.orbit.hotOpen {
 			a.hg.orbit.hotOpen = false
@@ -3851,17 +3845,6 @@ func (a *app) escape() {
 				bp.favOpen = false
 				return
 			}
-			if bp.audioOpen || bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen {
-				bp.audioOpen, bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false, false, false
-				return
-			}
-		}
-		if a.bili != nil && a.bili.live != nil {
-			lp := a.bili.live
-			if lp.qualityOpen || lp.volumeOpen || lp.dmSettingsOpen {
-				lp.qualityOpen, lp.volumeOpen, lp.dmSettingsOpen = false, false, false
-				return
-			}
 		}
 		before := 0
 		if a.bili != nil {
@@ -3892,13 +3875,6 @@ func (a *app) escape() {
 			a.setFullScreen(false)
 			return
 		}
-		if a.yt != nil && a.yt.player != nil {
-			yp := a.yt.player
-			if yp.qualityOpen || yp.speedOpen || yp.volumeOpen || yp.subtitleOpen {
-				yp.qualityOpen, yp.speedOpen, yp.volumeOpen, yp.subtitleOpen = false, false, false, false
-				return
-			}
-		}
 		before := 0
 		if a.yt != nil {
 			before = len(a.yt.stack)
@@ -3926,9 +3902,6 @@ func (a *app) escape() {
 		}
 		if a.theater || a.fullScreen() {
 			a.setFullScreen(false)
-			return
-		}
-		if a.rrPlayerEscape() {
 			return
 		}
 		before := 0
@@ -3975,9 +3948,8 @@ func (a *app) escape() {
 		}
 		return
 	}
-	if a.barMoreOpen || a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen {
-		a.barMoreOpen = false
-		a.dmSettingsOpen, a.subtitleOpen, a.qualityOpen, a.speedOpen, a.volumeOpen, a.chaptersOpen, a.scaleOpen, a.moreOpen, a.shareOpen = false, false, false, false, false, false, false, false, false
+	if a.moreOpen || a.shareOpen {
+		a.moreOpen, a.shareOpen = false, false
 		return
 	}
 	if chat := a.liveChat; chat != nil && chat.gifts.open {

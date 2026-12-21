@@ -883,23 +883,6 @@ func (a *app) pluginEnsurePlayerResumedFor(p *pluginApp) {
 	}
 }
 
-func (a *app) pluginPlayerEscape(p *pluginApp) bool {
-	if p == nil || p.player == nil {
-		return false
-	}
-	pl := p.player
-	if pl.skip.open || pl.lineOpen || pl.speedOpen || pl.volumeOpen || pl.subtitleOpen || pl.dmSettingsOpen {
-		pl.lineOpen = false
-		pl.speedOpen = false
-		pl.volumeOpen = false
-		pl.subtitleOpen = false
-		pl.dmSettingsOpen = false
-		pl.skip.open = false
-		return true
-	}
-	return false
-}
-
 func (a *app) pluginCheckpoint(force bool) {
 	a.pluginCheckpointFor(a.activePlugin(), force)
 }
@@ -3327,7 +3310,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 				a.pluginSpeedMenu(c, p, pl)
 			}
 			if canSkip {
-				a.dramaSkipMenu(c, show[pluginPlayerBarSkip], prefix+"-skip", &pl.skip, at, dur, 0, func() { a.pluginPlayerEscape(p) })
+				a.dramaSkipMenu(c, show[pluginPlayerBarSkip], prefix+"-skip", &pl.skip, at, dur, 0)
 			}
 			a.pluginVolumeButton(c, p, pl)
 			a.fitButton(c, prefix+"-fit", fit)
@@ -3443,14 +3426,7 @@ func (a *app) pluginLineMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 	btn.Children(func() {
 		rawText(c, lbl).FontSize(12).FontWeight(600).TextColor(white).SingleLine().MaxWidth(84)
 	})
-	if btn.Clicked() {
-		pl.lineOpen = !pl.lineOpen
-		if pl.lineOpen {
-			pl.speedOpen, pl.volumeOpen, pl.subtitleOpen, pl.dmSettingsOpen = false, false, false, false
-			pl.skip.open = false
-		}
-	}
-	barMenu(c, prefix+"-line-menu", btn, &pl.lineOpen, 196, func() {
+	a.pickerMenu(c, prefix+"-line-menu", btn, &pl.lineOpen, 196, func() {
 		ui.Scroll(c.Key(prefix + "-line-menu-scroll")).MaxHeight(300).Gap(2).Children(func() {
 			for i, opt := range pl.lines {
 				l := opt
@@ -3486,14 +3462,7 @@ func (a *app) pluginSubtitleMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 	label := onOff(a.aiSub.on, "AI 字幕", "字幕")
 	btn := chip(c.Key(prefix+"-subtitle"), label, a.aiSub.on)
 	btn.Label(tl("字幕：" + label))
-	if btn.Clicked() {
-		pl.subtitleOpen = !pl.subtitleOpen
-		if pl.subtitleOpen {
-			pl.lineOpen, pl.speedOpen, pl.volumeOpen, pl.dmSettingsOpen = false, false, false, false
-			pl.skip.open = false
-		}
-	}
-	barMenu(c, prefix+"-subtitle-menu", btn, &pl.subtitleOpen, 184, func() {
+	a.pickerMenu(c, prefix+"-subtitle-menu", btn, &pl.subtitleOpen, 184, func() {
 		if choice(c, "关闭字幕", !a.aiSub.on).Clicked() {
 			pl.subtitleOpen = false
 			a.setAISubEnabled(false)
@@ -3512,14 +3481,7 @@ func (a *app) pluginSpeedMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 	}
 	btn := chip(c.Key(prefix+"-speed"), label, math.Abs(sp-1) > 0.01)
 	btn.Label(tl("倍速：" + label))
-	if btn.Clicked() {
-		pl.speedOpen = !pl.speedOpen
-		if pl.speedOpen {
-			pl.lineOpen, pl.volumeOpen, pl.subtitleOpen, pl.dmSettingsOpen = false, false, false, false
-			pl.skip.open = false
-		}
-	}
-	barMenu(c, prefix+"-speed-menu", btn, &pl.speedOpen, 84, func() {
+	a.pickerMenu(c, prefix+"-speed-menu", btn, &pl.speedOpen, 84, func() {
 		for _, s := range pluginPlayerSpeeds {
 			name := strconv.FormatFloat(s, 'f', -1, 64) + "x"
 			if choice(c, name, math.Abs(s-sp) < 0.01).Clicked() {
@@ -3537,16 +3499,9 @@ func (a *app) pluginVolumeButton(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 		icon = iconMuted
 	}
 	btn := iconButton(c.Key(prefix+"-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
-	if btn.Clicked() {
-		pl.volumeOpen = !pl.volumeOpen
-		if pl.volumeOpen {
-			pl.lineOpen, pl.speedOpen, pl.subtitleOpen, pl.dmSettingsOpen = false, false, false, false
-			pl.skip.open = false
-		}
-	}
 	a.volumeMenu(c, prefix+"-volume-menu", btn, &pl.volumeOpen, a.nudgeVolume, func() {
-		if v, ok := a.volumeControl(c, prefix+"-volume", "音量大小", a.loudness(), new(bool)); ok {
+		if v, ok := a.volumeControl(c, prefix+"-volume", "音量大小", a.loudness(), &a.bar().held); ok {
 			a.setVolume(v, false)
 		}
-	}, nil)
+	})
 }
