@@ -54,6 +54,7 @@ type pluginWaterfall struct {
 	tab             map[string]string
 	lists           map[string]*pluginCardList
 	scroll          ui.ScrollState
+	sticky          pluginStickyBar
 	scrollOwner     string
 	notes           map[string]*pluginNoteState
 	seq             *pluginCardList
@@ -261,7 +262,7 @@ func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
 
 func (a *app) pluginWaterfallRefresh(p *pluginApp, ch plugin.ChannelSpec) {
 	p.wf.scrollOwner = ""
-	p.wf.scroll = ui.ScrollState{}
+	pluginResetScrollAndSticky(&p.wf.scroll, &p.wf.sticky)
 	if pluginIsTimeline(p) && ch.ID == "me" && p.tl.selfProf != nil {
 		a.pluginLoadUserProfile(p, p.tl.selfProf)
 	}
@@ -496,36 +497,54 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 	owner := ch.ID + "\x00" + cur
 	if p.wf.scrollOwner != owner {
 		p.wf.scrollOwner = owner
-		p.wf.scroll = ui.ScrollState{}
+		pluginResetScrollAndSticky(&p.wf.scroll, &p.wf.sticky)
+	}
+	renderTabs := func(barPrefix string, floating bool) ui.Element {
+		row := ui.Row(c.Key(barPrefix + "-tabs")).Gap(4).AlignItems(ui.Center).Wrap()
+		if floating {
+			row.Padding(8, 12).Radius(16).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 28, -8, pal.cardShadow)
+		}
+		row.Children(func() {
+			for _, opt := range tabs {
+				on := opt.Value == cur
+				label := pluginFirstNonEmpty(opt.Label, opt.Value)
+				b := ui.ButtonBase(c.Key(barPrefix + "-tab:" + ch.ID + ":" + opt.Value)).Height(36).PaddingX(16).Radius(18).
+					AlignItems(ui.Center).FocusRing(false).Label(rawStr(label))
+				hovered := b.Hovered()
+				b.Background(onOff(on, pal.well, onOff(hovered, pal.hover, ui.Transparent))).Children(func() {
+					rawText(c, label).FontSize(15).FontWeight(onOff(on, 600, 400)).
+						TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
+				})
+				switch {
+				case b.Clicked() && on: // the tab showing, pressed again: refreshed
+					a.pluginWaterfallRefresh(p, ch)
+				case b.Clicked():
+					if p.wf.tab == nil {
+						p.wf.tab = map[string]string{}
+					}
+					p.wf.tab[ch.ID] = opt.Value
+					pluginResetScrollAndSticky(&p.wf.scroll, &p.wf.sticky)
+					a.pluginEnsureLoadedFor(p)
+				}
+			}
+		})
+		return row
 	}
 
+	p.wf.sticky.applyPendingReset(&p.wf.scroll)
 	a.registerBackToTopScroll(&p.wf.scroll)
+	showSticky, hideInFlow := false, false
+	if len(tabs) > 0 {
+		showSticky, hideInFlow = p.wf.sticky.update(p.wf.scroll.Y)
+	}
 	ui.Scroll(c.Key(prefix+"-scroll:"+owner)).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(18).
 		TrackScroll(&p.wf.scroll).Children(func() {
 		if len(tabs) > 0 {
-			ui.Row(c.Key(prefix + "-tabs")).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
-				for _, opt := range tabs {
-					on := opt.Value == cur
-					label := pluginFirstNonEmpty(opt.Label, opt.Value)
-					b := ui.ButtonBase(c.Key(prefix + "-tab:" + ch.ID + ":" + opt.Value)).Height(36).PaddingX(16).Radius(18).
-						AlignItems(ui.Center).FocusRing(false).Label(rawStr(label))
-					hovered := b.Hovered()
-					b.Background(onOff(on, pal.well, onOff(hovered, pal.hover, ui.Transparent))).Children(func() {
-						rawText(c, label).FontSize(15).FontWeight(onOff(on, 600, 400)).
-							TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
-					})
-					switch {
-					case b.Clicked() && on: // the tab showing, pressed again: refreshed
-						a.pluginWaterfallRefresh(p, ch)
-					case b.Clicked():
-						if p.wf.tab == nil {
-							p.wf.tab = map[string]string{}
-						}
-						p.wf.tab[ch.ID] = opt.Value
-						a.pluginEnsureLoadedFor(p)
-					}
-				}
-			})
+			if hideInFlow {
+				ui.Box(c.Key(prefix + "-tabs-spacer")).Height(p.wf.sticky.headerH)
+			} else {
+				p.wf.sticky.trackHeight(c, renderTabs(prefix, false))
+			}
 		}
 
 		if len(l.items) == 0 {
@@ -545,6 +564,11 @@ func (a *app) pluginWaterfallView(c *ui.Context, p *pluginApp) {
 		a.pluginWaterfall(c, p, prefix+"-grid:"+owner, l, innerW)
 		a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
 	})
+	if showSticky {
+		pluginStickyOverlay(c, prefix+"-tabs-sticky-wrap", a.pageLeft()+inset, inset+barGutter, &p.wf.sticky, func() ui.Element {
+			return renderTabs(prefix+"-sticky", true)
+		})
+	}
 }
 
 // pluginWaterfallFoot ends a waterfall: the next page loads as it shows. A

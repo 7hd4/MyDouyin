@@ -2060,6 +2060,7 @@ func (a *app) pluginComicSelectExploreSource(p *pluginApp, sourceKey string) {
 	p.comic.explore.sourceKey = sourceKey
 	p.comic.explore.tabIdx = 0
 	p.homeLoading = false
+	pluginResetScrollAndSticky(&p.homeScroll, &p.homeSticky)
 	a.pluginLoadHomeFor(p, false)
 }
 
@@ -2072,17 +2073,46 @@ func (a *app) pluginComicSelectExploreTab(p *pluginApp, tabIdx int) {
 	}
 	p.comic.explore.tabIdx = tabIdx
 	p.homeLoading = false
+	pluginResetScrollAndSticky(&p.homeScroll, &p.homeSticky)
 	a.pluginLoadHomeFor(p, false)
+}
+
+func pluginComicHasExploreBar(p *pluginApp) bool {
+	if p == nil {
+		return false
+	}
+	exploreSources := comicExploreSources(pluginComicManager(p))
+	if len(exploreSources) == 0 {
+		return false
+	}
+	if len(exploreSources) > 1 {
+		return true
+	}
+	activeSource := exploreSources[0]
+	for _, s := range exploreSources {
+		if s.Key == p.comic.explore.sourceKey {
+			activeSource = s
+			break
+		}
+	}
+	return len(activeSource.ExploreTabs) > 1
 }
 
 func (a *app) pluginComicExploreBar(c *ui.Context, p *pluginApp) {
 	if p == nil {
 		return
 	}
+	a.pluginComicRenderExploreBar(c, p, "pl-"+p.id+"-comic-exp", false)
+}
+
+func (a *app) pluginComicRenderExploreBar(c *ui.Context, p *pluginApp, prefix string, floating bool) ui.Element {
+	if p == nil {
+		return ui.Element{}
+	}
 	mgr := pluginComicManager(p)
 	exploreSources := comicExploreSources(mgr)
 	if len(exploreSources) == 0 {
-		return
+		return ui.Element{}
 	}
 
 	activeSource := exploreSources[0]
@@ -2097,12 +2127,11 @@ func (a *app) pluginComicExploreBar(c *ui.Context, p *pluginApp) {
 	showSources := len(exploreSources) > 1
 	showTabs := len(activeSource.ExploreTabs) > 1
 	if !showSources && !showTabs {
-		return
+		return ui.Element{}
 	}
 
-	prefix := "pl-" + p.id + "-comic-exp"
-	ui.Column(c.Key(prefix+"-bar")).Padding(12, 16).Gap(10).Radius(12).
-		Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
+	bar := pluginStickyBarContainer(c, prefix+"-bar", floating, 12, 16, 10, 12)
+	bar.Children(func() {
 		if showSources {
 			ui.Row(c.Key(prefix + "-sources")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, tl("漫画源")).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
@@ -2135,6 +2164,7 @@ func (a *app) pluginComicExploreBar(c *ui.Context, p *pluginApp) {
 			})
 		}
 	})
+	return bar
 }
 
 func (a *app) pluginComicResetSourceCaches(p *pluginApp) {
@@ -2316,6 +2346,9 @@ func (a *app) pluginComicSelectCategory(p *pluginApp, item comicFlatCategory) {
 	cat.param = item.Param
 	cat.optValues = map[int]string{}
 	comicSyncCategoryFiltersMap(p)
+	if p.catalog != nil {
+		pluginResetScrollAndSticky(&p.catalog.scroll, &p.catalog.sticky)
+	}
 	if mgr := pluginComicManager(p); mgr != nil {
 		a.pluginComicLoadCatalog(p, mgr, false)
 	}
@@ -2331,6 +2364,9 @@ func (a *app) pluginComicSelectCategoryOption(p *pluginApp, optIdx int, val stri
 	}
 	cat.optValues[optIdx] = val
 	comicSyncCategoryFiltersMap(p)
+	if p.catalog != nil {
+		pluginResetScrollAndSticky(&p.catalog.scroll, &p.catalog.sticky)
+	}
 	if mgr := pluginComicManager(p); mgr != nil {
 		a.pluginComicLoadCatalog(p, mgr, false)
 	}
@@ -2460,7 +2496,79 @@ func (a *app) pluginComicCatalogView(c *ui.Context, p *pluginApp) {
 	catSources := comicCategorySources(mgr)
 	cat := &p.comic.cat
 
+	p.catalog.sticky.applyPendingReset(&p.catalog.scroll)
 	a.registerBackToTopScroll(&p.catalog.scroll)
+	var renderFilters func(barPrefix string, floating bool) ui.Element
+	showSticky, hideInFlow := false, false
+	if len(catSources) > 0 {
+		activeSource := catSources[0].Key
+		for _, s := range catSources {
+			if s.Key == cat.sourceKey {
+				activeSource = s.Key
+				break
+			}
+		}
+		cached, hasCached := cat.cache[activeSource]
+		visibleFilters := comicVisibleCategoryFilters(cached.page.Filters, cat.category)
+		resolvedOpts := comicResolveCategoryOptions(visibleFilters, cat.optValues)
+		loadingCats := cat.loadingSource == activeSource
+		showSticky, hideInFlow = p.catalog.sticky.update(p.catalog.scroll.Y)
+		renderFilters = func(barPrefix string, floating bool) ui.Element {
+			bar := pluginStickyBarContainer(c, barPrefix+"-cat-filters", floating, 14, 16, 10, 12)
+			bar.Children(func() {
+				ui.Row(c.Key(barPrefix + "-comic-cat-sources")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+					ui.Text(c, tl("漫画源")).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
+					for _, s := range catSources {
+						src := s
+						lbl := pluginFirstNonEmpty(src.Name, src.Key)
+						if a.pluginRawPill(c, barPrefix+"-csrc:"+src.Key, lbl, activeSource == src.Key) && activeSource != src.Key {
+							a.pluginComicSelectCategorySource(p, src.Key)
+						}
+					}
+				})
+				if hasCached && len(cached.flat) > 0 {
+					ui.Row(c.Key(barPrefix + "-comic-cat-items:" + activeSource)).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						if title := strings.TrimSpace(cached.page.Title); title != "" {
+							rawText(c, title).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
+						} else {
+							ui.Text(c, tl("分类")).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
+						}
+						for i, fc := range cached.flat {
+							item := fc
+							active := cat.category == item.Category
+							if a.pluginRawPill(c, fmt.Sprintf("%s-cat:%s:%d", barPrefix, activeSource, i), item.Label, active) && !active {
+								a.pluginComicSelectCategory(p, item)
+							}
+						}
+					})
+				} else if loadingCats {
+					ui.Text(c, tl("正在加载漫画分类…")).FontSize(12.5).TextColor(pal.muted)
+				}
+				for fi, f := range visibleFilters {
+					filterIdx, filter, curVal := fi, f, resolvedOpts[fi]
+					ui.Row(c.Key(fmt.Sprintf("%s-copt:%s:%d", barPrefix, activeSource, filterIdx))).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						if lbl := strings.TrimSpace(filter.Label); lbl != "" {
+							rawText(c, lbl).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
+						} else {
+							ui.Text(c, tl(fmt.Sprintf("筛选 %d", filterIdx+1))).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
+						}
+						for oi, opt := range filter.Options {
+							o := opt
+							optLabel := pluginFirstNonEmpty(o.Text, o.Value)
+							if optLabel == "" {
+								optLabel = tl("全部")
+							}
+							active := curVal == o.Value
+							if a.pluginRawPill(c, fmt.Sprintf("%s-copt:%s:%d:%d", barPrefix, activeSource, filterIdx, oi), optLabel, active) && !active {
+								a.pluginComicSelectCategoryOption(p, filterIdx, o.Value)
+							}
+						}
+					})
+				}
+			})
+			return bar
+		}
+	}
 	ui.Scroll(c.Key(prefix+"-catalog-scroll")).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(16).
 		TrackScroll(&p.catalog.scroll).Children(func() {
 		if len(catSources) == 0 {
@@ -2479,70 +2587,12 @@ func (a *app) pluginComicCatalogView(c *ui.Context, p *pluginApp) {
 				break
 			}
 		}
-		cached, hasCached := cat.cache[activeSource]
-		visibleFilters := comicVisibleCategoryFilters(cached.page.Filters, cat.category)
-		resolvedOpts := comicResolveCategoryOptions(visibleFilters, cat.optValues)
 		loadingCats := cat.loadingSource == activeSource
-
-		ui.Column(c.Key(prefix+"-cat-filters")).Padding(14, 16).Gap(10).Radius(12).
-			Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
-			// Row 1: Comic sources supporting categories.
-			ui.Row(c.Key(prefix + "-comic-cat-sources")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, tl("漫画源")).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
-				for _, s := range catSources {
-					src := s
-					lbl := pluginFirstNonEmpty(src.Name, src.Key)
-					if a.pluginRawPill(c, prefix+"-csrc:"+src.Key, lbl, activeSource == src.Key) && activeSource != src.Key {
-						a.pluginComicSelectCategorySource(p, src.Key)
-					}
-				}
-			})
-
-			// Row 2: Categories for active source.
-			if hasCached && len(cached.flat) > 0 {
-				ui.Row(c.Key(prefix + "-comic-cat-items:" + activeSource)).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-					if title := strings.TrimSpace(cached.page.Title); title != "" {
-						rawText(c, title).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
-					} else {
-						ui.Text(c, tl("分类")).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
-					}
-					for i, fc := range cached.flat {
-						item := fc
-						active := cat.category == item.Category
-						if a.pluginRawPill(c, fmt.Sprintf("%s-cat:%s:%d", prefix, activeSource, i), item.Label, active) && !active {
-							a.pluginComicSelectCategory(p, item)
-						}
-					}
-				})
-			} else if loadingCats {
-				ui.Text(c, tl("正在加载漫画分类…")).FontSize(12.5).TextColor(pal.muted)
-			}
-
-			// Rows 3+: Category-dependent dynamic filter dimensions (ShowWhen / NotShowWhen).
-			for fi, f := range visibleFilters {
-				filterIdx := fi
-				filter := f
-				curVal := resolvedOpts[filterIdx]
-				ui.Row(c.Key(fmt.Sprintf("%s-copt:%s:%d", prefix, activeSource, filterIdx))).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-					if lbl := strings.TrimSpace(filter.Label); lbl != "" {
-						rawText(c, lbl).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
-					} else {
-						ui.Text(c, tl(fmt.Sprintf("筛选 %d", filterIdx+1))).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
-					}
-					for oi, opt := range filter.Options {
-						o := opt
-						optLabel := pluginFirstNonEmpty(o.Text, o.Value)
-						if optLabel == "" {
-							optLabel = tl("全部")
-						}
-						active := curVal == o.Value
-						if a.pluginRawPill(c, fmt.Sprintf("%s-copt:%s:%d:%d", prefix, activeSource, filterIdx, oi), optLabel, active) && !active {
-							a.pluginComicSelectCategoryOption(p, filterIdx, o.Value)
-						}
-					}
-				})
-			}
-		})
+		if hideInFlow {
+			ui.Box(c.Key(prefix + "-cat-filters-spacer")).Height(p.catalog.sticky.headerH)
+		} else {
+			p.catalog.sticky.trackHeight(c, renderFilters(prefix, false))
+		}
 
 		if cat.err != "" {
 			a.pluginErrorBanner(c, prefix+":comic-cats", cat.err, func() {
@@ -2568,4 +2618,9 @@ func (a *app) pluginComicCatalogView(c *ui.Context, p *pluginApp) {
 			a.pluginLoadCatalogFor(p, true)
 		})
 	})
+	if showSticky && renderFilters != nil {
+		pluginStickyOverlay(c, prefix+"-cat-sticky-wrap", a.pageLeft()+inset, inset+barGutter, &p.catalog.sticky, func() ui.Element {
+			return renderFilters(prefix+"-sticky", true)
+		})
+	}
 }

@@ -993,17 +993,27 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 	inset, cols, cardW := a.pluginPosterLayout(c)
 	prefix := "pl-" + p.id
 
+	p.homeSticky.applyPendingReset(&p.homeScroll)
 	a.registerBackToTopScroll(&p.homeScroll)
 	reader := p.hasCap(plugin.CapReader)
 	innerW := cardW*float32(cols) + pluginPosterGap*float32(cols-1)
+	hasComicExploreBar := !reader && p.hasCap(plugin.CapComicSources) && pluginComicHasExploreBar(p)
+	showStickyExplore, hideInFlowExplore := false, false
+	if hasComicExploreBar {
+		showStickyExplore, hideInFlowExplore = p.homeSticky.update(p.homeScroll.Y)
+	}
 	ui.Scroll(c.Key(prefix+"-home-scroll")).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(22).
 		TrackScroll(&p.homeScroll).Children(func() {
 		if reader {
 			a.pluginReaderHero(c, p, innerW)
 		} else {
 			a.pluginHomeHead(c, p)
-			if p.hasCap(plugin.CapComicSources) {
-				a.pluginComicExploreBar(c, p)
+			if hasComicExploreBar {
+				if hideInFlowExplore {
+					ui.Box(c.Key(prefix + "-comic-exp-spacer")).Height(p.homeSticky.headerH)
+				} else {
+					p.homeSticky.trackHeight(c, a.pluginComicRenderExploreBar(c, p, prefix+"-comic-exp", false))
+				}
 			}
 		}
 
@@ -1090,6 +1100,11 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 		}
 		a.pluginLoadMoreBtn(c, prefix+":home", auto, rows, p.homeLoading, p.homeHasMore, p.homeErr, func() { a.pluginLoadHomeFor(p, true) })
 	})
+	if showStickyExplore {
+		pluginStickyOverlay(c, prefix+"-comic-exp-sticky-wrap", a.pageLeft()+inset, inset+barGutter, &p.homeSticky, func() ui.Element {
+			return a.pluginComicRenderExploreBar(c, p, prefix+"-comic-exp-sticky", true)
+		})
+	}
 }
 
 // pluginReaderHome: a reader plugin (MyWXRead) on its home, where the
@@ -1181,26 +1196,43 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 	prefix := "pl-" + p.id
 	fgs := p.catalogFilterGroups()
 
-	a.registerBackToTopScroll(&p.catalog.scroll)
-	ui.Scroll(c.Key(prefix+"-catalog-scroll")).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(16).
-		TrackScroll(&p.catalog.scroll).Children(func() {
-		ui.Column(c.Key(prefix+"-cat-filters")).Padding(14, 16).Gap(10).Radius(12).
-			Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
+	renderFilters := func(barPrefix string, floating bool) ui.Element {
+		bar := pluginStickyBarContainer(c, barPrefix+"-cat-filters", floating, 14, 16, 10, 12)
+		bar.Children(func() {
 			for _, fg := range fgs {
 				group := fg
 				curVal := p.catFilters[group.Key]
-				ui.Row(c.Key(fmt.Sprintf("%s-fg:%s", prefix, group.Key))).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Row(c.Key(fmt.Sprintf("%s-fg:%s", barPrefix, group.Key))).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Text(c, tl(pluginFirstNonEmpty(group.Label, group.Key))).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
 					for _, opt := range group.Options {
 						o := opt
-						if a.pluginPill(c, fmt.Sprintf("%s-fopt:%s:%s", prefix, group.Key, o.Value), o.Label, curVal == o.Value) && curVal != o.Value {
+						if a.pluginPill(c, fmt.Sprintf("%s-fopt:%s:%s", barPrefix, group.Key, o.Value), o.Label, curVal == o.Value) && curVal != o.Value {
 							p.catFilters[group.Key] = o.Value
+							pluginResetScrollAndSticky(&p.catalog.scroll, &p.catalog.sticky)
 							a.pluginLoadCatalogFor(p, false)
 						}
 					}
 				})
 			}
 		})
+		return bar
+	}
+
+	p.catalog.sticky.applyPendingReset(&p.catalog.scroll)
+	a.registerBackToTopScroll(&p.catalog.scroll)
+	showSticky, hideInFlow := false, false
+	if len(fgs) > 0 {
+		showSticky, hideInFlow = p.catalog.sticky.update(p.catalog.scroll.Y)
+	}
+	ui.Scroll(c.Key(prefix+"-catalog-scroll")).Grow(1).Padding(8, inset+barGutter, 28, inset).Gap(16).
+		TrackScroll(&p.catalog.scroll).Children(func() {
+		if len(fgs) > 0 {
+			if hideInFlow {
+				ui.Box(c.Key(prefix + "-cat-filters-spacer")).Height(p.catalog.sticky.headerH)
+			} else {
+				p.catalog.sticky.trackHeight(c, renderFilters(prefix, false))
+			}
+		}
 
 		a.pluginErrorBanner(c, prefix+":catalog", p.catalog.err, func() { a.pluginLoadCatalogFor(p, false) })
 
@@ -1224,6 +1256,11 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 		a.pluginCardGridWithAspect(c, p, prefix+"-cat-grid", p.catalog.items, cols, cardW, p.catalogScopeAspects()...)
 		a.pluginLoadMoreBtn(c, prefix+":catalog", &p.catalog.auto, len(p.catalog.items), p.catalog.loading, p.catalog.hasMore, p.catalog.err, func() { a.pluginLoadCatalogFor(p, true) })
 	})
+	if showSticky {
+		pluginStickyOverlay(c, prefix+"-cat-sticky-wrap", a.pageLeft()+inset, inset+barGutter, &p.catalog.sticky, func() ui.Element {
+			return renderFilters(prefix+"-sticky", true)
+		})
+	}
 }
 
 func (a *app) pluginShortDramaView(c *ui.Context, p *pluginApp) {

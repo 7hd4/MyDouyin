@@ -498,6 +498,7 @@ type pluginCardList struct {
 	loading    bool
 	err        string
 	scroll     ui.ScrollState
+	sticky     pluginStickyBar
 	auto       autoPager
 	gen        int
 }
@@ -516,7 +517,7 @@ func (l *pluginCardList) reset() {
 	l.loaded = false
 	l.loading = false
 	l.err = ""
-	l.scroll = ui.ScrollState{}
+	pluginResetScrollAndSticky(&l.scroll, &l.sticky)
 }
 
 func (l *pluginCardList) appendUnique(cards []plugin.CatalogCard) int {
@@ -627,6 +628,7 @@ type pluginApp struct {
 	homeErr       string
 	homeGen       int
 	homeScroll    ui.ScrollState
+	homeSticky    pluginStickyBar
 	homeAuto      autoPager
 	homePreload   pluginHomePreload
 
@@ -1429,7 +1431,7 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 		p.homeCursor = ""
 		p.homeHasMore = false
 		p.homeLoaded = false
-		p.homeScroll = ui.ScrollState{}
+		pluginResetScrollAndSticky(&p.homeScroll, &p.homeSticky)
 		p.homeAuto = autoPager{}
 		p.homePreload = pluginHomePreload{}
 		p.readSync = pluginReadSync{} // another account's, perhaps, after signing in or out
