@@ -717,16 +717,18 @@ export function igBootstrapPage(path = "/"): Promise<BootstrapPageResult> {
   const existing = inflightBootstraps.get(path);
   if (existing) return existing;
   let settled = false;
+  let tracked: Promise<BootstrapPageResult> | undefined;
   const p: Promise<BootstrapPageResult> = (async () => {
     try {
       return await igBootstrapPageUncached(path);
     } finally {
       settled = true;
-      if (inflightBootstraps.get(path) === p) {
+      if (tracked && inflightBootstraps.get(path) === tracked) {
         inflightBootstraps.delete(path);
       }
     }
   })();
+  tracked = p;
   if (!settled) {
     inflightBootstraps.set(path, p);
   }
