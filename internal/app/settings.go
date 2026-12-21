@@ -213,6 +213,7 @@ type settings struct {
 	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
+	BiliReplyAutoLoad     bool           `json:"biliReplyAutoLoad,omitempty"` // 楼中楼回复自动加载 (#1164); off, a thread pages by 加载更多回复
 	LiveWindowSize        [2]int         `json:"liveWindowSize,omitzero"`
 	LiveRoomDelays        map[string]int `json:"liveRoomDelays,omitempty"`  // MyLive per-room playback delay in seconds (1..30)
 	BiliWindowSize        [2]int         `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
@@ -477,6 +478,7 @@ func (s settings) equal(other settings) bool {
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
+		s.BiliReplyAutoLoad == other.BiliReplyAutoLoad &&
 		s.LiveWindowSize == other.LiveWindowSize &&
 		maps.Equal(normalizeLiveRoomDelays(s.LiveRoomDelays), normalizeLiveRoomDelays(other.LiveRoomDelays)) &&
 		s.BiliWindowSize == other.BiliWindowSize &&
@@ -1018,6 +1020,7 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
+	a.settingsSave.biliReplyAutoLoad = s.BiliReplyAutoLoad
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
 	a.settingsSave.liveRoomDelays = normalizeLiveRoomDelays(s.LiveRoomDelays)
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
@@ -1309,6 +1312,7 @@ func (a *app) current() settings {
 		BiliWindowMode:        a.biliWindowModeValue(),
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
+		BiliReplyAutoLoad:     a.settingsSave.biliReplyAutoLoad,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
 		LiveRoomDelays:        normalizeLiveRoomDelays(a.settingsSave.liveRoomDelays),
 		BiliWindowSize:        a.settingsSave.biliWindowSize,
@@ -1383,6 +1387,7 @@ type settingsWriter struct {
 	biliWindowMode        string
 	biliFocusMainOnReturn bool
 	biliNoHoverPreview    bool
+	biliReplyAutoLoad     bool
 	liveWindowSize        [2]int
 	liveRoomDelays        map[string]int
 	biliWindowSize        [2]int
@@ -2681,6 +2686,12 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					if !on && a.bili != nil {
 						a.bili.stopPreview()
 					}
+				}
+			})
+			s.row("楼中楼回复自动加载", "展开评论的回复后滚到底自动加载下一页；关闭时点「加载更多回复」一次加载一页，一级评论不受影响", func() {
+				on := a.settingsSave.biliReplyAutoLoad
+				if ui.Switch(c.Key("biliReplyAutoLoad"), &on).Label(tl("楼中楼回复自动加载开关")).Changed() {
+					a.settingsSave.biliReplyAutoLoad = on
 				}
 			})
 			for i, what := range [2]struct{ key, title, note string }{
