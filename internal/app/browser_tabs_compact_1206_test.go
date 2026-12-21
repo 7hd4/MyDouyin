@@ -74,7 +74,6 @@ func browserManyTabs(t *testing.T, n int, standard bool) (*app, []*browserTab) {
 }
 
 func TestBrowserTopTabsCompactFitIconsOnly1206(t *testing.T) {
-	t.Parallel()
 	a, tabs := browserManyTabs(t, 16, false)
 	tt := newTester(a)
 	tt.Frame()
@@ -110,7 +109,6 @@ func TestBrowserTopTabsCompactFitIconsOnly1206(t *testing.T) {
 }
 
 func TestBrowserTopTabsStandardKeeps124AndScrolls1206(t *testing.T) {
-	t.Parallel()
 	a, tabs := browserManyTabs(t, 16, true)
 	tt := newTester(a)
 	tt.Frame()
@@ -130,7 +128,6 @@ func TestBrowserTopTabsStandardKeeps124AndScrolls1206(t *testing.T) {
 }
 
 func TestBrowserTabsCompactPersists1206(t *testing.T) {
-	t.Parallel()
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a := newBrowserOpenTestApp(t)
 	a.loadSettings(file)
