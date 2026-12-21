@@ -313,7 +313,25 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     private var immersiveChannelCollectionView: UICollectionView!
     private let immersiveSearchButton = UIButton(type: .system)
 
+    static let channelTabDoubleTapInterval: TimeInterval = 0.40
+
+    enum ChannelTabTapAction: Equatable {
+        case switched
+        case armedDoubleTap
+        case refreshed
+    }
+
+    private struct SelectedChannelTap {
+        let mode: ModeID
+        let channelId: String
+        let timestamp: TimeInterval
+    }
+
+    private var lastSelectedChannelTap: SelectedChannelTap?
+    private(set) var feedResetLoadCount = 0
+
     var immersiveChannelBar: UICollectionView { immersiveChannelCollectionView }
+    var browseChannelBar: UICollectionView { channelCollectionView }
 
     // Horizontal browse channel-switch swipe gestures (disabled on orthogonal shelves)
     private var channelSwipeLeftGesture: UISwipeGestureRecognizer!
@@ -1302,6 +1320,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         channels = store.channels(for: mode)
         channelsError = nil
         selectedFilter = [:]
+        lastSelectedChannelTap = nil
         filtersExpanded = Self.defaultFiltersExpanded(mode: mode, channelId: activeChannel?.id)
         diskStack = []
         loadChannels(for: mode)
@@ -1412,6 +1431,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     private func loadFeed(_ key: FeedKey, reset: Bool) {
         var state = feedStates[key] ?? FeedState()
         if reset {
+            feedResetLoadCount += 1
             feedTasks[key]?.cancel()
         } else {
             guard state.hasMore, !state.isLoading, state.error == nil, !state.nextCursor.isEmpty else { return }
@@ -2328,10 +2348,67 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         let targetIdx = activeIdx + delta
         guard channels.indices.contains(targetIdx) else { return false }
         let chosen = channels[targetIdx]
+        lastSelectedChannelTap = nil
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         store.selectChannel(chosen.id, for: store.activeMode)
         reloadFeedContent(scrollToTop: true)
         return true
+    }
+
+    /// Handles tapping a top channel tab: tapping an unselected tab switches channels;
+    /// double-tapping the already-selected tab within `channelTabDoubleTapInterval`
+    /// refreshes its feed and scrolls back to top (#1291).
+    @discardableResult
+    func handleChannelTabTap(at index: Int, now: TimeInterval = CACurrentMediaTime()) -> ChannelTabTapAction {
+        guard channels.indices.contains(index) else { return .armedDoubleTap }
+        let chosen = channels[index]
+        let currentId = activeChannel?.id ?? store.activeChannelId(for: store.activeMode)
+
+        if chosen.id != currentId {
+            lastSelectedChannelTap = nil
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            store.selectChannel(chosen.id, for: store.activeMode)
+            reloadFeedContent(scrollToTop: true)
+            return .switched
+        }
+
+        if let previous = lastSelectedChannelTap,
+           previous.mode == store.activeMode,
+           previous.channelId == chosen.id,
+           now - previous.timestamp >= 0,
+           now - previous.timestamp <= Self.channelTabDoubleTapInterval {
+            lastSelectedChannelTap = nil
+            refreshActiveFeedAndScrollToTop()
+            return .refreshed
+        }
+
+        lastSelectedChannelTap = SelectedChannelTap(mode: store.activeMode, channelId: chosen.id, timestamp: now)
+        return .armedDoubleTap
+    }
+
+    private func refreshActiveFeedAndScrollToTop() {
+        guard isViewLoaded else { return }
+        if isShowingImmersiveSwipe {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            if let swipeVC = embeddedSwipeVC {
+                if swipeVC.currentPageIndex != 0 {
+                    swipeVC.scrollToPage(0, animated: false)
+                }
+                swipeVC.beginPullToRefreshVisual()
+            }
+            if let key = currentFeedKey {
+                pendingEmbeddedResetKey = key
+                loadFeed(key, reset: true)
+            }
+        } else {
+            let topOffsetY = -collectionView.contentInset.top
+            if !refreshControl.isRefreshing {
+                refreshControl.beginRefreshing()
+            }
+            let refreshOffset = CGPoint(x: 0, y: topOffsetY - refreshControl.bounds.height)
+            collectionView.setContentOffset(refreshOffset, animated: true)
+            handlePullToRefresh()
+        }
     }
 
     @objc private func handleBrowseChannelSwipe(_ gesture: UISwipeGestureRecognizer) {
@@ -2776,11 +2853,8 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         if collectionView === channelCollectionView || collectionView === immersiveChannelCollectionView {
-            guard channels.indices.contains(indexPath.item) else { return }
-            let chosen = channels[indexPath.item]
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            store.selectChannel(chosen.id, for: store.activeMode)
-            reloadFeedContent(scrollToTop: true)
+            collectionView.deselectItem(at: indexPath, animated: false)
+            handleChannelTabTap(at: indexPath.item)
             return
         }
 
