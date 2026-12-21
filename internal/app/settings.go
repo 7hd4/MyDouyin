@@ -3799,6 +3799,7 @@ func (a *app) settingsAboutBody(s *settingsUI) {
 	c := s.c
 	s.group("备份与同步", func() {
 		a.backupInlineRows(c, s.row, s.disclosure)
+		a.sessionVaultSettingsRow(c, s.row)
 	})
 	s.group("关于与更新", func() {
 		a.updateRows(c, s.row)

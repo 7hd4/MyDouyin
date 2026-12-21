@@ -939,6 +939,7 @@ func (a *app) view(c *ui.Context) {
 		c.Invalidate()
 	}
 	a.settingsDialog(c)
+	a.sessionVaultDialog(c)
 	a.updateDialog(c)
 	a.picViewerDialog(c) // comment pictures, of whichever mode
 	a.dyPreviewDialog(c)
