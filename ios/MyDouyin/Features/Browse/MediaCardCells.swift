@@ -506,9 +506,37 @@ final class DramaPosterCardCell: UICollectionViewCell {
             return nil
         }()
 
+        let hongguoWatchStatus = card.source == .hongguo
+            ? (card.extra["watchStatus"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        let hongguoSeasonCount = card.source == .hongguo
+            ? max(card.extra["seasonCount"]?.intValue ?? 0, card.extra["trackedSeasons"]?.arrayValue?.count ?? 0)
+            : 0
+        let topLeftTag: String? = {
+            guard card.source == .hongguo else { return nil }
+            if hongguoSeasonCount > 1 { return "共\(hongguoSeasonCount)季" }
+            if card.badge.contains("共"), card.badge.contains("季") { return card.badge }
+            if !hongguoWatchStatus.isEmpty { return hongguoWatchStatus }
+            return nil
+        }()
+        let topLeftAccent: UIColor? = {
+            guard topLeftTag != nil else { return nil }
+            if hongguoSeasonCount > 1 || (card.badge.contains("共") && card.badge.contains("季")) {
+                return accent.withAlphaComponent(0.90)
+            }
+            switch hongguoWatchStatus {
+            case "继续观看": return accent.withAlphaComponent(0.90)
+            case "已看完": return Theme.positive.withAlphaComponent(0.86)
+            case "已追剧": return Theme.warning.withAlphaComponent(0.86)
+            default: return UIColor(white: 0.10, alpha: 0.74)
+            }
+        }()
+
         artworkView.configure(
             mood: card.artworkMood,
             monogram: card.artworkMonogram,
+            topLeftText: topLeftTag,
+            topLeftAccent: topLeftAccent,
             bottomRightText: bottomTag,
             progress: card.progressFraction,
             progressAccent: accent,
@@ -519,7 +547,15 @@ final class DramaPosterCardCell: UICollectionViewCell {
         titleLabel.text = card.title
 
         if card.source == .hongguo {
-            metaLabel.text = card.likeCountText.isEmpty ? card.publishedText : card.likeCountText
+            if !hongguoWatchStatus.isEmpty {
+                metaLabel.text = card.subtitle.isEmpty ? hongguoWatchStatus : card.subtitle
+            } else if !card.likeCountText.isEmpty {
+                metaLabel.text = card.likeCountText
+            } else if !card.publishedText.isEmpty {
+                metaLabel.text = card.publishedText
+            } else {
+                metaLabel.text = card.subtitle
+            }
         } else if card.source.isReaderMode {
             metaLabel.text = card.episode > 1 ? "读至第 \(card.episode) 章" : card.author
         } else if card.source.isComicMode {
@@ -766,7 +802,7 @@ extension MediaCard {
     /// formatted `badge` such as `"[虎牙] 直播中"` / `"[斗鱼] 轮播中"` / `"[B站] 未开播"`),
     /// falling back to `isLive` when no finer state is carried.
     var liveBroadcastState: LiveBroadcastState {
-        if let rawState = extra["state"]?.stringValue?
+        if let rawState = (extra["liveStatus"]?.stringValue ?? extra["state"]?.stringValue)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased(),
            !rawState.isEmpty {
@@ -956,7 +992,7 @@ final class LiveRoomCardCell: UICollectionViewCell {
         case .live:
             livePill.configure(
                 text: broadcastState.badgeText,
-                fill: Theme.positive,
+                fill: Theme.danger,
                 ink: .white,
                 dotColor: .white
             )
@@ -966,9 +1002,9 @@ final class LiveRoomCardCell: UICollectionViewCell {
         case .replay:
             livePill.configure(
                 text: broadcastState.badgeText,
-                fill: Theme.warning,
-                ink: .white,
-                dotColor: nil
+                fill: UIColor(white: 0.16, alpha: 0.78),
+                ink: UIColor(white: 1.0, alpha: 0.90),
+                dotColor: Theme.warning
             )
             artworkView.alpha = 1.0
             titleLabel.textColor = Theme.textPrimary
@@ -977,7 +1013,7 @@ final class LiveRoomCardCell: UICollectionViewCell {
             livePill.configure(
                 text: broadcastState.badgeText,
                 fill: UIColor(white: 0.08, alpha: 0.72),
-                ink: UIColor(white: 1.0, alpha: 0.78),
+                ink: UIColor(white: 1.0, alpha: 0.74),
                 dotColor: nil
             )
             artworkView.alpha = 0.65
@@ -1471,18 +1507,35 @@ final class HongguoCompactRowCell: UICollectionViewCell {
         )
         titleLabel.text = card.title
 
-        let dotColor = card.categoryTag == "漫剧" ? HongguoDotPalette.comicIndigo : HongguoDotPalette.liveActionCoral
-        categoryPill.configure(
-            text: card.categoryTag.isEmpty ? "短剧" : card.categoryTag,
-            fill: Theme.surfaceElevated,
-            ink: Theme.textPrimary,
-            dotColor: dotColor
-        )
+        let watchStatus = (card.extra["watchStatus"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !watchStatus.isEmpty {
+            let statusDot: UIColor
+            switch watchStatus {
+            case "已看完": statusDot = Theme.positive
+            case "继续观看": statusDot = HongguoDotPalette.liveActionCoral
+            case "已追剧": statusDot = Theme.warning
+            default: statusDot = Theme.textTertiary
+            }
+            categoryPill.configure(
+                text: watchStatus,
+                fill: Theme.surfaceElevated,
+                ink: Theme.textPrimary,
+                dotColor: statusDot
+            )
+        } else {
+            let dotColor = card.categoryTag == "漫剧" ? HongguoDotPalette.comicIndigo : HongguoDotPalette.liveActionCoral
+            categoryPill.configure(
+                text: card.categoryTag.isEmpty ? "短剧" : card.categoryTag,
+                fill: Theme.surfaceElevated,
+                ink: Theme.textPrimary,
+                dotColor: dotColor
+            )
+        }
 
         scoreLabel.text = card.score.isEmpty ? "" : "\(card.score) 分"
         scoreLabel.isHidden = card.score.isEmpty
         episodeLabel.text = card.badge.isEmpty ? "全\(card.totalEpisodes)集" : card.badge
-        subtitleLabel.text = card.subtitle.isEmpty ? card.likeCountText : card.subtitle
+        subtitleLabel.text = card.subtitle.isEmpty ? (watchStatus.isEmpty ? card.likeCountText : watchStatus) : card.subtitle
     }
 }
 

@@ -55,7 +55,11 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func feed(mode: ModeID, channelId: String, cursor: String, filter: [String: String]) async throws -> PagedFeedResult {
-        let page = try await client.feed(mode: mode, channel: channelId, cursor: cursor, filter: filter)
+        var effectiveFilter = filter
+        if mode == .hongguo && channelId == "track" && effectiveFilter["fold"] == nil {
+            effectiveFilter["fold"] = "1"
+        }
+        let page = try await client.feed(mode: mode, channel: channelId, cursor: cursor, filter: effectiveFilter)
         return feedResult(page, mode: mode, channelId: channelId)
     }
 
@@ -317,15 +321,33 @@ final class CoreMediaRepository: AsyncMediaRepository {
         let categoryTag: String
         if mode == .hongguo {
             let ctLabel = wire.extra["contentTypeLabel"]?.stringValue ?? ""
+            let isTrackBadge = wire.badge == "待上线"
+                || (wire.badge.contains("共") && wire.badge.contains("季"))
+                || ["已看完", "继续观看", "查看剧集", "已追剧", "红果", "番茄", "两端"].contains(wire.badge)
             if !ctLabel.isEmpty {
                 categoryTag = ctLabel
-            } else if wire.badge != "待上线" && !wire.badge.isEmpty {
+            } else if !isTrackBadge && !wire.badge.isEmpty {
                 categoryTag = wire.badge
             } else {
                 categoryTag = ""
             }
         } else {
             categoryTag = ""
+        }
+        let resolvedIsLive: Bool
+        if mode == .live {
+            let rawState = (wire.extra["liveStatus"]?.stringValue ?? wire.extra["state"]?.stringValue ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if !rawState.isEmpty {
+                resolvedIsLive = rawState == "live"
+            } else if wire.badge.contains("轮播") || wire.badge.contains("未开播") || wire.badge.contains("离线") || wire.badge.contains("下播") {
+                resolvedIsLive = false
+            } else {
+                resolvedIsLive = wire.isLive
+            }
+        } else {
+            resolvedIsLive = wire.isLive
         }
         return MediaCard(
             id: wire.id,
@@ -342,7 +364,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             progressSec: wire.progressSec,
             episode: wire.episode,
             totalEpisodes: wire.totalEpisodes,
-            isLive: wire.isLive,
+            isLive: resolvedIsLive,
             isVertical: wire.isVertical,
             viewerCountText: wire.extra["viewCount"]?.stringValue ?? "",
             likeCountText: (wire.extra["likeCount"]?.intValue ?? wire.extra["likes"]?.intValue).map(MediaFormat.compactCount) ?? "",
@@ -459,7 +481,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 )
             })
         }
-        let (seasons, activeSeasonIndex) = parseSeasons(wire: wire, main: main, activeEpisodes: routes.first?.episodes ?? [])
+        let activeRouteEpisodes = routes.first(where: { $0.id == wire.resumeRouteId })?.episodes ?? routes.first?.episodes ?? []
+        let (seasons, activeSeasonIndex) = parseSeasons(wire: wire, main: main, routes: routes, activeEpisodes: activeRouteEpisodes)
         var metaParts: [String] = []
         if seasons.count > 1 {
             metaParts.append("更新至 \(seasons.count) 季")
@@ -527,8 +550,17 @@ final class CoreMediaRepository: AsyncMediaRepository {
         return MediaPostBody(title: wire.title, images: images, blocks: blocks)
     }
 
-    private func parseSeasons(wire: CoreDetail, main: MediaCard, activeEpisodes: [EpisodeItem]) -> ([SeasonItem], Int) {
+    private func parseSeasons(wire: CoreDetail, main: MediaCard, routes: [MediaRoute], activeEpisodes: [EpisodeItem]) -> ([SeasonItem], Int) {
         let followText = wire.card.extra["followCount"]?.intValue.flatMap { $0 > 0 ? MediaFormat.compactCount($0) : nil } ?? ""
+        let routeEpisodesBySeasonId: [String: [EpisodeItem]] = Dictionary(
+            routes.compactMap { route -> (String, [EpisodeItem])? in
+                guard route.id.hasPrefix("season:") else { return nil }
+                let sid = String(route.id.dropFirst("season:".count))
+                guard !sid.isEmpty, !route.episodes.isEmpty else { return nil }
+                return (sid, route.episodes)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         if let rawSeasons = wire.card.extra["seasons"]?.arrayValue, rawSeasons.count >= 2 {
             var activeIdx = 0
             let items: [SeasonItem] = rawSeasons.enumerated().compactMap { idx, entry in
@@ -538,7 +570,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 let label = entry["label"]?.stringValue ?? "第 \(number) 季"
                 let isCurrent = (entry["current"]?.boolValue ?? false) || (!sid.isEmpty && sid == main.id)
                 if isCurrent { activeIdx = idx }
-                let epCount = entry["episodeCount"]?.intValue ?? (isCurrent ? max(activeEpisodes.count, main.totalEpisodes) : 0)
+                let seasonEpisodes = routeEpisodesBySeasonId[sid] ?? (isCurrent ? activeEpisodes : [])
+                let epCount = entry["episodeCount"]?.intValue ?? (seasonEpisodes.isEmpty ? (isCurrent ? main.totalEpisodes : 0) : seasonEpisodes.count)
                 let rawCover = entry["cover"]?.stringValue ?? ""
                 let coverURL = rawCover.isEmpty ? (isCurrent ? main.coverURL : nil) : client.imageURL(for: rawCover, source: main.source.rawValue)
                 let upcoming = entry["upcoming"]?.boolValue ?? false
@@ -547,7 +580,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
                     seasonNumber: number,
                     label: label,
                     title: title.isEmpty ? main.title : title,
-                    episodeCount: epCount,
+                    episodeCount: max(epCount, seasonEpisodes.count),
                     score: isCurrent ? main.score : "",
                     ratingCountText: "",
                     heatValueText: "",
@@ -556,7 +589,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
                     description: isCurrent ? wire.description : statusText,
                     mood: isCurrent ? main.artworkMood : Self.mood(seed: "\(main.source.rawValue)/\(sid)"),
                     monogram: Self.monogram(title.isEmpty ? label : title),
-                    episodes: isCurrent ? activeEpisodes : [],
+                    episodes: seasonEpisodes,
                     seriesId: sid,
                     coverURL: coverURL,
                     isUpcoming: upcoming,
@@ -566,6 +599,38 @@ final class CoreMediaRepository: AsyncMediaRepository {
             if items.count >= 2 {
                 return (items, activeIdx)
             }
+        }
+
+        // Synthesize seasons from multi-season routes on Hongguo when extra["seasons"] is absent.
+        if main.source == .hongguo, routes.count > 1 {
+            var activeIdx = 0
+            let items: [SeasonItem] = routes.enumerated().map { idx, route in
+                let sid = route.id.hasPrefix("season:") ? String(route.id.dropFirst("season:".count)) : route.id
+                let isCurrent = route.id == wire.resumeRouteId || (!sid.isEmpty && sid == main.id)
+                if isCurrent { activeIdx = idx }
+                let num = Self.seasonNumber(from: route.name) ?? (idx + 1)
+                let label = route.name.isEmpty ? "第 \(num) 季" : route.name
+                return SeasonItem(
+                    seasonNumber: num,
+                    label: label,
+                    title: main.title,
+                    episodeCount: route.episodes.count,
+                    score: isCurrent ? main.score : "",
+                    ratingCountText: "",
+                    heatValueText: "",
+                    heatLabel: "",
+                    collectCountText: isCurrent ? followText : "",
+                    description: isCurrent ? wire.description : "",
+                    mood: isCurrent ? main.artworkMood : Self.mood(seed: "\(main.source.rawValue)/\(sid)"),
+                    monogram: Self.monogram(label),
+                    episodes: route.episodes,
+                    seriesId: sid,
+                    coverURL: isCurrent ? main.coverURL : nil,
+                    isUpcoming: false,
+                    statusText: ""
+                )
+            }
+            return (items, activeIdx)
         }
 
         // Fallback when core returns season adaptations only in `related`.
@@ -1058,7 +1123,16 @@ enum HongguoSeasonGrouper {
         )
     }
 
-    private static func isExcluded(_ card: MediaCard) -> Bool { card.source != .hongguo || card.extra["isReservation"]?.boolValue == true }
+    private static func isExcluded(_ card: MediaCard) -> Bool {
+        card.source != .hongguo
+            || card.extra["isReservation"]?.boolValue == true
+            || (card.extra["trackedSeasons"]?.arrayValue?.count ?? 0) > 1
+    }
+
+    private static func isCardFinished(_ card: MediaCard) -> Bool {
+        guard card.totalEpisodes > 0, card.episode >= card.totalEpisodes else { return false }
+        return card.totalEpisodes > 1 || (card.durationSec > 0 && card.progressSec >= card.durationSec - 5)
+    }
 
     private static func fold(_ idxs: [Int], cards: [MediaCard], parsed: [Parsed]) -> MediaCard {
         let primaryOrig = idxs[0], hasS1 = idxs.contains { parsed[$0].num == 1 }
@@ -1071,24 +1145,55 @@ enum HongguoSeasonGrouper {
             return (i, cards[i], num, num > 0 ? "第\(num)\(unit)" : "")
         }.sorted { ($0.num > 0 && $1.num > 0) ? ($0.num < $1.num) : ($0.num > 0 ? true : ($1.num > 0 ? false : $0.orig < $1.orig)) }
         for k in members.indices where members[k].label.isEmpty { members[k].label = "第\(k + 1)\(unit)" }
-        let primary = members.first { $0.orig == primaryOrig } ?? members[0], c = primary.card, count = members.count
+        let primary = members.first { $0.card.episode > 0 && !isCardFinished($0.card) }
+            ?? members.first { $0.orig == primaryOrig }
+            ?? members[0]
+        let c = primary.card, count = members.count
+        let allDone = members.allSatisfy { isCardFinished($0.card) }
+        let anyStarted = members.contains { $0.card.episode > 0 }
+        let watchStatus: String
+        let watchStatusCode: String
+        let subtitle: String
+        if allDone {
+            watchStatus = "已看完"
+            watchStatusCode = "done"
+            subtitle = "共\(count)季 · 已看完"
+        } else if anyStarted {
+            watchStatus = "继续观看"
+            watchStatusCode = "watching"
+            subtitle = c.episode > 0 ? "\(primary.label) · 继续观看 · 第\(c.episode)集" : "\(primary.label) · 继续观看"
+        } else {
+            watchStatus = "查看剧集"
+            watchStatusCode = "new"
+            subtitle = "共\(count)季 · 查看剧集"
+        }
         var extra = c.extra
         extra["trackedSeasons"] = .array(members.map { m in
             .object([
                 "id": .string(m.card.id), "title": .string(m.card.title), "label": .string(m.label), "seasonNumber": .int(m.num),
                 "episode": .int(m.card.episode), "totalEpisodes": .int(m.card.totalEpisodes),
                 "cover": .string(m.card.coverURL?.absoluteString ?? ""), "subtitle": .string(m.card.subtitle),
-                "resume": .bool(m.card.extra["resumeSeason"]?.boolValue == true),
+                "resume": .bool(m.card.extra["resumeSeason"]?.boolValue == true || m.card.id == c.id),
             ])
         })
         extra["trackedPrimarySeasonLabel"] = .string(primary.label)
-        let meta = "共\(count)季 · " + (c.episode > 0 ? "\(primary.label) 第\(c.episode)集" : primary.label)
+        extra["seasonCount"] = .int(count)
+        extra["watchStatus"] = .string(watchStatus)
+        extra["watchStatusCode"] = .string(watchStatusCode)
+        let badge: String
+        if c.badge.hasPrefix("共\(count)季") {
+            badge = c.badge
+        } else if c.badge.isEmpty || c.badge == watchStatus || c.badge == "已看完" || c.badge == "继续观看" || c.badge == "查看剧集" || c.badge == "已追剧" {
+            badge = "共\(count)季"
+        } else {
+            badge = "共\(count)季 · \(c.badge)"
+        }
         return MediaCard(
-            id: c.id, source: c.source, title: baseTitle, subtitle: [primary.label, c.subtitle].filter { !$0.isEmpty }.joined(separator: " · "),
-            author: c.author, authorId: c.authorId, aspect: c.aspect, badge: c.badge.isEmpty ? "共\(count)季" : "共\(count)季 · \(c.badge)",
+            id: c.id, source: c.source, title: baseTitle, subtitle: subtitle,
+            author: c.author, authorId: c.authorId, aspect: c.aspect, badge: badge,
             categoryTag: c.categoryTag, score: c.score, durationSec: c.durationSec, progressSec: c.progressSec, episode: c.episode,
             totalEpisodes: c.totalEpisodes, isLive: c.isLive, isVertical: c.isVertical, viewerCountText: c.viewerCountText,
-            likeCountText: c.likeCountText, commentCountText: c.commentCountText, publishedText: meta, artworkMood: c.artworkMood,
+            likeCountText: c.likeCountText, commentCountText: c.commentCountText, publishedText: subtitle, artworkMood: c.artworkMood,
             artworkMonogram: c.artworkMonogram, coverURL: c.coverURL, ref: c.ref, extra: extra, authorAvatarURL: c.authorAvatarURL
         )
     }

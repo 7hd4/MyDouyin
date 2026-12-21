@@ -129,7 +129,18 @@ final class MediaDetailViewController: UIViewController {
     private var activeSeasonEpisodes: [EpisodeItem] {
         if let season = activeSeason {
             if !season.seriesId.isEmpty, let cached = loadedSeasonDetails[season.seriesId] {
+                if let routeEps = cached.routes.first(where: { $0.id == "season:\(season.seriesId)" })?.episodes, !routeEps.isEmpty {
+                    return routeEps
+                }
                 return cached.routes.first?.episodes ?? season.episodes
+            }
+            if !season.seriesId.isEmpty,
+               let matchingRoute = detail.routes.first(where: { $0.id == "season:\(season.seriesId)" }),
+               !matchingRoute.episodes.isEmpty {
+                return matchingRoute.episodes
+            }
+            if !season.episodes.isEmpty {
+                return season.episodes
             }
             if detail.routes.count > 1 && selectedSeasonIndex == detail.activeSeasonIndex {
                 return currentRoute?.episodes ?? season.episodes
@@ -1944,7 +1955,10 @@ final class MediaDetailViewController: UIViewController {
 
     private func rebuildRoutes() {
         routesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let showRoutes = detail.routes.count > 1 && (detail.seasons.isEmpty || selectedSeasonIndex == detail.activeSeasonIndex)
+        let isHongguoMultiSeasonRoutes = card.source == .hongguo && detail.seasons.count > 1
+        let showRoutes = !isHongguoMultiSeasonRoutes
+            && detail.routes.count > 1
+            && (detail.seasons.isEmpty || selectedSeasonIndex == detail.activeSeasonIndex)
         routesSection.isHidden = !showRoutes
         guard showRoutes else { return }
 

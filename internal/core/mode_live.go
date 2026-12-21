@@ -668,9 +668,10 @@ func (m *liveMode) statusCard(p live.Platform, roomID string, st live.RoomStatus
 		state = live.StateOffline
 	}
 	extra := map[string]any{
-		"platform": string(p),
-		"roomId":   rid,
-		"state":    string(state),
+		"platform":   string(p),
+		"roomId":     rid,
+		"state":      string(state),
+		"liveStatus": string(state),
 	}
 	if chGroup != "" {
 		extra["group"] = chGroup
@@ -688,7 +689,7 @@ func (m *liveMode) statusCard(p live.Platform, roomID string, st live.RoomStatus
 		CoverFormat: "auto",
 		Aspect:      Aspect16x9,
 		Badge:       liveBadge(p, state),
-		IsLive:      true,
+		IsLive:      state == live.StateLive,
 		Extra:       extra,
 	}
 }
@@ -718,11 +719,13 @@ func (m *liveMode) biliRoomCard(r bili.LiveRoom) MediaCard {
 		CoverFormat: "auto",
 		Aspect:      Aspect16x9,
 		Badge:       liveBadge(live.PlatformBili, state),
-		IsLive:      true,
+		IsLive:      state == live.StateLive,
 		Extra: map[string]any{
-			"platform": "bilibili",
-			"roomId":   rid,
-			"group":    "B站热门",
+			"platform":   "bilibili",
+			"roomId":     rid,
+			"state":      string(state),
+			"liveStatus": string(state),
+			"group":      "B站热门",
 		},
 	}
 }
@@ -751,11 +754,13 @@ func (m *liveMode) douyinVideoLiveCard(v dy.Video) (MediaCard, bool) {
 		CoverFormat: "auto",
 		Aspect:      Aspect16x9,
 		Badge:       liveBadge(live.PlatformDouyin, state),
-		IsLive:      true,
+		IsLive:      state == live.StateLive,
 		Extra: map[string]any{
-			"platform": "douyin",
-			"roomId":   webRID,
-			"group":    "抖音热门",
+			"platform":   "douyin",
+			"roomId":     webRID,
+			"state":      string(state),
+			"liveStatus": string(state),
+			"group":      "抖音热门",
 		},
 	}, true
 }
@@ -779,9 +784,10 @@ func (m *liveMode) searchRoomCard(r live.SearchRoom) MediaCard {
 		state = live.StateOffline
 	}
 	extra := map[string]any{
-		"platform": string(r.Platform),
-		"roomId":   rid,
-		"state":    string(state),
+		"platform":   string(r.Platform),
+		"roomId":     rid,
+		"state":      string(state),
+		"liveStatus": string(state),
 	}
 	if rawCover != "" {
 		extra["rawCover"] = rawCover
@@ -796,7 +802,7 @@ func (m *liveMode) searchRoomCard(r live.SearchRoom) MediaCard {
 		CoverFormat: "auto",
 		Aspect:      Aspect16x9,
 		Badge:       liveBadge(r.Platform, state),
-		IsLive:      true,
+		IsLive:      state == live.StateLive,
 		Extra:       extra,
 	}
 }
