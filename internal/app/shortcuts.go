@@ -473,7 +473,7 @@ var keyGroups = []struct {
 // (Option) or ⌘ (Win) held, or an F key, so that typing in other apps keeps
 // its letters.
 func globalKeyOK(k keyCombo) bool {
-	return k.mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 || k.key >= ui.KeyF1 && k.key <= ui.KeyF12
+	return k.mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 || k.key >= ui.KeyF1 && k.key <= ui.KeyF24
 }
 
 // accelerator is k as mygo.GlobalShortcut takes it, as "Ctrl+Alt+B".
@@ -519,7 +519,7 @@ var keyNames = func() []keyName {
 		s := string(rune('0' + k - ui.Key0))
 		ns = append(ns, keyName{k, s, s})
 	}
-	for k := ui.KeyF1; k <= ui.KeyF12; k++ {
+	for k := ui.KeyF1; k <= ui.KeyF24; k++ {
 		s := fmt.Sprintf("F%d", k-ui.KeyF1+1)
 		ns = append(ns, keyName{k, s, s})
 	}
@@ -788,7 +788,8 @@ type keyRecording struct {
 	note  string
 	// mods are modifiers ticked by hand, held with the key pressed: Win or ⌘
 	// combos the system takes before the app sees them (#1210).
-	mods ui.Modifiers
+	mods  ui.Modifiers
+	fKeys bool // F13–F24 picker open for keyboards without physical F13–F24 (#1210)
 }
 
 // recordKey takes the key pressed while 快捷键 records: a key no other action
@@ -818,14 +819,14 @@ func (a *app) recordKey(ev ui.InputEvent) {
 		return
 	}
 	if keyActions[r.id].scope == scopeGlobal && !globalKeyOK(k) {
-		r.note = "老板键在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+		r.note = "老板键在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F24"
 		switch r.id {
 		case actStealth:
-			r.note = "隐身模式在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+			r.note = "隐身模式在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F24"
 		case actGlobalPlay:
-			r.note = "全局播放 / 暂停在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+			r.note = "全局播放 / 暂停在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F24"
 		case actGlobalMute:
-			r.note = "全局静音在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+			r.note = "全局静音在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F24"
 		}
 		return
 	}

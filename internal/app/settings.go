@@ -3678,9 +3678,10 @@ func (a *app) keyPills(c *ui.Context, id keyActionID, pill func(ui.Element, stri
 
 // keyModToggles tick Ctrl, Alt, Shift and Win (⌘) by hand while 快捷键
 // records, held with the next key pressed: a combo the system takes first,
-// as one with Win, still gets in (#1210). They keep the recorder's focus.
+// as one with Win, still gets in (#1210). A matching F13–F24 picker lets
+// keyboards without physical F13–F24 keys choose one directly. All keep focus.
 func (a *app) keyModToggles(c *ui.Context, r *keyRecording) {
-	ui.Row(c.Key("key-mods")).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("key-mods")).Wrap().Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Children(func() {
 		for _, m := range modNames {
 			on := r.mods&m.mod != 0
 			t := ui.Box(c.Key("key-mod-" + m.id)).Height(24).PaddingX(8).Radius(6).Center().Cursor(ui.CursorPointer).
@@ -3702,6 +3703,47 @@ func (a *app) keyModToggles(c *ui.Context, r *keyRecording) {
 			}
 			t.Children(func() {
 				ui.Text(c, tl(m.label)).FontSize(11.5).FontWeight(onOff(on, 600, 500)).TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
+			})
+		}
+		ft := ui.Box(c.Key("key-f13-toggle")).Height(24).PaddingX(8).Radius(6).Center().Cursor(ui.CursorPointer).
+			Label(tl("展开 F13–F24 按键选择")).AccessSelected(r.fKeys).KeepFocus()
+		ft.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+				r.fKeys = !r.fKeys
+				return true
+			}
+			return false
+		})
+		switch {
+		case r.fKeys:
+			ft.Background(pal.accent.Alpha(0.16)).Border(1, pal.accent.Alpha(0.45))
+		case ft.Hovered():
+			ft.Background(pal.press).Border(1, pal.hairline)
+		default:
+			ft.Border(1, pal.hairline)
+		}
+		ft.Children(func() {
+			ui.Text(c, rawStr("F13–F24")).FontSize(11.5).FontWeight(onOff(r.fKeys, 600, 500)).TextColor(onOff(r.fKeys, pal.strong, pal.muted)).SingleLine()
+		})
+	})
+	if !r.fKeys {
+		return
+	}
+	ui.Row(c.Key("key-f13-24")).Wrap().Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Children(func() {
+		for k := ui.KeyF13; k <= ui.KeyF24; k++ {
+			name := fmt.Sprintf("F%d", k-ui.KeyF1+1)
+			chip := ui.Box(c.Key("key-pick-" + name)).Height(24).PaddingX(7).Radius(6).Center().Cursor(ui.CursorPointer).
+				Label(tl("选择按键 " + name)).KeepFocus()
+			chip.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+					a.recordKey(ui.InputEvent{Kind: ui.InputKeyDown, Key: k})
+					return true
+				}
+				return false
+			})
+			chip.Background(onOff(chip.Hovered(), pal.press, ui.Color{})).Border(1, pal.hairline)
+			chip.Children(func() {
+				ui.Text(c, rawStr(name)).FontSize(11.5).TextColor(pal.text).SingleLine()
 			})
 		}
 	})
