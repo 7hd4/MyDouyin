@@ -94,7 +94,14 @@ func installZhihuFooterTestPlugin(t *testing.T, id string) *pluginTestEnv {
 				if (bookId === "answer:6102") {
 					return { book_id: bookId, item_id: bookId, paragraphs: ["第二条回答完整正文。"], index: 0, total: 1 };
 				}
-				return { book_id: bookId, item_id: bookId, paragraphs: ["第一条回答完整正文。"], index: 0, total: 1 };
+				return {
+					book_id: bookId,
+					item_id: bookId,
+					paragraphs: ["第一条回答完整正文。", "", "图后的续写段落。"],
+					images: [{ index: 1, url: "https://example.org/wide-figure.png", ratio: 0.62 }],
+					index: 0,
+					total: 1
+				};
 			}
 			export function comments(workId: string, cursor: string, rootId: string) {
 				if (rootId === "cm_noprev") {
@@ -334,3 +341,87 @@ func TestZhihuReplyToggleScaledAndLeftAligned(t *testing.T) {
 		t.Fatalf("继续展开回复 and 收起回复 ∧ not vertically aligned: more=%+v collapse=%+v", moreInfo.Bounds, colInfo.Bounds)
 	}
 }
+
+func TestZhihuChapterImageFitsInsideDockedSheetAt120Scale(t *testing.T) {
+	env := installZhihuFooterTestPlugin(t, "zhihu_img_fit")
+	env.tt.SetSize(1360, 860)
+	env.a.switchMode(pluginMode("zhihu_img_fit"))
+	t.Cleanup(env.a.pluginsClose)
+
+	env.wait(t, "chapter with inline block image loaded", func() bool {
+		return env.tt.HasText("第一条回答完整正文。") && env.tt.HasText("查看图片") && env.tt.HasText("评论 63")
+	})
+	clearToasts(env.tt)
+
+	// Open docked 3rd-column comments.
+	if err := env.tt.Click("评论 63"); err != nil {
+		t.Fatalf("click 评论 63: %v", err)
+	}
+	p := env.a.activePlugin()
+	env.wait(t, "docked comments open", func() bool {
+		return p.feed.commentsOpen && env.tt.HasText("无预览回复的根评论正文")
+	})
+
+	checkImageFits := func(label string, expectDocked bool) {
+		t.Helper()
+		env.tt.Frame()
+		env.tt.Frame() // second frame confirms sheet.Bounds() clamp settles cleanly
+
+		imgInfo, ok := env.tt.Access("查看图片")
+		if !ok {
+			t.Fatalf("%s: missing chapter image button; texts=%q", label, env.tt.Texts())
+		}
+		bodyRect, ok := env.tt.Find("第一条回答完整正文。")
+		if !ok {
+			t.Fatalf("%s: missing chapter body text in reading sheet", label)
+		}
+		rdHead, ok := env.tt.Access("阅读顶栏")
+		if !ok {
+			t.Fatalf("%s: missing 阅读顶栏", label)
+		}
+
+		imgR := imgInfo.Bounds
+		rdR := rdHead.Bounds
+		s := p.uiScale()
+		sheetPadX := tlPx(30, s)
+		const padX = float32(26)
+		sheetRight := rdR.X + rdR.W - padX - barGutter - sheetPadX
+		if imgR.W <= 0 || imgR.H <= 0 {
+			t.Fatalf("%s: invalid image bounds %+v", label, imgR)
+		}
+		if imgR.X < bodyRect.X-1 || imgR.X+imgR.W > sheetRight+1 {
+			t.Fatalf("%s: image (%+v) overflows reading sheet inner bounds [%.1f, %.1f] (col=%+v)", label, imgR, bodyRect.X, sheetRight, rdR)
+		}
+		if imgR.X < rdR.X || imgR.X+imgR.W > rdR.X+rdR.W {
+			t.Fatalf("%s: image (%+v) overflows middle reader column (%+v)", label, imgR, rdR)
+		}
+		ratio := imgR.H / imgR.W
+		if ratio < 0.55 || ratio > 0.70 {
+			t.Fatalf("%s: image aspect ratio = %.3f (bounds=%+v), want ~0.62", label, ratio, imgR)
+		}
+		if expectDocked {
+			cmHead, ok := env.tt.Access("评论顶栏")
+			if !ok {
+				t.Fatalf("%s: expected docked 评论顶栏", label)
+			}
+			if imgR.X+imgR.W >= cmHead.Bounds.X {
+				t.Fatalf("%s: image (%+v) overlaps docked comments column (%+v)", label, imgR, cmHead.Bounds)
+			}
+		}
+	}
+
+	// 1. Wide 3-column docked mode at 120% scale (exact bug scenario from screenshot).
+	env.a.setPluginUIScalePct(p, 120)
+	checkImageFits("1360x860 docked 120%", true)
+
+	// 2. Wide 3-column docked mode at 150% scale (extreme scale clamp).
+	env.a.setPluginUIScalePct(p, 150)
+	checkImageFits("1360x860 docked 150%", true)
+
+	// 3. Tighter 1280x860 window at 120% scale (comments closed so sheet is directly visible).
+	p.feed.commentsOpen = false
+	env.tt.SetSize(1280, 860)
+	env.a.setPluginUIScalePct(p, 120)
+	checkImageFits("1280x860 120%", false)
+}
+

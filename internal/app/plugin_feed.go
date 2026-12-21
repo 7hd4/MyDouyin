@@ -1730,12 +1730,20 @@ func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix strin
 
 			// 2. RIGHT PANE: Full Reading Canvas (+ Minimal Sticky Bottom Bar when comments are not docked)
 			if showReader {
+				readerW := availW - 2
+				if showList && !isNarrow {
+					readerW -= listW + 1
+				}
+				if dockedComments && hasSel {
+					readerW -= cmW + 1
+				}
+				readerW = max(float32(160), readerW)
 				ui.Column(c.Key(prefix + "-right")).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Background(feedBackdropColor()).Children(func() {
 					if !hasSel {
 						a.pluginFeedReaderPlaceholder(c, p, prefix+":empty", src)
 						return
 					}
-					a.pluginFeedReaderPane(c, p, prefix+":rd", src, selCard, readCard, qState, ansIdx, ansTotal, dockedComments)
+					a.pluginFeedReaderPane(c, p, prefix+":rd", src, selCard, readCard, qState, ansIdx, ansTotal, dockedComments, readerW)
 				})
 			}
 
@@ -2053,6 +2061,7 @@ func (a *app) pluginFeedReaderPane(
 	qState *pluginFeedQState,
 	ansIdx, ansTotal int,
 	dockedComments bool,
+	readerW float32,
 ) {
 	s := p.uiScale()
 	availW := a.pluginFeedAvailW(c)
@@ -2164,14 +2173,20 @@ func (a *app) pluginFeedReaderPane(
 
 	// 2. Scrollable Reading Sheet
 	padX := onOff(isNarrow, float32(12), float32(26))
+	sheetPadY := onOff(isNarrow, tlPx(18, s), tlPx(26, s))
+	sheetPadX := onOff(isNarrow, tlPx(16, s), tlPx(30, s))
 	ui.Scroll(c.Key(key+":scroll")).Grow(1).FillWidth().MinHeight(0).
 		Padding(onOff(isNarrow, float32(12), float32(20)), padX+barGutter, 28, padX).
 		TrackScroll(&p.feed.readerScroll).Children(func() {
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-			sheetW := min(tlPx(pluginFeedSheetMaxW, s), max(float32(300), availW-padX*2-barGutter))
-			ui.Column(c.Key(key+":sheet:"+readCard.ID)).FillWidth().MaxWidth(tlPx(pluginFeedSheetMaxW, s)).
-				Padding(onOff(isNarrow, tlPx(18, s), tlPx(26, s)), onOff(isNarrow, tlPx(16, s), tlPx(30, s))).
-				Gap(tlPx(14, s)).Radius(12).Background(pal.raised).Border(1, pal.hairline).Children(func() {
+			sheetW := min(tlPx(pluginFeedSheetMaxW, s), max(float32(120), readerW-padX*2-barGutter))
+			sheet := ui.Column(c.Key(key+":sheet:"+readCard.ID)).FillWidth().MaxWidth(tlPx(pluginFeedSheetMaxW, s)).
+				Padding(sheetPadY, sheetPadX).Gap(tlPx(14, s)).Radius(12).Background(pal.raised).Border(1, pal.hairline)
+			if bw := sheet.Bounds().W; bw > 0 {
+				sheetW = min(sheetW, bw)
+			}
+			contentW := max(float32(80), sheetW-sheetPadX*2-2)
+			sheet.Children(func() {
 				// Topic pills (when question detail is available)
 				if qState != nil && qState.detail != nil && len(qState.detail.Card.Genres) > 0 {
 					ui.Row(c).Gap(6).Wrap().Children(func() {
@@ -2219,7 +2234,7 @@ func (a *app) pluginFeedReaderPane(
 				}
 
 				// Question stats & expandable background description
-				a.pluginFeedReaderQuestionMeta(c, p, key+":qmeta", selCard, qState, drillQID, src)
+				a.pluginFeedReaderQuestionMeta(c, p, key+":qmeta", selCard, qState, drillQID, src, contentW)
 
 				ui.Box(c).Height(1).FillWidth().Background(pal.hairline)
 
@@ -2249,10 +2264,9 @@ func (a *app) pluginFeedReaderPane(
 				}
 
 				// Body by Content Kind
-				contentW := max(float32(260), sheetW-tlPx(60, s))
 				switch {
 				case isVideo:
-					a.pluginFeedVideoBody(c, p, key+":vid", readCard)
+					a.pluginFeedVideoBody(c, p, key+":vid", readCard, contentW)
 				case isGallery:
 					a.pluginFeedGalleryBody(c, p, key+":gal", readCard, contentW)
 				case isList:
@@ -2299,7 +2313,7 @@ func (a *app) pluginFeedReaderPane(
 	}
 }
 
-func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key string, selCard plugin.CatalogCard, qState *pluginFeedQState, drillQID string, src feedWorkspaceSource) {
+func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key string, selCard plugin.CatalogCard, qState *pluginFeedQState, drillQID string, src feedWorkspaceSource, contentW float32) {
 	var followers, visits, qDesc string
 	var totalAns int
 	var qImages []plugin.GalleryImage
@@ -2389,8 +2403,9 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 				rawText(c, qDesc).FontSize(13.5).LineHeight(1.65).TextColor(pal.text).Selectable()
 			}
 			if len(qImgURLs) > 0 {
-				thumbW := onOff(len(qImgURLs) == 1, tlPx(240, s), tlPx(136, s))
-				thumbH := onOff(len(qImgURLs) == 1, tlPx(160, s), tlPx(98, s))
+				descInnerW := max(float32(80), contentW-26)
+				thumbW := min(descInnerW, onOff(len(qImgURLs) == 1, tlPx(240, s), tlPx(136, s)))
+				thumbH := onOff(len(qImgURLs) == 1, thumbW*2/3, thumbW*98/136)
 				ui.Row(c.Key(key + ":desc-imgs")).Gap(8).Wrap().Children(func() {
 					for idx, u := range qImgURLs {
 						imgIdx, imgURL := idx, u
@@ -2419,9 +2434,10 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 	}
 }
 
-func (a *app) pluginFeedVideoBody(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard) {
+func (a *app) pluginFeedVideoBody(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, contentW float32) {
 	s := p.uiScale()
-	stage := ui.ButtonBase(c.Key(key + ":stage")).FillWidth().Height(tlPx(330, s)).Radius(10).Clip().
+	stageH := min(tlPx(330, s), max(tlPx(160, s), contentW*9/16))
+	stage := ui.ButtonBase(c.Key(key + ":stage")).FillWidth().Height(stageH).Radius(10).Clip().
 		Background(ui.Hex("#0D1017")).FocusRing(false).Label(tl("播放视频"))
 	stage.Children(func() {
 		if card.PosterURL != "" && p.img != nil {
@@ -2478,11 +2494,11 @@ func (a *app) pluginFeedGalleryBody(c *ui.Context, p *pluginApp, key string, car
 	}
 
 	if len(urls) == 1 {
-		imgW := min(max(float32(240), contentW), tlPx(540, s))
-		imgH := tlPx(320, s)
+		imgW := min(max(float32(80), contentW), tlPx(540, s))
+		imgH := min(tlPx(320, s), max(tlPx(120, s), imgW*0.62))
 		if validImgs[0].Width > 0 && validImgs[0].Height > 0 {
 			ratio := float32(validImgs[0].Height) / float32(validImgs[0].Width)
-			imgH = min(tlPx(460, s), max(tlPx(160, s), imgW*ratio))
+			imgH = min(tlPx(460, s), max(tlPx(120, s), imgW*ratio))
 		}
 		imgBtn := ui.ButtonBase(c.Key(key + ":img:0")).Width(imgW).Height(imgH).Radius(10).Clip().
 			Background(pal.well).Cursor(ui.CursorPointer).FocusRing(false).Label(tl("查看图片"))
@@ -2506,8 +2522,8 @@ func (a *app) pluginFeedGalleryBody(c *ui.Context, p *pluginApp, key string, car
 			cols = 2
 		}
 		const gap = float32(6)
-		gridW := min(max(float32(240), contentW), tlPx(540, s))
-		cellW := max(float32(84), (gridW-gap*float32(cols-1))/float32(cols))
+		gridW := min(max(float32(80), contentW), tlPx(540, s))
+		cellW := max(float32(48), (gridW-gap*float32(cols-1))/float32(cols))
 		cellH := onOff(cols == 2, cellW*0.78, cellW)
 		edge := onOff(cols == 2, 960, coverEdge)
 		ui.Column(c.Key(key + ":grid")).Gap(gap).Children(func() {
@@ -2618,7 +2634,7 @@ func (a *app) pluginFeedChapterContent(c *ui.Context, p *pluginApp, key string, 
 			break
 		}
 	}
-	maxImgW := max(260, contentW)
+	maxImgW := max(float32(80), contentW)
 	// One selection over all paragraphs so dragging selects across paragraphs.
 	ui.Column(c.Key(key + ":body")).FillWidth().Gap(tlPx(10, s)).Selectable().Children(func() {
 		for i, para := range ch.Paragraphs {
@@ -2628,7 +2644,7 @@ func (a *app) pluginFeedChapterContent(c *ui.Context, p *pluginApp, key string, 
 				imgW := min(maxImgW, tlPx(580, s))
 				imgH := imgW * 0.56
 				if im.Ratio > 0 {
-					imgH = min(tlPx(500, s), max(tlPx(120, s), imgW*float32(im.Ratio)))
+					imgH = min(tlPx(500, s), max(tlPx(100, s), imgW*float32(im.Ratio)))
 				}
 				lbl := feedImageButtonLabel(picIdx, len(imgURLs))
 				imgBtn := ui.ButtonBase(c.Key(fmt.Sprintf("%s:img:%d", key, i))).Width(imgW).Height(imgH).
