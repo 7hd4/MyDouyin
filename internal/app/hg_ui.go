@@ -734,15 +734,55 @@ type hgTrackCache struct {
 }
 
 // hgWatchedSummary counts finished dramas/seasons and their total episodes
-// from the already-filtered 已看完 slice so the header matches the 已看完 pill (#1238).
+// from the already-filtered 已看完 slice so the header matches the 已看完 pill (#1238),
+// deduplicating by SeriesID so the same season is never counted twice (#1277).
 func hgWatchedSummary(done []hgTrackEntry) (dramas, episodes int) {
-	dramas = len(done)
+	seen := make(map[string]struct{}, len(done))
 	for _, e := range done {
+		if e.SeriesID != "" {
+			if _, dup := seen[e.SeriesID]; dup {
+				continue
+			}
+			seen[e.SeriesID] = struct{}{}
+		}
+		dramas++
 		if n := max(e.EpisodeCount, e.EpisodeIndex); n > 0 {
 			episodes += n
 		}
 	}
 	return dramas, episodes
+}
+
+// hgEnrichRecentEntries fills missing metadata (EpisodeCount when 0, AlbumID,
+// Title, CoverURL, ContentType, and update drama info) on 最近观看 rows from
+// 我的追剧, update snapshots, and detail cache so a drama whose cloud history
+// row omitted episode_cnt or album_id evaluates hgSeriesDone and multi-season
+// grouping consistently with 我的追剧 (#1277).
+func hgEnrichRecentEntries(seen, allFavs []hgTrackEntry, updates map[string]hgTrackSnapshot, details map[string]*hgDetailCacheEntry) {
+	favByID := make(map[string]hgTrackEntry, len(allFavs))
+	for _, f := range allFavs {
+		if f.SeriesID != "" {
+			favByID[f.SeriesID] = f
+		}
+	}
+	for i := range seen {
+		e := &seen[i]
+		if fav, ok := favByID[e.SeriesID]; ok {
+			e.fill(fav.series())
+		}
+		if s, ok := updates[e.SeriesID]; ok {
+			e.drama = s.Drama
+			if e.EpisodeCount == 0 && s.LatestEpisodes > 0 {
+				e.EpisodeCount = s.LatestEpisodes
+			}
+		}
+		if d := details[e.SeriesID]; d != nil {
+			e.fill(d.series)
+			if e.EpisodeCount == 0 && len(d.episodes) > 0 {
+				e.EpisodeCount = len(d.episodes)
+			}
+		}
+	}
 }
 
 func hgWatchedSummaryText(done []hgTrackEntry) string {
@@ -806,9 +846,7 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		cache.favs, cache.favGroups = hgSplitTrack(hgFilterFavoritesBySource(allFavs, h.trackSourceFilter))
 		cache.favGroups[0] = hgOrderTrackUnwatchedFirst(cache.favGroups[0])
 		seen := hgMergedHistory(h)
-		for i, e := range seen {
-			seen[i].drama = h.updates.byID[e.SeriesID].Drama
-		}
+		hgEnrichRecentEntries(seen, allFavs, h.updates.byID, h.detailCache)
 		recent, recentGroups := hgSplitTrack(seen)
 		copy(cache.recent[:], recent[:])
 		copy(cache.recentGroups[:], recentGroups[:])
