@@ -221,7 +221,7 @@ final class Wave1PlayerLiveHongguoTests: XCTestCase {
 
         let result = try await repo.feed(mode: .hongguo, channelId: "track", cursor: "", filter: [:])
         let captured = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/modes/hongguo/feed").first)
-        let query = captured.request.url?.query() ?? ""
+        let query = captured.request.url?.query ?? ""
         XCTAssertTrue(query.contains("fold%3D1") || query.contains("fold=1"), "track feed must request fold=1: \(query)")
         XCTAssertEqual(result.snapshot.gridItems.count, 3)
 

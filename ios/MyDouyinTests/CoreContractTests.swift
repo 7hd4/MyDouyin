@@ -216,7 +216,7 @@ final class CoreContractTests: XCTestCase {
         _ = try await client.feed(mode: "bili", channel: "hot 榜", cursor: "a+b", filter: ["type": "电影", "year": "2024&up", "empty": ""])
         let request = try XCTUnwrap(MockURLProtocol.last)
         XCTAssertEqual(request.request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
-        XCTAssertEqual(request.request.url?.path(), "/api/v1/modes/bili/feed")
+        XCTAssertEqual(request.request.url?.path, "/api/v1/modes/bili/feed")
         let query = try queryItems(request.request.url)
         XCTAssertEqual(query["channel"], "hot 榜")
         XCTAssertEqual(query["cursor"], "a+b", "a literal + must not read as a space on the Go side")
@@ -233,7 +233,7 @@ final class CoreContractTests: XCTestCase {
         card.extra = ["siteKey": .string("csp_x"), "flag": .int(1)]
         _ = try await client.detail(card: card)
         var query = try queryItems(MockURLProtocol.last?.request.url)
-        XCTAssertEqual(MockURLProtocol.last?.request.url?.path(), "/api/v1/modes/bili/detail")
+        XCTAssertEqual(MockURLProtocol.last?.request.url?.path, "/api/v1/modes/bili/detail")
         XCTAssertEqual(query["id"], "BV1xx411c7mD")
         XCTAssertEqual(query["siteKey"], "csp_x")
         XCTAssertEqual(query["extra"], #"{"flag":1,"siteKey":"csp_x"}"#)
@@ -253,7 +253,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(session.sessionId, "sess-1")
         let captured = try XCTUnwrap(MockURLProtocol.last)
         XCTAssertEqual(captured.request.httpMethod, "POST")
-        XCTAssertEqual(captured.request.url?.path(), "/api/v1/play")
+        XCTAssertEqual(captured.request.url?.path, "/api/v1/play")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: captured.body) as? [String: Any])
         XCTAssertEqual(body["source"] as? String, "live")
         XCTAssertEqual(body["quality"] as? String, "原画")
@@ -283,7 +283,7 @@ final class CoreContractTests: XCTestCase {
             XCTAssertTrue(updated.collected)
             let captured = try XCTUnwrap(MockURLProtocol.last)
             XCTAssertEqual(captured.request.httpMethod, "POST")
-            XCTAssertEqual(captured.request.url?.path(), "/api/v1/play/interact")
+            XCTAssertEqual(captured.request.url?.path, "/api/v1/play/interact")
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: captured.body) as? [String: Any])
             XCTAssertEqual(body["action"] as? String, action.rawValue)
             XCTAssertEqual(body["on"] as? Bool, expected[action], "\(action)")
@@ -376,9 +376,9 @@ final class CoreContractTests: XCTestCase {
     func testImageAndTokenizedURLs() throws {
         let client = try makeClient()
         let image = try XCTUnwrap(client.imageURL(for: "https://p3.douyinpic.com/a.heic?x=1&y=2", source: "hongguo"))
-        XCTAssertEqual(image.host(), "127.0.0.1")
+        XCTAssertEqual(image.host, "127.0.0.1")
         XCTAssertEqual(image.port, 43210)
-        XCTAssertEqual(image.path(), "/api/v1/image")
+        XCTAssertEqual(image.path, "/api/v1/image")
         let query = try queryItems(image)
         XCTAssertEqual(query["url"], "https://p3.douyinpic.com/a.heic?x=1&y=2")
         XCTAssertEqual(query["source"], "hongguo")
@@ -760,7 +760,7 @@ final class CoreContractTests: XCTestCase {
 
         _ = try await repo.commentReplies(for: ytCard, parentId: "yt-c1", cursor: "")
         let ytReplyURL = try XCTUnwrap(MockURLProtocol.last?.request.url)
-        XCTAssertEqual(ytReplyURL.path(), "/api/v1/modes/youtube/comments")
+        XCTAssertEqual(ytReplyURL.path, "/api/v1/modes/youtube/comments")
         let ytReplyQ = try queryItems(ytReplyURL)
         XCTAssertEqual(ytReplyQ["replyId"], "yt-c1")
 
@@ -907,7 +907,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         var captured: [Captured] = []
     }
 
-    private static let state = OSAllocatedUnfairLock(initialState: State())
+    private static let state = UnfairLock(initialState: State())
 
     static func respond(_ status: Int, _ body: Data) {
         state.withLock {
@@ -927,7 +927,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     static func captured(path: String) -> [Captured] {
-        state.withLock { $0.captured.filter { $0.request.url?.path() == path } }
+        state.withLock { $0.captured.filter { $0.request.url?.path == path } }
     }
 
     static var last: Captured? {
@@ -943,7 +943,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let body = request.httpBody ?? Self.read(request.httpBodyStream)
-        let path = request.url?.path() ?? ""
+        let path = request.url?.path ?? ""
         let (status, data, delay) = Self.state.withLock { state -> (Int, Data, TimeInterval) in
             state.captured.append(Captured(request: request, body: body))
             let (status, data) = state.routes[path] ?? (state.status, state.body)

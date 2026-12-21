@@ -223,7 +223,7 @@ final class ModeDeckSheetController: UIViewController {
             widthDimension: .fractionalWidth(1.0),
             heightDimension: .estimated(152)
         )
-        let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+        let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
         group.interItemSpacing = .fixed(Theme.Space.md)
 
         let section = NSCollectionLayoutSection(group: group)
@@ -249,7 +249,7 @@ final class ModeDeckSheetController: UIViewController {
             widthDimension: .fractionalWidth(1.0),
             heightDimension: .absolute(80)
         )
-        let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+        let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
         group.interItemSpacing = .fixed(6)
 
         let section = NSCollectionLayoutSection(group: group)
@@ -556,8 +556,8 @@ private final class ModeGroupCardCell: UICollectionViewCell {
             taglineLabel.bottomAnchor.constraint(lessThanOrEqualTo: cardContainer.bottomAnchor, constant: -10),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ModeGroupCardCell, _) in
-            self.updateChrome()
+        observeUserInterfaceStyleChange { cell in
+            cell.updateChrome()
         }
     }
 
@@ -710,8 +710,8 @@ private final class PluginSectionBackgroundView: UICollectionReusableView {
             containerView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         updateColors()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: PluginSectionBackgroundView, _) in
-            self.updateColors()
+        observeUserInterfaceStyleChange { view in
+            view.updateColors()
         }
     }
 
@@ -850,8 +850,8 @@ private final class PluginTileCell: UICollectionViewCell {
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: tileContainer.bottomAnchor, constant: -6),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: PluginTileCell, _) in
-            self.updateChrome()
+        observeUserInterfaceStyleChange { cell in
+            cell.updateChrome()
         }
     }
 

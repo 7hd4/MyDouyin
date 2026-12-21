@@ -988,8 +988,8 @@ final class SettingsModeIconView: UIView {
             imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SettingsModeIconView, _) in
-            self.updateBorder()
+        observeUserInterfaceStyleChange { view in
+            view.updateBorder()
         }
         updateBorder()
     }
@@ -1115,8 +1115,8 @@ private final class SettingsCompanionSummaryCell: UITableViewCell {
             statusPill.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SettingsCompanionSummaryCell, _) in
-            self.updateBorder()
+        observeUserInterfaceStyleChange { cell in
+            cell.updateBorder()
         }
         updateBorder()
     }
@@ -1180,7 +1180,16 @@ private final class SettingsAppearanceCell: UITableViewCell {
         var config = UIButton.Configuration.plain()
         config.baseForegroundColor = Theme.textSecondary
         config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 0)
-        config.indicator = .popup
+        if #available(iOS 16.0, *) {
+            config.indicator = .popup
+        } else {
+            config.image = UIImage(
+                systemName: "chevron.up.chevron.down",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            )
+            config.imagePlacement = .trailing
+            config.imagePadding = 4
+        }
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = UIFont.systemFont(ofSize: 14, weight: .regular)

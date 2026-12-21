@@ -401,7 +401,9 @@ final class PortraitPlayerCollapseTests: XCTestCase {
             router: AppRouter(store: store),
             initialTab: initialTab
         )
-        vc.traitOverrides.userInterfaceIdiom = .phone
+        if #available(iOS 17.0, *) {
+            vc.traitOverrides.userInterfaceIdiom = .phone
+        }
         let window = UIWindow(frame: CGRect(origin: .zero, size: phonePortraitSize))
         window.rootViewController = vc
         window.makeKeyAndVisible()

@@ -271,8 +271,8 @@ final class CommentRowView: UIView, UIGestureRecognizerDelegate {
         self.compact = compact
         super.init(frame: .zero)
         build(avatarSize: avatarSize, canReply: canReply)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CommentRowView, _) in
-            self.refreshDynamicAppearance()
+        observeUserInterfaceStyleChange { view in
+            view.refreshDynamicAppearance()
         }
     }
 

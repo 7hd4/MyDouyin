@@ -264,7 +264,7 @@ final class AppStore {
     private static func loopbackProbeRequest(for endpoint: CoreEndpoint) -> URLRequest? {
         let mediaRaw = endpoint.mediaBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !mediaRaw.isEmpty, let mediaBase = URL(string: mediaRaw), mediaBase.host != nil {
-            var request = URLRequest(url: mediaBase.appending(path: "_health"))
+            var request = URLRequest(url: mediaBase.appendingPathComponent("_health"))
             request.httpMethod = "GET"
             request.timeoutInterval = 0.6
             request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -272,7 +272,7 @@ final class AppStore {
         }
         let apiRaw = endpoint.apiBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !apiRaw.isEmpty, let apiBase = URL(string: apiRaw), apiBase.host != nil {
-            var request = URLRequest(url: apiBase.appending(path: "api/v1/health"))
+            var request = URLRequest(url: apiBase.appendingPathComponent("api/v1/health"))
             request.httpMethod = "GET"
             request.timeoutInterval = 0.6
             request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -673,7 +673,7 @@ final class AppStore {
               CoreMediaRepository.coreSettings(from: settings, base: base) != base else { return }
         pendingCoreSave?.cancel()
         pendingCoreSave = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
+            try? await Task.sleepCompat(milliseconds: 600)
             guard !Task.isCancelled, let self else { return }
             self.pendingCoreSave = nil
             do {
@@ -997,7 +997,7 @@ final class AppStore {
 
     private static func defaultFeedCacheDirectory() -> URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appending(path: "feed-snapshots-v1", directoryHint: .isDirectory)
+            .appendingPathComponent("feed-snapshots-v1", isDirectory: true)
     }
 
     private static func feedSnapshotKey(mode: ModeID, channelId: String) -> String {
@@ -1018,7 +1018,7 @@ final class AppStore {
             return rehydrateFeedSnapshot(memory)
         }
         guard let dir = feedCacheDirectory else { return nil }
-        let fileURL = dir.appending(path: "\(key).json")
+        let fileURL = dir.appendingPathComponent("\(key).json", isDirectory: false)
         guard let data = try? Data(contentsOf: fileURL),
               let record = try? JSONDecoder().decode(CachedFeedSnapshotRecord.self, from: data) else {
             return nil
@@ -1041,7 +1041,7 @@ final class AppStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
         guard let data = try? encoder.encode(record) else { return }
-        let fileURL = dir.appending(path: "\(key).json")
+        let fileURL = dir.appendingPathComponent("\(key).json", isDirectory: false)
         Task.detached(priority: .utility) {
             let fm = FileManager.default
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)

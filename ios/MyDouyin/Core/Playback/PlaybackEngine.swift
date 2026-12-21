@@ -834,7 +834,7 @@ final class PlaybackEngine: NSObject {
         let startPosition = currentSeconds
         let token = generation
         stallWatchTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleepCompat(seconds: 4)
             guard let self, !Task.isCancelled, token == self.generation else { return }
             guard self.state.isPlaying,
                   !self.isRecoveringNow,

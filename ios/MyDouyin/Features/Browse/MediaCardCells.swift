@@ -209,8 +209,8 @@ final class HeroSpotlightCell: UICollectionViewCell {
             ctaStack.centerYAnchor.constraint(equalTo: ctaContainer.contentView.centerYAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: HeroSpotlightCell, _) in
-            self.cardFrame.applyCardChrome(cornerRadius: 18)
+        observeUserInterfaceStyleChange { cell in
+            cell.cardFrame.applyCardChrome(cornerRadius: 18)
         }
         cardFrame.applyCardChrome(cornerRadius: 18)
     }
@@ -1162,8 +1162,8 @@ final class BookListRowCell: UICollectionViewCell {
             progressLabel.bottomAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: -1),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: BookListRowCell, _) in
-            self.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
+        observeUserInterfaceStyleChange { cell in
+            cell.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
         }
         cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
     }
@@ -1331,8 +1331,8 @@ final class AudioRowCell: UICollectionViewCell {
             playIcon.centerYAnchor.constraint(equalTo: playCircle.centerYAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: AudioRowCell, _) in
-            self.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
+        observeUserInterfaceStyleChange { cell in
+            cell.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
         }
         cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
     }
@@ -1483,8 +1483,8 @@ final class HongguoCompactRowCell: UICollectionViewCell {
             chevronView.centerYAnchor.constraint(equalTo: cardContainer.centerYAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: HongguoCompactRowCell, _) in
-            self.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
+        observeUserInterfaceStyleChange { cell in
+            cell.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
         }
         cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
     }
@@ -1833,8 +1833,8 @@ final class CinematicHeroCell: UICollectionViewCell {
             playButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -24),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CinematicHeroCell, _) in
-            self.updateTraitDependentColors()
+        observeUserInterfaceStyleChange { cell in
+            cell.updateTraitDependentColors()
         }
         updateTraitDependentColors()
     }
@@ -2179,8 +2179,8 @@ final class RankedPosterCardCell: UICollectionViewCell {
             metaLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: RankedPosterCardCell, _) in
-            self.applyRankTypography()
+        observeUserInterfaceStyleChange { cell in
+            cell.applyRankTypography()
         }
     }
 
@@ -2958,7 +2958,7 @@ struct XTimelinePostModel: Equatable, Sendable {
                 self.linkCard = XTimelineLinkCard(
                     kind: lc["kind"]?.stringValue ?? "link",
                     url: URL(string: urlStr),
-                    domain: domain.isEmpty ? (URL(string: urlStr)?.host() ?? "") : domain,
+                    domain: domain.isEmpty ? (URL(string: urlStr)?.host ?? "") : domain,
                     title: title,
                     description: desc,
                     thumbURL: URL(string: thumbStr),
@@ -3145,8 +3145,8 @@ final class XTimelineMediaGridView: UIView {
             heightConstraint,
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: XTimelineMediaGridView, _) in
-            self.layer.borderColor = XTimelinePalette.cardBorder.resolvedColor(with: self.traitCollection).cgColor
+        observeUserInterfaceStyleChange { view in
+            view.layer.borderColor = XTimelinePalette.cardBorder.resolvedColor(with: view.traitCollection).cgColor
         }
     }
 
@@ -3435,8 +3435,8 @@ final class XTimelineLinkCardView: UIView {
             domainLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: XTimelineLinkCardView, _) in
-            self.cardControl.layer.borderColor = XTimelinePalette.cardBorder.resolvedColor(with: self.traitCollection).cgColor
+        observeUserInterfaceStyleChange { view in
+            view.cardControl.layer.borderColor = XTimelinePalette.cardBorder.resolvedColor(with: view.traitCollection).cgColor
         }
     }
 
@@ -3579,8 +3579,8 @@ final class XTimelineQuotedCardView: UIControl {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: XTimelineQuotedCardView, _) in
-            self.layer.borderColor = XTimelinePalette.cardBorder.resolvedColor(with: self.traitCollection).cgColor
+        observeUserInterfaceStyleChange { view in
+            view.layer.borderColor = XTimelinePalette.cardBorder.resolvedColor(with: view.traitCollection).cgColor
         }
     }
 

@@ -441,8 +441,8 @@ final class MediaDetailViewController: UIViewController {
         refreshMoreMenu()
         loadDetail()
 
-        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: MediaDetailViewController, _) in
-            self.updateHeroStageHeightForTraits()
+        observeHorizontalSizeClassChange { vc in
+            vc.updateHeroStageHeightForTraits()
         }
 
         NotificationCenter.default.addObserver(

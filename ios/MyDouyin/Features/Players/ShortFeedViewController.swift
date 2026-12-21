@@ -431,7 +431,7 @@ final class ShortFeedViewController: UIViewController {
     private func schedulePullRefreshSafetyTimeout() {
         pullRefreshTimeoutTask?.cancel()
         pullRefreshTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
+            try? await Task.sleepCompat(seconds: 8)
             guard !Task.isCancelled, let self, self.isPullRefreshing else { return }
             self.endPullToRefresh()
         }
@@ -1958,11 +1958,7 @@ final class ShortFeedViewController: UIViewController {
             onSelectSeasonEpisode: onPick
         )
         if let sheet = sheetVC.sheetPresentationController {
-            let dramaDetent = UISheetPresentationController.Detent.custom(identifier: .init("dramaEpisodeSheet")) { context in
-                context.maximumDetentValue * 0.68
-            }
-            sheet.detents = [dramaDetent]
-            sheet.selectedDetentIdentifier = dramaDetent.identifier
+            sheet.applyCompatCustomDetent(identifier: "dramaEpisodeSheet", fraction: 0.68)
             sheet.prefersGrabberVisible = false
             sheet.preferredCornerRadius = 16
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
@@ -4496,7 +4492,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         guard !isLiveRoomMode else {
             // In live rooms, only track double-tap burst window (never pause live stream on single tap).
             pendingSingleTapTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(280))
+                try? await Task.sleepCompat(milliseconds: 280)
                 guard !Task.isCancelled, let self else { return }
                 self.pendingSingleTapTask = nil
             }
@@ -4504,7 +4500,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         }
 
         pendingSingleTapTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(280))
+            try? await Task.sleepCompat(milliseconds: 280)
             guard !Task.isCancelled, let self else { return }
             self.pendingSingleTapTask = nil
             if self.isDramaMode {
@@ -5278,13 +5274,13 @@ final class DramaEpisodeSheetController: UIViewController {
         updateSortButtonTitle()
         loadRemoteSeasonsIfNeeded()
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: DramaEpisodeSheetController, _) in
-            self.dividerView.backgroundColor = Theme.hairline
-            self.closeButton.backgroundColor = Theme.surfaceElevated
-            self.updateSortButtonTitle()
-            self.seasonCollectionView.reloadData()
-            self.rangeCollectionView.reloadData()
-            self.gridCollectionView.reloadData()
+        observeUserInterfaceStyleChange { vc in
+            vc.dividerView.backgroundColor = Theme.hairline
+            vc.closeButton.backgroundColor = Theme.surfaceElevated
+            vc.updateSortButtonTitle()
+            vc.seasonCollectionView.reloadData()
+            vc.rangeCollectionView.reloadData()
+            vc.gridCollectionView.reloadData()
         }
     }
 
@@ -5497,7 +5493,7 @@ final class DramaEpisodeSheetController: UIViewController {
             widthDimension: .fractionalWidth(1.0),
             heightDimension: .absolute(44)
         )
-        let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: 5)
+        let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: 5)
         group.interItemSpacing = .fixed(8)
 
         let section = NSCollectionLayoutSection(group: group)

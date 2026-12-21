@@ -111,8 +111,8 @@ final class SearchViewController: UIViewController {
         rebuildSections()
         loadHot(for: [target.mode ?? store.activeMode])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SearchViewController, _) in
-            self.updateSearchPillChrome(focused: self.searchTextField.isFirstResponder)
+        observeUserInterfaceStyleChange { vc in
+            vc.updateSearchPillChrome(focused: vc.searchTextField.isFirstResponder)
         }
 
         NotificationCenter.default.addObserver(
@@ -459,7 +459,7 @@ final class SearchViewController: UIViewController {
                 let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(122))
                 let item = NSCollectionLayoutItem(layoutSize: itemSize)
                 let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(122))
-                let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+                let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
                 group.interItemSpacing = .fixed(Theme.Space.md)
 
                 let layoutSection = NSCollectionLayoutSection(group: group)
@@ -474,7 +474,7 @@ final class SearchViewController: UIViewController {
                 let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(90))
                 let item = NSCollectionLayoutItem(layoutSize: itemSize)
                 let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(90))
-                let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+                let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
                 group.interItemSpacing = .fixed(Theme.Space.md)
 
                 let layoutSection = NSCollectionLayoutSection(group: group)
@@ -529,7 +529,7 @@ final class SearchViewController: UIViewController {
             let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(estHeight))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(estHeight))
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(Theme.Space.md)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
@@ -663,7 +663,7 @@ final class SearchViewController: UIViewController {
         guard !query.isEmpty, !store.usesMockData, !usesAISearch else { return }
         let mode = target.mode ?? store.activeMode
         suggestTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleepCompat(milliseconds: 250)
             guard !Task.isCancelled, let self,
                   let reply = try? await self.store.client().suggest(query: query, mode: mode),
                   !Task.isCancelled,

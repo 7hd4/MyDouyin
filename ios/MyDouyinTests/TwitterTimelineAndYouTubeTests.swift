@@ -111,7 +111,7 @@ final class TwitterTimelineAndYouTubeTests: XCTestCase {
         )
         let ytCard = repo.card(ytWire)
         XCTAssertNotNil(ytCard.authorAvatarURL)
-        XCTAssertEqual(ytCard.authorAvatarURL?.host(), "127.0.0.1")
+        XCTAssertEqual(ytCard.authorAvatarURL?.host, "127.0.0.1")
         XCTAssertTrue(ytCard.authorAvatarURL?.absoluteString.contains("token=test-token") == true)
 
         let twWire = CoreMediaCard(
@@ -141,10 +141,10 @@ final class TwitterTimelineAndYouTubeTests: XCTestCase {
         let twCard = repo.card(twWire)
         let twModel = XTimelinePostModel(card: twCard)
         XCTAssertEqual(twModel.media.count, 2)
-        XCTAssertEqual(twModel.media[0].url.host(), "127.0.0.1")
-        XCTAssertEqual(twModel.linkCard?.thumbURL?.host(), "127.0.0.1")
-        XCTAssertEqual(twModel.quoted?.authorAvatarURL?.host(), "127.0.0.1")
-        XCTAssertEqual(twModel.quoted?.posterURL?.host(), "127.0.0.1")
+        XCTAssertEqual(twModel.media[0].url.host, "127.0.0.1")
+        XCTAssertEqual(twModel.linkCard?.thumbURL?.host, "127.0.0.1")
+        XCTAssertEqual(twModel.quoted?.authorAvatarURL?.host, "127.0.0.1")
+        XCTAssertEqual(twModel.quoted?.posterURL?.host, "127.0.0.1")
         XCTAssertEqual(twModel.viewCountText, "1万")
     }
 
@@ -406,7 +406,7 @@ final class TwitterTimelineAndYouTubeTests: XCTestCase {
         }
 
         // Wait briefly for host startup, then install our test plugin registry.
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleepCompat(milliseconds: 400)
 
         // 1. Light & Dark X Timeline via real BrowseViewController (verifies no hero, no resume bar, 2-tab switcher, timeline posts)
         for (style, filename) in [(UIUserInterfaceStyle.light, "x_timeline_light.png"), (UIUserInterfaceStyle.dark, "x_timeline_dark.png")] {
@@ -415,7 +415,7 @@ final class TwitterTimelineAndYouTubeTests: XCTestCase {
             let browseVC = BrowseViewController(store: store, router: router)
             let nav = UINavigationController(rootViewController: browseVC)
             let window = makeSceneWindow(root: nav, style: style)
-            try await Task.sleep(for: .milliseconds(700))
+            try await Task.sleepCompat(milliseconds: 700)
             window.layoutIfNeeded()
             let image = renderView(window)
             XCTAssertGreaterThan(image.size.width, 0)
@@ -441,7 +441,7 @@ final class TwitterTimelineAndYouTubeTests: XCTestCase {
         let detailVC = TweetDetailViewController(card: focal, detail: nil, store: store, router: router)
         let nav = UINavigationController(rootViewController: detailVC)
         let darkWindow = makeSceneWindow(root: nav, style: .dark)
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleepCompat(milliseconds: 600)
         darkWindow.layoutIfNeeded()
 
         let detailImage = renderView(darkWindow)
@@ -482,7 +482,7 @@ final class TwitterTimelineAndYouTubeTests: XCTestCase {
         let repliesVC = TweetDetailViewController(card: textOnlyCard, detail: textOnlyDetail, store: store, router: router)
         let repliesNav = UINavigationController(rootViewController: repliesVC)
         let repliesWindow = makeSceneWindow(root: repliesNav, style: .dark)
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleepCompat(milliseconds: 600)
         repliesWindow.layoutIfNeeded()
         let repliesImage = renderView(repliesWindow)
         XCTAssertGreaterThan(repliesImage.size.width, 0)
