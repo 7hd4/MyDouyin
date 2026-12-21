@@ -206,7 +206,9 @@ func pluginSubtitle(m plugin.Manifest) string {
 		return "懂片帝 · AI 找片 · 影视 · 短剧"
 	}
 	catalogLbl := "影视库"
-	if m.EffectiveGroup() == plugin.GroupReadListen || strings.TrimSpace(m.ID) == "radio" {
+	if m.HasCapability(plugin.CapReader) {
+		catalogLbl = "分类"
+	} else if m.EffectiveGroup() == plugin.GroupReadListen || strings.TrimSpace(m.ID) == "radio" {
 		catalogLbl = "电台库"
 	}
 	parts := []string{pluginDisplayLabel(m)}
@@ -390,6 +392,7 @@ const (
 	pluginRootCalendar
 	pluginRootAISearch
 	pluginRootWaterfall // a waterfall plugin's channels (plugin_waterfall.go)
+	pluginRootFeed      // a feed plugin's two-column Q&A timeline (plugin_feed.go)
 )
 
 func (r pluginRootKind) title() string {
@@ -414,6 +417,7 @@ const (
 	pluginPagePlayer
 	pluginPageGallery
 	pluginPageReader
+	pluginPageFeedQuestion
 )
 
 var defaultPluginKindOptions = []plugin.FilterOption{
@@ -542,7 +546,8 @@ type pluginPage struct {
 	search  *pluginCardList
 	player  *pluginPlayer
 	gallery *pluginGallery
-	user    *pluginUserPage // someone's page (plugin_people.go), its notes the search list
+	user    *pluginUserPage     // someone's page (plugin_people.go), its notes the search list
+	feedQ   *pluginFeedQuestion // an in-feed question detail page (plugin_feed.go)
 
 	// A reader page hosts MyFanqie's reader (plugin_reader.go).
 	readerOpening bool               // waiting for the book's resume position
@@ -584,7 +589,8 @@ type pluginApp struct {
 	root  pluginRootKind
 	stack []*pluginPage
 
-	wf pluginWaterfall
+	wf   pluginWaterfall
+	feed pluginFeed
 
 	homeSections  []plugin.FeedSection
 	homeSecIndex  map[string]int
@@ -649,9 +655,10 @@ type pluginApp struct {
 	logoutBusy  bool
 	authErr     string
 	qr          pluginQRLogin
-	// authByCookie: the sign-in dialog of a plugin that takes both shows
-	// 导入 Cookie in place of its QR code.
+	// authByCookie / authByWeb: the sign-in dialog of a plugin that takes
+	// cookies shows 导入 Cookie or 网页扫码 in place of its native QR code.
 	authByCookie bool
+	authByWeb    bool
 
 	heroQuery string // the reader home's centered search field
 	heroBox   ui.Handle
@@ -745,6 +752,9 @@ func (p *pluginApp) availableRoots() []pluginRootKind {
 	}
 	if pluginIsWaterfall(p) {
 		return []pluginRootKind{pluginRootWaterfall}
+	}
+	if pluginIsFeed(p) {
+		return []pluginRootKind{pluginRootFeed}
 	}
 	var out []pluginRootKind
 	for _, entry := range []struct {
@@ -893,7 +903,7 @@ func (p *pluginApp) initImages(a *app) {
 		im.cacheDir = filepath.Join(a.cacheDir, "plugin-covers", p.id)
 	}
 	im.releasePixels = a.win != nil
-	if pluginIsWaterfall(p) {
+	if pluginIsWaterfall(p) || pluginIsFeed(p) {
 		im.keep, im.budget = pluginWaterfallPictureKeep, pluginWaterfallPictureBudget
 	}
 	p.img = im
@@ -977,6 +987,7 @@ func (a *app) pluginSuspend(id string) {
 	}
 	if p := a.plugins[id]; p != nil {
 		p.closeWebLogin()
+		p.stopQR()
 		p.authOpen = false
 		if p.ai.cancel != nil {
 			p.ai.cancel()
@@ -1036,7 +1047,7 @@ func (p *pluginApp) inputFocused(c *ui.Context) bool {
 	if p == nil {
 		return false
 	}
-	return c.Focused(p.searchBox) || c.Focused(p.ai.inputBox) || c.Focused(p.cookieBox)
+	return c.Focused(p.searchBox) || c.Focused(p.ai.inputBox) || c.Focused(p.cookieBox) || p.feed.commentInputFocused(c)
 }
 
 func (a *app) pluginModalOpen() bool {
@@ -1157,6 +1168,8 @@ func (a *app) pluginEnsureLoadedFor(p *pluginApp) {
 	switch p.root {
 	case pluginRootWaterfall:
 		a.pluginWaterfallEnsure(p)
+	case pluginRootFeed:
+		a.pluginFeedEnsure(p)
 	case pluginRootHome:
 		if p.hasCap(plugin.CapHome) && !p.homeLoaded && !p.homeLoading && p.homeErr == "" {
 			a.pluginLoadHomeFor(p, false)
@@ -1767,6 +1780,9 @@ func (a *app) pluginLogoutFor(p *pluginApp) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err := inst.Logout(ctx)
 		cancel()
+		if err == nil {
+			a.pluginClearWebQRAuthCookies(p)
+		}
 		a.post(func() {
 			if !a.pluginAlive(p) {
 				return
@@ -1780,6 +1796,9 @@ func (a *app) pluginLogoutFor(p *pluginApp) {
 			p.authOpen = false
 			a.toast = fmt.Sprintf("已退出 %s 会话", label)
 			a.pluginRefreshAuthFor(p)
+			if pluginIsFeed(p) {
+				a.pluginFeedOnAuthChanged(p)
+			}
 		})
 	}()
 }

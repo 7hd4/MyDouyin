@@ -1193,11 +1193,6 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 	if card.ID == "" && strings.TrimSpace(epToken) == "" {
 		return
 	}
-	if pluginReaderOf(p) != nil {
-		// Where to resume is the reader's record, not the watch history's episode.
-		a.pluginOpenReaderWork(p, card)
-		return
-	}
 	if top := p.top(); top != nil && top.kind == pluginPageGallery {
 		a.pluginPopFor(p)
 	}
@@ -1208,6 +1203,11 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 		pg := &pluginPage{kind: pluginPageGallery, gallery: &pluginGallery{card: card}}
 		p.push(pg)
 		a.pluginLoadGallery(p, pg)
+		return
+	}
+	if pluginReaderOf(p) != nil && !strings.EqualFold(strings.TrimSpace(card.ContentKind), "video") {
+		// Where to resume is the reader's record, not the watch history's episode.
+		a.pluginOpenReaderWork(p, card)
 		return
 	}
 

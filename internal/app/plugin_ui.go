@@ -206,15 +206,23 @@ func (a *app) pluginView(c *ui.Context) {
 			a.pluginReaderView(c, p, top) // full-canvas, as in MyFanqie
 			return
 		}
-		a.pluginDock(c, p, winH)
+		if !pluginIsFeed(p) {
+			a.pluginDock(c, p, winH)
+		}
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
 			a.pluginTopBar(c, p)
-			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft()).Children(func() {
+			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(onOff(pluginIsFeed(p), float32(0), a.pageLeft())).Children(func() {
 				if top := p.top(); top != nil {
 					switch top.kind {
 					case pluginPageSearch:
-						a.pluginSearchView(c, p, top)
+						if pluginIsFeed(p) {
+							a.pluginFeedSearchView(c, p, top)
+						} else {
+							a.pluginSearchView(c, p, top)
+						}
+					case pluginPageFeedQuestion:
+						a.pluginFeedQuestionView(c, p, top)
 					case pluginPagePlayer:
 						a.pluginPlayerView(c, p, top)
 					case pluginPageGallery:
@@ -225,6 +233,8 @@ func (a *app) pluginView(c *ui.Context) {
 				switch p.root {
 				case pluginRootWaterfall:
 					a.pluginWaterfallView(c, p)
+				case pluginRootFeed:
+					a.pluginFeedView(c, p)
 				case pluginRootCatalog:
 					a.pluginCatalogView(c, p)
 				case pluginRootShortDrama:
@@ -255,7 +265,7 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 		case pluginRootHome:
 			items = append(items, pluginDockItem{key: "home", icon: iconCompass, label: "推荐", root: pluginRootHome})
 		case pluginRootCatalog:
-			catLbl := onOff(isRadioPlugin(p), "电台库", "影视库")
+			catLbl := onOff(p.hasCap(plugin.CapReader), "分类", onOff(isRadioPlugin(p), "电台库", "影视库"))
 			items = append(items, pluginDockItem{key: "catalog", icon: iconGrid, label: catLbl, root: pluginRootCatalog})
 		case pluginRootShortDrama:
 			items = append(items, pluginDockItem{key: "short", icon: iconDrama, label: "短剧", root: pluginRootShortDrama})
@@ -301,6 +311,10 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 }
 
 func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
+	if pluginIsFeed(p) {
+		a.pluginFeedTopBar(c, p)
+		return
+	}
 	prefix := "pl-" + p.id
 	ui.Row(c.Key(prefix+"-topbar")).Height(topBarHeight).Padding(0, 8, 0, brandBarLeft()).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
 		a.topLeft(c, prefix+"-top-left", func() {
@@ -450,8 +464,8 @@ func (a *app) pluginDialogs(c *ui.Context) {
 		a.pluginWebDialog(c, p)
 		return
 	}
-	if p != nil && !p.authOpen && p.qr.cancel != nil {
-		a.pluginStopQR(p) // the QR dialog was dismissed
+	if p != nil && !p.authOpen && (p.qr.cancel != nil || p.qr.webCancel != nil || p.qr.webView != nil) {
+		a.pluginStopQR(p) // the QR / web-scan dialog was dismissed
 	}
 	if p == nil || !p.authOpen {
 		return
@@ -921,7 +935,7 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 // pluginReaderHome: a reader plugin (MyWXRead) on its home, where the
 // centered search field replaces the top bar's.
 func pluginReaderHome(p *pluginApp) bool {
-	return p != nil && p.hasCap(plugin.CapReader) && p.root == pluginRootHome && p.top() == nil
+	return p != nil && p.hasCap(plugin.CapReader) && !pluginIsFeed(p) && p.root == pluginRootHome && p.top() == nil
 }
 
 func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
@@ -1028,12 +1042,12 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 		a.pluginErrorBanner(c, prefix+":catalog", p.catalog.err, func() { a.pluginLoadCatalogFor(p, false) })
 
 		if p.catalog.loading && len(p.catalog.items) == 0 {
-			loadMsg := onOff(isRadioPlugin(p), "正在检索电台库…", "正在检索影视库…")
+			loadMsg := onOff(p.hasCap(plugin.CapReader), "正在加载分类内容…", onOff(isRadioPlugin(p), "正在检索电台库…", "正在检索影视库…"))
 			ui.Text(c, tl(loadMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}
 		if p.catalog.loaded && len(p.catalog.items) == 0 && p.catalog.err == "" {
-			emptyMsg := onOff(isRadioPlugin(p), "没有符合筛选条件的电台", "没有符合筛选条件的影视")
+			emptyMsg := onOff(p.hasCap(plugin.CapReader), "没有符合筛选条件的内容", onOff(isRadioPlugin(p), "没有符合筛选条件的电台", "没有符合筛选条件的影视"))
 			ui.Text(c, tl(emptyMsg)).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 			return
 		}

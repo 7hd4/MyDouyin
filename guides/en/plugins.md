@@ -33,6 +33,16 @@ Return `has_more` and `next_cursor` for pagination. To extend a section, reuse i
 
 ---
 
+## Zhihu (`MyZhihu`) plugin
+
+**Zhihu** (`知乎`, plugin ID `zhihu`, CLI aliases `zhihu` / `myzhihu` / `zh` / `zhuanlan`) brings Zhihu Q&A, Hot List, Zhuanlan articles, Pin photo galleries, and ZVideos into a single `moejs` plugin with automatic per-card routing across reader, gallery, and video player:
+
+- **Guest Hot List and full feeds**: Browse the live 50-item Hot List and summaries without signing in; sign in via Zhihu QR code or browser Cookie import (`z_c0` + `d_c0`) to unlock Recommend, Following, Columns, Pins, ZVideos, search suggestions, and favorites.
+- **Mixed-content native surfaces**: Questions open in the chapter reader with top answers as chapters and HD inline images; Zhuanlan articles open in the reader; photo Pins open in the gallery viewer; ZVideos and embedded `lens` videos resolve FHD/HD/SD/LD MP4 streams directly.
+- **Signing, comments, and interactions**: Pure-TS `x-zse-96` (`101_3_3.0`) request signing, `zsEncrypt` encrypted `comment_v5` posting, 64-bit integer safe JSON parsing for 19-digit snowflake IDs, likes/collects/follows, and author profiles.
+
+---
+
 ## CLI plugin management
 
 Manage plugins from the terminal using the desktop CLI:

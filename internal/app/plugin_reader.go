@@ -419,8 +419,13 @@ func (a *app) pluginOpenAuth(p *pluginApp) {
 	if pluginQRCapable(p) {
 		p.authOpen = true
 		p.authByCookie = false
+		p.authByWeb = false
 		if !p.authInfo.SignedIn {
-			a.pluginStartQR(p)
+			if pluginIsFeed(p) && a.pluginCanWebQR(p) {
+				a.pluginSetAuthMode(p, pluginAuthModeWeb)
+			} else {
+				a.pluginStartQR(p)
+			}
 		}
 		a.pluginRefreshAuthFor(p)
 		return

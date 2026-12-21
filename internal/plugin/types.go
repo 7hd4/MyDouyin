@@ -302,6 +302,9 @@ func (m Manifest) MatchOpen(text string) (itemID, rawURL, searchQuery string, ok
 // LayoutWaterfall is Manifest.Layout for a note-community site (MyXHS).
 const LayoutWaterfall = "waterfall"
 
+// LayoutFeed is Manifest.Layout for a two-column Q&A and article timeline site (MyZhihu).
+const LayoutFeed = "feed"
+
 // ContentKindGallery opens a photo post through detail, without episode or stream requests.
 const ContentKindGallery = "gallery"
 

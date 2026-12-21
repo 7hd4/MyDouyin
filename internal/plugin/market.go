@@ -120,6 +120,18 @@ func SeedMarketItems() []MarketItem {
 			}
 		}
 	}
+	var zhPNG []byte
+	var zhCaps []string
+	zhVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/zhihu"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			zhPNG = m.PNGBytes
+			zhCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				zhVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
 	return []MarketItem{
 		{
 			ID:            "dongpian",
@@ -210,6 +222,24 @@ func SeedMarketItems() []MarketItem {
 			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/weread-" + wxrVer + ".mdp",
 			Official:      true,
 			IconPNG:       wxrPNG,
+		},
+		{
+			ID:            "zhihu",
+			Name:          "MyZhihu",
+			Label:         "知乎",
+			LabelEn:       "Zhihu",
+			Version:       zhVer,
+			Author:        "MyDouyin Official",
+			Description:   "知乎问答、热榜、专栏长文、想法图集与知乎视频：免登录看全站热榜，支持多回答目录阅读、高清插图、视频播放、评论互动与扫码/Cookie 登录",
+			DescriptionEn: "Zhihu Q&A, Hot List, Zhuanlan articles, Pin photo galleries, and ZVideos: guest hot list, multi-answer chapter reader with HD images, MP4 playback, comments, interactions, and QR/Cookie sign-in",
+			Group:         GroupReadListen,
+			AccentColor:   "#1772F6",
+			Capabilities:  zhCaps,
+			Tags:          []string{"官方精选", "知乎", "热榜", "问答专栏", "知乎视频", "扫码登录"},
+			TagsEn:        []string{"Official", "Zhihu", "Hot List", "Q&A & Columns", "ZVideo", "QR Login"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/zhihu-" + zhVer + ".mdp",
+			Official:      true,
+			IconPNG:       zhPNG,
 		},
 	}
 }
