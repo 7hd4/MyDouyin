@@ -1827,39 +1827,52 @@ func TestZhihuThreeColumnHeaderFooterAlignment(t *testing.T) {
 			t.Fatalf("%s: header Y mismatch = (%v, %v, %v)", label, h1.Y, h2.Y, h3.Y)
 		}
 
-		f2 := mustAccess("阅读底栏").Bounds
-		f3 := mustAccess("评论底栏").Bounds
-		if f2.H != pluginFeedFooterH || f3.H != pluginFeedFooterH {
-			t.Fatalf("%s: footer heights = (%v, %v), want both %v", label, f2.H, f3.H, pluginFeedFooterH)
+		// In docked 3-column mode, Col 2 has no bottom action bar; actions live in Col 3's 评论底栏.
+		if _, hasReaderFooter := env.tt.Access("阅读底栏"); hasReaderFooter {
+			t.Fatalf("%s: 阅读底栏 must not render in docked 3-column mode", label)
 		}
-		if f2.Y != f3.Y {
-			t.Fatalf("%s: footer Y mismatch = (%v, %v)", label, f2.Y, f3.Y)
+		f3 := mustAccess("评论底栏").Bounds
+		if f3.H < pluginFeedFooterH {
+			t.Fatalf("%s: 评论底栏 height = %v, want >= %v", label, f3.H, pluginFeedFooterH)
+		}
+		if f3.X < h3.X-1 || f3.X+f3.W > h3.X+h3.W+1 {
+			t.Fatalf("%s: 评论底栏 bounds %+v outside Col 3 header %+v", label, f3, h3)
 		}
 	}
 
 	checkAlignment("100% scale default")
 
-	// Primary actions sit on the LEFT side of Col 2 bottom bar and vertically centered with Col 3's composer.
-	f2 := mustAccess("阅读底栏").Bounds
+	// Vote, collect, comment, and composer controls all live cleanly inside Col 3's 评论底栏.
+	f3 := mustAccess("评论底栏").Bounds
 	voteRect := mustAccess("赞同 128").Bounds
+	colRect := mustAccess("收藏").Bounds
+	inRect := mustAccess("评论输入框").Bounds
 	sendRect := mustAccess("发布").Bounds
-	if voteRect.X >= f2.X+f2.W/2 {
-		t.Fatalf("vote button expected on left half of bottom bar: vote=%+v bar=%+v", voteRect, f2)
+	for name, r := range map[string]ui.Rect{
+		"赞同 128": voteRect,
+		"收藏":     colRect,
+		"评论输入框":  inRect,
+		"发布":     sendRect,
+	} {
+		if r.X < f3.X || r.X+r.W > f3.X+f3.W+1 || r.Y < f3.Y || r.Y+r.H > f3.Y+f3.H+1 {
+			t.Fatalf("%s (%+v) outside 评论底栏 (%+v)", name, r, f3)
+		}
 	}
-	voteMidY := voteRect.Y + voteRect.H/2
-	sendMidY := sendRect.Y + sendRect.H/2
-	if d := voteMidY - sendMidY; d < -1 || d > 1 {
-		t.Fatalf("vote button midY (%v) and composer send button midY (%v) misaligned", voteMidY, sendMidY)
+	if d := (voteRect.Y + voteRect.H/2) - (colRect.Y + colRect.H/2); d < -1 || d > 1 {
+		t.Fatalf("vote midY and collect midY misaligned: vote=%+v col=%+v", voteRect, colRect)
+	}
+	if d := (inRect.Y + inRect.H/2) - (sendRect.Y + sendRect.H/2); d < -1 || d > 1 {
+		t.Fatalf("composer input midY and send button midY misaligned: in=%+v send=%+v", inRect, sendRect)
 	}
 
-	// 3. Headers & footers stay aligned even at 120% UI scale.
+	// 3. Headers & docked comments footer stay aligned even at 120% UI scale.
 	env.a.setPluginUIScalePct(p, 120)
 	env.tt.Frame()
 	checkAlignment("120% scale")
 	env.a.setPluginUIScalePct(p, 100)
 	env.tt.Frame()
 
-	// 4. Replying (cm.replyTo != "") and postErr banners sit ABOVE the footer hairline so Col 2 & Col 3 footers stay aligned.
+	// 4. Replying (cm.replyTo != "") and postErr banners sit ABOVE the footer hairline without breaking alignment.
 	cb := p.feedCommentBox("answer:3101")
 	cb.cm.replyTo = "cm_align_1"
 	cb.cm.replyName = "评论读者"
@@ -1874,6 +1887,15 @@ func TestZhihuThreeColumnHeaderFooterAlignment(t *testing.T) {
 	cb.cm.postErr = ""
 	p.feed.commentsOpen = false
 	env.tt.Frame()
+
+	// Closing docked comments restores 阅读底栏 on Col 2 so voting and reopening comments still work.
+	f2 := mustAccess("阅读底栏").Bounds
+	if f2.H != pluginFeedFooterH {
+		t.Fatalf("closed-comments 阅读底栏 height = %v, want %v", f2.H, pluginFeedFooterH)
+	}
+	if !env.tt.HasText("赞同 128") || !env.tt.HasText("评论 8") {
+		t.Fatalf("expected vote and comment buttons in 阅读底栏 when comments closed; texts=%q", env.tt.Texts())
+	}
 
 	// 5. Focus toggle in reader header switches 专注 <-> 退出专注.
 	if err := env.tt.Click("专注"); err != nil {
