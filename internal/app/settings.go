@@ -1168,8 +1168,8 @@ func (a *app) current() settings {
 			off := false
 			return &off
 		}(),
-		DouyinDoubleClick: a.douyinDoubleClick,
-		DoubleSpaceLike: onOff(a.doubleSpaceLikeEnabled(), (*bool)(nil), new(false)),
+		DouyinDoubleClick:     a.douyinDoubleClick,
+		DoubleSpaceLike:       onOff(a.doubleSpaceLikeEnabled(), (*bool)(nil), new(false)),
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
@@ -1660,6 +1660,7 @@ var settingsModeGroupLabels = [modeGroupCount]string{
 	modeGroupVOD:     "影视剧集",
 	modeGroupLive:    "聚合直播",
 	modeGroupRead:    "阅读听书",
+	modeGroupPlugin:  "插件",
 }
 
 var settingsKeyScopes = []struct {
@@ -1742,7 +1743,7 @@ func (a *app) openSettings(p settingsPage) {
 
 // openModeSettings opens 各模式专属 pre-selected to m's mode group.
 func (a *app) openModeSettings(m appMode) {
-	a.settingsModeGroup = a.modeGroupOf(m)
+	a.settingsModeGroup = modeGroupOf(m)
 	a.openSettings(settingsModes)
 }
 
@@ -1764,7 +1765,7 @@ func (a *app) openTVEngineSettings() {
 func (a *app) settingsDialog(c *ui.Context) {
 	if a.settingsOpen && !a.settingsWasOpen {
 		a.settingsPage = settingsModes
-		a.settingsModeGroup = a.modeGroupOf(a.mode)
+		a.settingsModeGroup = modeGroupOf(a.mode)
 		a.settingsQuery = ""
 	}
 	// The signer's fields apply as they lose focus, the page or the dialog
@@ -1934,6 +1935,10 @@ func (a *app) settingsDialog(c *ui.Context) {
 						ui.Row(c.Key("settings-mode-groups")).Padding(10, 20, 10, 20).Gap(6).AlignItems(ui.Center).Children(func() {
 							for i := range modeGroupCount {
 								def := modeGroupDefs[i]
+								gModes := a.groupModes(def.id)
+								if len(gModes) == 0 { // 插件 with none installed
+									continue
+								}
 								on := def.id == a.settingsModeGroup
 								label := settingsModeGroupLabels[def.id]
 								b := ui.ButtonBase(c.Key("settings-mode-grp-" + def.id.String())).Role(ui.RoleTab).AccessSelected(on).
@@ -1947,11 +1952,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 								default:
 									b.Background(pal.hover).Border(1, pal.hairline)
 								}
-								gModes := a.groupModes(def.id)
-								logoMode := def.modes[0]
-								if len(gModes) > 0 {
-									logoMode = gModes[0]
-								}
+								logoMode := gModes[0]
 								if slices.Contains(gModes, a.mode) {
 									logoMode = a.mode
 								}

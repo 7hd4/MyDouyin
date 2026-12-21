@@ -10,7 +10,7 @@ Starting in `v0.3.1`, MyDouyin ships a pure-Go TypeScript plugin runtime powered
 
 - **In-app management**: Browse, install, hide, or uninstall third-party plugins from the top-bar brand switcher or **Settings > Plugin Market**.
 - **Background update indicator**: Checks installed plugins for updates automatically, shows a red dot indicator in the top bar and settings, and supports one-click **Update all** with clean local replacement.
-- **Mode group placement**: Installed plugins register into the content group declared in their manifest (for example, VOD plugins join the Series & Movies group under `Cmd+4` / `Ctrl+4`), integrating with cross-source search, unified global history, and AI subtitles.
+- **A Plugins group of their own**: Every installed plugin shows in the Plugins group at the end of the mode menu, as a grid of tiles, rather than crowding a built-in group such as Short Video or Series & Movies. Its number key (`Cmd+7` / `Ctrl+7` by default) enters it, and pressing it again steps through the plugins. Plugins still join cross-source search, unified global history, and AI subtitles. The manifest's `group` no longer decides where a plugin sits in the menu; it only tells reading and listening plugins apart.
 
 ---
 
