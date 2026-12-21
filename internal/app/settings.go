@@ -2579,19 +2579,63 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeTikTok:
 		a.settingsModeCard(s, modeTikTok, "TikTok（MyTikTok）", isCurrent, collapsible, func() {
 			a.tiktokAccountRow(c, s.row)
-			regionChoice := a.ttRegion
-			if regionChoice == "" {
-				regionChoice = "US"
+			curRegion, ok := normalizeTikTokRegion(a.ttRegion)
+			if !ok {
+				curRegion = "US"
 			}
-			regionChoices := []string{"US", "JP", "GB", "SG", "KR", "TW"}
+			isCustomRegion := !isPresetTikTokRegion(curRegion)
+			regionChoice := tiktokRegionOptionFor(curRegion)
+			if a.ttRegionCustomOpen {
+				regionChoice = tiktokRegionCustomChoice
+			}
 			s.row("TikTok 区域", "告诉 TikTok 你偏好的地区和语言", func() {
-				if trSelect(c.Key("ttRegion"), &regionChoice, regionChoices).Width(92).Label(tl("TikTok 区域选择")).Changed() {
-					a.applyTikTokRegion(regionChoice)
-					if a.isTikTok() && a.ttFeed != nil {
-						a.refresh(a.ttFeed)
+				if tiktokRegionSelect(c.Key("ttRegion"), &regionChoice).Width(176).Label(tl("TikTok 区域选择")).Changed() {
+					if regionChoice == tiktokRegionCustomChoice {
+						a.ttRegionCustomOpen = true
+						if strings.TrimSpace(a.ttRegionDraft) == "" {
+							a.ttRegionDraft = curRegion
+						}
+					} else if code, ok := tiktokRegionCodeFromOption(regionChoice); ok {
+						a.ttRegionCustomOpen = false
+						a.ttRegionDraft = ""
+						a.applyTikTokRegion(code)
+						if a.isTikTok() && a.ttFeed != nil {
+							a.refresh(a.ttFeed)
+						}
 					}
 				}
 			})
+			if a.ttRegionCustomOpen || isCustomRegion {
+				if strings.TrimSpace(a.ttRegionDraft) == "" && isCustomRegion {
+					a.ttRegionDraft = curRegion
+				}
+				applyCustomRegion := func() {
+					code, valid := normalizeTikTokRegion(a.ttRegionDraft)
+					if !valid {
+						a.toast = "请输入两位英文字母国家/地区代码（如 NL、SE、NZ）"
+						return
+					}
+					a.ttRegionDraft = code
+					a.ttRegionCustomOpen = !isPresetTikTokRegion(code)
+					a.applyTikTokRegion(code)
+					if a.isTikTok() && a.ttFeed != nil {
+						a.refresh(a.ttFeed)
+					}
+					a.toast = fmt.Sprintf("TikTok 区域已切换为 %s", code)
+				}
+				s.row("自定义地区码", "输入两位 ISO 国家/地区代码（如 NL、SE、NZ），不区分大小写", func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						in := ui.TextInput(c.Key("ttRegionCustom"), &a.ttRegionDraft).Width(96).
+							Placeholder(tl("例如 NL")).Label(tl("自定义地区码输入框"))
+						if in.Submitted() {
+							applyCustomRegion()
+						}
+						if ui.Button(c.Key("ttRegionApply"), tl("应用")).Clicked() {
+							applyCustomRegion()
+						}
+					})
+				})
+			}
 			subOn := !a.subtitlesOff
 			s.row("显示外语字幕", "TikTok 与 YouTube 自动加载多语言字幕", func() {
 				if ui.Switch(c.Key("tt-subtitles"), &subOn).Label(tl("显示字幕开关")).Changed() {

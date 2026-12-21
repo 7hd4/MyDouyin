@@ -946,6 +946,8 @@ type app struct {
 	proxyURL             string
 	proxyDraft           string
 	ttRegion             string
+	ttRegionCustomOpen   bool
+	ttRegionDraft        string
 	ttFeed               *page
 	ttFollow             *page
 	ttFollows            []dy.User // the TikTok accounts followed, atop its 关注
