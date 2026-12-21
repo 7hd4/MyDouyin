@@ -203,6 +203,7 @@ type browserWorkspace struct {
 	layout          browserTabLayout
 	openPosition    browserTabOpenPosition
 	sideCollapsed   bool
+	standardTabs    bool // top tabs stop at browserTabStandardMinW, compact mode off (#1206)
 	restoreSession  bool
 	autoPip         bool
 	sleepMinutes    int

@@ -1040,6 +1040,93 @@ func drawChromeActiveTab(p *ui.Painter, r ui.Rect, fill ui.Color) {
 	p.FillPath(&path, fill)
 }
 
+// Top tab widths (#1206). Standard tabs keep a readable title down to
+// browserTabStandardMinW and scroll past it. Compact tabs, the default, go
+// on narrowing to an icon, as Chrome's do, and scroll only past
+// browserTabCompactMinW; the active one stays wide enough for its close
+// button beside its icon.
+const (
+	browserTabMaxW         float32 = 216
+	browserTabStandardMinW float32 = 124
+	browserTabCompactMinW  float32 = 40
+	browserTabActiveMinW   float32 = 56
+)
+
+// browserTopTabWidths shares availW among n unpinned tabs, the active one
+// among them if hasActive.
+func browserTopTabWidths(availW float32, n int, compact, hasActive bool) (tabW, activeW float32) {
+	if n <= 0 {
+		return 204, 204
+	}
+	if !compact {
+		w := max(browserTabStandardMinW, min(browserTabMaxW, availW/float32(n)))
+		return w, w
+	}
+	w := availW / float32(n)
+	if w < browserTabActiveMinW && hasActive && n > 1 {
+		w = (availW - browserTabActiveMinW) / float32(n-1)
+	}
+	w = max(browserTabCompactMinW, min(browserTabMaxW, w))
+	return w, max(w, browserTabActiveMinW)
+}
+
+// browserTopTabShows is what an unpinned top tab w wide shows besides its
+// icon and, with audio, its mute button: its close button on the active
+// tab and on any of standard width, and its title where that leaves room
+// for a few characters rather than an ellipsis. A narrower tab with a title
+// shows its close button while hovered if the title keeps that room; an
+// icon alone never grows one under the pointer, which would take the click
+// meant to switch to it.
+func browserTopTabShows(w float32, active, hovered, audio bool) (title, closeBtn bool) {
+	const iconAndPadding, button, text = 44, 28, 28
+	room := w - iconAndPadding
+	if audio {
+		room -= button
+	}
+	closeBtn = active || w >= browserTabStandardMinW
+	if closeBtn {
+		room -= button
+	}
+	title = w >= browserTabStandardMinW || room >= text
+	return title, closeBtn || hovered && room-button >= text
+}
+
+// browserTabIconOnly is a tab shown by its icon alone, pinned or too narrow
+// for its title: its icon centered, a moon on it while it sleeps.
+func (a *app) browserTabIconOnly(c *ui.Context, t *browserTab, active bool) {
+	iconBox := ui.Box(c).Center()
+	if t.sleeping {
+		iconBox.Opacity(0.55)
+	}
+	iconBox.Children(func() {
+		a.browserTabIcon(c, t, 16, active)
+	})
+	if t.sleeping {
+		ui.Box(c).Absolute().Bottom(3).Left(3).Size(10, 10).Center().
+			HitTest(func(float32, float32, ui.Rect) bool { return false }).Children(func() {
+			ui.Icon(c, iconMoon).Size(9, 9).TextColor(pal.faint)
+		})
+	}
+}
+
+// browserTabMuteBadge is the corner button muting a playing or muted tab
+// shown by its icon alone.
+func (a *app) browserTabMuteBadge(c *ui.Context, key string, t *browserTab, cs chromeStripColors) {
+	muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
+	mb := ui.ButtonBase(c.Key(key)).Absolute().
+		Top(1).Right(1).Size(18, 18).Radius(9).Center().ZIndex(2).
+		FocusRing(false).Label(tl(muteLabel)).Tooltip(rawStr(browserTabMuteTooltip(t))).
+		Border(1, pal.hairline)
+	mb.Background(onOff(mb.Hovered(), cs.dropPillHov, pal.popover))
+	mb.Children(func() {
+		ui.Icon(c, onOff(t.muted, iconMuted, iconVolume)).Size(11, 11).
+			TextColor(onOff(t.muted, cs.iconMuted, pal.accent))
+	})
+	if mb.Clicked() {
+		a.toggleMuteBrowserTab(t.id)
+	}
+}
+
 func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 	rightPad := windowTitleBarRight(c) + 10
 	leftPad := brandBarLeft()
@@ -1058,6 +1145,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 	}
 
 	visibleUnpinned := 0
+	activeUnpinned := false
 	groupCount := 0
 	seenCountGroups := map[uint64]bool{}
 	for _, tab := range unpinnedTabs {
@@ -1070,6 +1158,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 			continue
 		}
 		visibleUnpinned++
+		activeUnpinned = activeUnpinned || tab.id == a.browser.activeID
 	}
 
 	winW, _ := c.Size()
@@ -1084,10 +1173,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 		pinnedW += 10
 	}
 	availW := winW - leftPad - rightPad - leadingDropW - pinnedW - plusBtnW - trailingW - 2*flarePad - 12 - float32(groupCount)*76
-	tabW := float32(204)
-	if visibleUnpinned > 0 {
-		tabW = max(124, min(216, availW/float32(visibleUnpinned)))
-	}
+	tabW, activeW := browserTopTabWidths(availW, visibleUnpinned, !a.browser.standardTabs, activeUnpinned)
 
 	prevHover := a.browser.hoveredTabID
 	var nextHover uint64
@@ -1194,38 +1280,14 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 						pill.HandleInput(a.browserTabDragHandler(t.id, false, pill.Bounds()))
 						pill.ContextMenu(func(m *ui.Menu) { a.browserTabContextMenu(m, t) })
 						pill.Children(func() {
-							iconBox := ui.Box(c).Center()
-							if t.sleeping {
-								iconBox.Opacity(0.55)
-							}
-							iconBox.Children(func() {
-								a.browserTabIcon(c, t, 16, active)
-							})
-							if t.sleeping {
-								ui.Box(c).Absolute().Bottom(3).Left(3).Size(10, 10).Center().
-									HitTest(func(float32, float32, ui.Rect) bool { return false }).Children(func() {
-									ui.Icon(c, iconMoon).Size(9, 9).TextColor(pal.faint)
-								})
-							}
+							a.browserTabIconOnly(c, t, active)
 						})
 						if pill.Clicked() {
 							a.activateBrowserTab(t.id)
 						}
 
 						if playing || t.muted {
-							muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
-							mb := ui.ButtonBase(c.Key(fmt.Sprintf("btab-pin-mute-%d", t.id))).Absolute().
-								Top(1).Right(1).Size(18, 18).Radius(9).Center().ZIndex(2).
-								FocusRing(false).Label(tl(muteLabel)).Tooltip(rawStr(browserTabMuteTooltip(t))).
-								Border(1, pal.hairline)
-							mb.Background(onOff(mb.Hovered(), cs.dropPillHov, pal.popover))
-							mb.Children(func() {
-								ui.Icon(c, onOff(t.muted, iconMuted, iconVolume)).Size(11, 11).
-									TextColor(onOff(t.muted, cs.iconMuted, pal.accent))
-							})
-							if mb.Clicked() {
-								a.toggleMuteBrowserTab(t.id)
-							}
+							a.browserTabMuteBadge(c, fmt.Sprintf("btab-pin-mute-%d", t.id), t, cs)
 						}
 					})
 				}
@@ -1285,8 +1347,9 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 				}
 				prevVisibleTab = t
 
-				pill := ui.Row(c.Key(fmt.Sprintf("btab-%d", t.id))).Width(tabW).Height(tabRowH).
-					Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).Shrink(0).
+				w := onOff(active, activeW, tabW)
+				pill := ui.Row(c.Key(fmt.Sprintf("btab-%d", t.id))).Width(w).Height(tabRowH).
+					Gap(6).AlignItems(ui.Center).Shrink(0).
 					Cursor(ui.CursorPointer)
 				pillRect := pill.Bounds()
 				a.browserRecordTabBounds(t.id, pillRect)
@@ -1298,6 +1361,12 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 				if hovered {
 					nextHover = t.id
 					nextHoverRect = pillRect
+				}
+				showTitle, showClose := browserTopTabShows(w, active, hovered, playing || t.muted)
+				if showTitle {
+					pill.Padding(0, 8, 0, 12)
+				} else {
+					pill.Padding(0, 4, 0, 4).Gap(2)
 				}
 				var groupColor ui.Color
 				hasGroup := g != nil
@@ -1330,7 +1399,14 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 						Grow(1).Shrink(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(8).
 						FocusRing(false).Label(rawStr(title)).Tooltip(rawStr(tooltip))
 					act.HandleInput(a.browserTabDragHandler(t.id, false, act.Bounds()))
+					if !showTitle {
+						act.Center()
+					}
 					act.Children(func() {
+						if !showTitle {
+							a.browserTabIconOnly(c, t, active)
+							return
+						}
 						iconBox := ui.Box(c).Shrink(0)
 						if t.sleeping {
 							iconBox.Opacity(0.55)
@@ -1354,7 +1430,9 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 						a.activateBrowserTab(t.id)
 					}
 
-					if playing || t.muted {
+					if !showTitle && (playing || t.muted) {
+						a.browserTabMuteBadge(c, fmt.Sprintf("btab-mute-%d", t.id), t, cs)
+					} else if playing || t.muted {
 						muteLabel := onOff(t.muted, "取消静音标签页", "静音标签页")
 						mb := ui.ButtonBase(c.Key(fmt.Sprintf("btab-mute-%d", t.id))).Size(22, 22).Center().Radius(11).
 							Shrink(0).FocusRing(false).Label(tl(muteLabel)).Tooltip(rawStr(browserTabMuteTooltip(t)))
@@ -1372,6 +1450,9 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 						}
 					}
 
+					if !showClose {
+						return
+					}
 					cb := ui.ButtonBase(c.Key(fmt.Sprintf("btab-close-%d", t.id))).Size(22, 22).Center().Radius(11).
 						Shrink(0).FocusRing(false).Label(tl("关闭标签页")).Tooltip(tl("关闭标签页"))
 					if cb.Hovered() {
