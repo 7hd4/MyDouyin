@@ -729,6 +729,10 @@ func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab) {
 			a.sleepBrowserTab(t.id)
 		}
 	}
+	if m.Item(tl("禁止自动休眠此标签页")).Checked(t.noAutoSleep).Disabled(t.kind == browserTabNew).Chosen() {
+		t.noAutoSleep = !t.noAutoSleep
+		a.saveSettings()
+	}
 	if m.Item(tl("移到独立窗口")).Disabled(t.kind == browserTabNew).Chosen() {
 		a.detachBrowserTabToWindow(t.id)
 	}

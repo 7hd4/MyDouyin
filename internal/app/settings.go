@@ -3415,13 +3415,30 @@ func (a *app) settingsLookBody(s *settingsUI) {
 			}
 		})
 		s.row("后台空闲标签自动休眠", "释放长时间未访问的后台标签解码器与内存，点击即可瞬间唤醒", func() {
-			cur := browserSleepMinutesLabel(a.browser.sleepMinutes)
-			s.seg("browserSleepMinutes", "后台空闲标签自动休眠选择", cur, []string{"关闭", "15 分钟", "30 分钟", "60 分钟"}, func(v string) {
-				a.browser.sleepMinutes = parseBrowserSleepMinutesLabel(v)
-				a.saveSettings()
+			s.seg("browserSleepMinutes", "后台空闲标签自动休眠选择", a.browserSleepChoice(), []string{"关闭", "15 分钟", "30 分钟", "60 分钟", "自定义"}, func(v string) {
+				if v == "自定义" {
+					a.browser.sleepCustom = true
+					a.browser.sleepDraft = browserSleepDraft(a.browser.sleepMinutes)
+				} else {
+					a.browser.sleepCustom = false
+					a.browser.sleepMinutes = parseBrowserSleepMinutesLabel(v)
+					a.saveSettings()
+				}
 				a.redraw()
 			})
 		})
+		if a.browserSleepChoice() == "自定义" {
+			s.row("自定义休眠分钟数", "1–1440 分钟，后台标签空闲这么久后自动休眠", func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					in := ui.TextInput(c.Key("browserSleepCustom"), &a.browser.sleepDraft).Width(72).Height(28).
+						Placeholder("1–1440").Label(tl("自定义休眠分钟数输入框"))
+					ui.Text(c, tl("分钟")).FontSize(12.5).TextColor(pal.muted)
+					if ui.Button(c.Key("browserSleepCustomApply"), tl("应用")).Clicked() || in.Submitted() {
+						a.applyBrowserSleepDraft()
+					}
+				})
+			})
+		}
 	})
 }
 

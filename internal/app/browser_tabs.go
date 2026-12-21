@@ -65,6 +65,7 @@ type browserSavedTab struct {
 	VolumeScale float64 `json:"volumeScale,omitempty"`
 	GroupID     uint64  `json:"groupId,omitempty"`
 	CustomTitle string  `json:"customTitle,omitempty"`
+	NoAutoSleep bool    `json:"noAutoSleep,omitempty"`
 	Omnibox     string  `json:"omnibox,omitempty"`
 	Query       string  `json:"query,omitempty"`
 	TargetID    string  `json:"targetId,omitempty"`
@@ -174,6 +175,7 @@ type browserTab struct {
 	volumeScale  float64
 	savedMuted   bool // legacy/classic restore tracking
 	sleeping     bool
+	noAutoSleep  bool // 禁止自动休眠此标签页 (#1211): only a manual 休眠此标签页 sleeps it
 	lastActiveAt time.Time
 	groupID      uint64
 	forward      []browserTabForwardEntry
@@ -210,7 +212,9 @@ type browserWorkspace struct {
 	restoreSession  bool
 	autoPip         bool
 	sleepMinutes    int
-	dyDirectPreview bool // right-click preview for supported Douyin cards in Browser Mode
+	sleepCustom     bool   // 设置 shows the 自定义 minutes field (#1211)
+	sleepDraft      string // the minutes typed there
+	dyDirectPreview bool   // right-click preview for supported Douyin cards in Browser Mode
 
 	topPeek   bool
 	topPeekAt time.Time
