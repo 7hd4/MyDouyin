@@ -263,10 +263,8 @@ final class ShortFeedViewController: UIViewController {
         collectionView.reloadData()
         needsScrollToCurrentPage = true
 
-        let h = collectionView.bounds.height
-        if h > 0 {
-            needsScrollToCurrentPage = false
-            collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(currentIndex) * h), animated: false)
+        if view.window != nil {
+            alignCollectionViewToCurrentPage()
         }
         updateTopHUDForCurrentPage()
         applyLayoutInsetsToVisibleCells(force: true)
@@ -276,6 +274,37 @@ final class ShortFeedViewController: UIViewController {
         }
         onPageChanged?(currentIndex)
         startPlaybackIfVisible()
+    }
+
+    /// Re-synchronizes `collectionView`'s contentOffset with `currentIndex` after re-attaching or reloading.
+    func ensureCurrentPageAligned() {
+        needsScrollToCurrentPage = true
+        guard isViewLoaded else { return }
+        if view.window != nil {
+            alignCollectionViewToCurrentPage()
+        } else {
+            view.setNeedsLayout()
+        }
+    }
+
+    private func alignCollectionViewToCurrentPage() {
+        guard let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
+        let targetSize = collectionView.bounds.size
+        guard targetSize.width > 0 && targetSize.height > 0 else { return }
+        if layout.itemSize != targetSize {
+            layout.itemSize = targetSize
+            layout.invalidateLayout()
+            updatePoolViewportOrientation()
+        }
+        collectionView.layoutIfNeeded()
+        let targetOffset = CGPoint(x: 0, y: CGFloat(currentIndex) * targetSize.height)
+        if abs(collectionView.contentOffset.y - targetOffset.y) > 0.5 || abs(collectionView.contentOffset.x - targetOffset.x) > 0.5 {
+            collectionView.setContentOffset(targetOffset, animated: false)
+            collectionView.layoutIfNeeded()
+        }
+        if view.window != nil {
+            needsScrollToCurrentPage = false
+        }
     }
 
     /// Adds the next page of a short-video or drama feed below the current pages.
@@ -444,17 +473,8 @@ final class ShortFeedViewController: UIViewController {
         let targetSize = collectionView.bounds.size
         if targetSize.width > 0 && targetSize.height > 0 {
             let sizeChanged = layout.itemSize != targetSize
-            if sizeChanged {
-                layout.itemSize = targetSize
-                layout.invalidateLayout()
-                updatePoolViewportOrientation()
-            }
             if sizeChanged || needsScrollToCurrentPage {
-                needsScrollToCurrentPage = false
-                let targetOffset = CGPoint(x: 0, y: CGFloat(currentIndex) * targetSize.height)
-                if abs(collectionView.contentOffset.y - targetOffset.y) > 0.5 || abs(collectionView.contentOffset.x - targetOffset.x) > 0.5 {
-                    collectionView.setContentOffset(targetOffset, animated: false)
-                }
+                alignCollectionViewToCurrentPage()
             }
         }
         applyLayoutInsetsToVisibleCells()

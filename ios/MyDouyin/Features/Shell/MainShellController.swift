@@ -234,12 +234,12 @@ final class MainShellController: UIViewController {
         )
     }
 
-    func selectTab(_ tab: AppTab) {
+    func selectTab(_ tab: AppTab, triggerReselectAction: Bool = true) {
         if selectedTab == tab {
             let wasAtRoot = activeNavigationController.viewControllers.count <= 1
             activeNavigationController.popToRootViewController(animated: true)
             if tab == .discover {
-                if wasAtRoot {
+                if wasAtRoot && triggerReselectAction {
                     handleReselectDiscoverAtRoot()
                 } else {
                     discoverBrowseController?.syncWithStoreIfNeeded()
@@ -780,7 +780,7 @@ final class MainShellController: UIViewController {
                 guard let self else { return }
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 self.store.selectOrCycleGroup(group)
-                self.selectTab(.discover)
+                self.selectTab(.discover, triggerReselectAction: false)
             }
             sidebarGroupButtons[group] = row
             sidebarGroupsStack.addArrangedSubview(row)
@@ -1081,7 +1081,7 @@ final class MainShellController: UIViewController {
         guard !store.visibleModes(in: group).isEmpty else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         store.selectOrCycleGroup(group)
-        selectTab(.discover)
+        selectTab(.discover, triggerReselectAction: false)
     }
 
     @objc private func handleModeGroup1() { selectModeGroup(at: 0) }

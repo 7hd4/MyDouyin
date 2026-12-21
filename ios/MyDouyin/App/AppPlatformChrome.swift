@@ -164,7 +164,7 @@ extension AppDelegate {
             return
         }
         AppStore.shared.selectOrCycleGroup(group)
-        activeMainShell()?.selectTab(.discover)
+        activeMainShell()?.selectTab(.discover, triggerReselectAction: false)
     }
 
     @objc func myDouyinQuickSearch(_ sender: Any?) {

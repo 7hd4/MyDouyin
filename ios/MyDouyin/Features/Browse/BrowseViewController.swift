@@ -1363,6 +1363,15 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         }
 
         if immersive, let currentChannel, let key = currentFeedKey {
+            browseHeaderView.isHidden = true
+            collectionView.isHidden = true
+            immersiveContainerView.isHidden = false
+            immersiveTopScrim.isHidden = false
+            immersiveTopBar.isHidden = false
+            immersiveTopScrim.alpha = isEmbeddedCleanScreen ? 0 : 1
+            immersiveTopBar.alpha = isEmbeddedCleanScreen ? 0 : 1
+            view.backgroundColor = .black
+
             let state = feedStates[key] ?? FeedState()
             if state.items.isEmpty {
                 detachEmbeddedSwipe()
@@ -1375,15 +1384,6 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                 let swipeKind: SwipeFeedKind = currentChannel.kind == .dramaFeed ? .dramaRecommend : .shortVideo
                 mountOrReloadEmbeddedSwipe(key: key, items: state.items, kind: swipeKind, forceReload: forceEmbeddedReload)
             }
-
-            browseHeaderView.isHidden = true
-            collectionView.isHidden = true
-            immersiveContainerView.isHidden = false
-            immersiveTopScrim.isHidden = false
-            immersiveTopBar.isHidden = false
-            immersiveTopScrim.alpha = isEmbeddedCleanScreen ? 0 : 1
-            immersiveTopBar.alpha = isEmbeddedCleanScreen ? 0 : 1
-            view.backgroundColor = .black
         } else {
             detachEmbeddedSwipe()
             immersiveStatusView.isHidden = true
@@ -1620,6 +1620,27 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         }
 
         if let existing = embeddedSwipeVC {
+            // Preserve current position when returning to or updating the exact same feed without reset.
+            if embeddedKey == key, !forceReload, leadingKey == embeddedLeadingItemKey {
+                existing.onNeedMoreItems = requestMore
+                existing.onDropItem = dropItem
+                existing.onPageChanged = pageChanged
+                existing.onRefreshRequested = refreshRequested
+                existing.onCleanScreenChanged = cleanScreenChanged
+                existing.onChannelSwipe = channelSwipe
+                existing.bottomOverlayInset = clearance
+                if existing.parent !== self {
+                    attachEmbeddedSwipe(existing)
+                }
+                existing.appendItems(items)
+                existing.endPullToRefresh()
+                existing.ensureCurrentPageAligned()
+                return
+            }
+
+            if let previousKey = embeddedKey, previousKey != key {
+                embeddedPageIndexByKey[previousKey] = existing.currentPageIndex
+            }
             existing.onNeedMoreItems = requestMore
             existing.onDropItem = dropItem
             existing.onPageChanged = pageChanged
@@ -1627,20 +1648,6 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             existing.onCleanScreenChanged = cleanScreenChanged
             existing.onChannelSwipe = channelSwipe
             existing.bottomOverlayInset = clearance
-
-            // Preserve current position when returning to or updating the exact same feed without reset.
-            if embeddedKey == key, !forceReload, leadingKey == embeddedLeadingItemKey {
-                if existing.parent !== self {
-                    attachEmbeddedSwipe(existing)
-                }
-                existing.appendItems(items)
-                existing.endPullToRefresh()
-                return
-            }
-
-            if let previousKey = embeddedKey, previousKey != key {
-                embeddedPageIndexByKey[previousKey] = existing.currentPageIndex
-            }
             let targetStart = forceReload ? 0 : min(embeddedPageIndexByKey[key] ?? 0, max(0, items.count - 1))
             embeddedKey = key
             embeddedLeadingItemKey = leadingKey
@@ -1648,6 +1655,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             existing.reload(items: items, kind: kind, startIndex: targetStart)
             if existing.parent !== self {
                 attachEmbeddedSwipe(existing)
+                existing.ensureCurrentPageAligned()
             }
         } else {
             let targetStart = forceReload ? 0 : min(embeddedPageIndexByKey[key] ?? 0, max(0, items.count - 1))

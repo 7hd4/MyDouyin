@@ -340,3 +340,100 @@ final class DouyinFeedLayoutAndSwitcher1269Tests: XCTestCase {
         vc.view.layoutIfNeeded()
     }
 }
+
+
+/// Verifies Douyin short feed preserves the user's watched video index and scroll offset when
+/// switching to Hongguo and returning on both compact (iPhone) and regular (iPad) layouts (#1290).
+@MainActor
+final class DouyinModeSwitchAndResume1290Tests: XCTestCase {
+
+    private let phoneSize = CGSize(width: 393, height: 852)
+    private let padSize = CGSize(width: 1024, height: 768)
+
+    func testDouyinFeedPreservesVideoIndexAcrossHongguoModeSwitchOnPhone() throws {
+        try assertDouyinIndexPreservedAcrossHongguo(horizontalSizeClass: .compact, windowSize: phoneSize)
+    }
+
+    func testDouyinFeedPreservesVideoIndexAcrossHongguoModeSwitchOnRegularLayout() throws {
+        try assertDouyinIndexPreservedAcrossHongguo(horizontalSizeClass: .regular, windowSize: padSize)
+    }
+
+    private func assertDouyinIndexPreservedAcrossHongguo(
+        horizontalSizeClass: UIUserInterfaceSizeClass,
+        windowSize: CGSize
+    ) throws {
+        let suite = "DouyinModeSwitchAndResume1290Tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+
+        let store = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        store.attachCore(state: .unavailable, client: nil, repository: nil)
+        store.selectMode(.douyin)
+        let router = AppRouter(store: store)
+        let shell = MainShellController(store: store, router: router, defaults: defaults)
+        router.shell = shell
+        shell.traitOverrides.horizontalSizeClass = horizontalSizeClass
+
+        let window = UIWindow(frame: CGRect(origin: .zero, size: windowSize))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        settle(shell)
+
+        let browseVC = try XCTUnwrap(shell.activeNavigationController.topViewController as? BrowseViewController)
+        let douyinFeed = try XCTUnwrap(browseVC.children.compactMap { $0 as? ShortFeedViewController }.first)
+        let douyinItems = MockMediaRepository.shared.feed(mode: .douyin, channelId: "recommend", filterChip: nil).gridItems
+        let targetIndex = min(4, max(1, douyinItems.count - 1))
+
+        douyinFeed.scrollToPage(targetIndex, animated: false)
+        settle(shell)
+        XCTAssertEqual(douyinFeed.currentPageIndex, targetIndex)
+
+        // 1. Switch to Hongguo (immersive 刷剧) via the same sequence ModeDeckSheetController uses.
+        store.selectMode(.hongguo)
+        router.switchToTab(.discover)
+        settle(shell)
+        XCTAssertEqual(store.activeMode, .hongguo)
+
+        // 2. Also switch inside Hongguo to a non-immersive browse tab so the embedded feed detaches.
+        if let gridChannel = MockMediaRepository.shared.channels(for: .hongguo).first(where: { !$0.kind.isImmersiveSwipe }) {
+            store.selectChannel(gridChannel.id, for: .hongguo)
+            browseVC.syncWithStoreIfNeeded()
+            settle(shell)
+        }
+
+        // 3. Switch back to Douyin and verify we resume at targetIndex instead of resetting to 0.
+        store.selectMode(.douyin)
+        router.switchToTab(.discover)
+        settle(shell)
+
+        let resumedFeed = try XCTUnwrap(browseVC.children.compactMap { $0 as? ShortFeedViewController }.first)
+        let feedCollectionView = try XCTUnwrap(firstCollectionView(in: resumedFeed.view))
+        XCTAssertEqual(resumedFeed.currentPageIndex, targetIndex, "returning to Douyin must preserve the watched index")
+        let expectedOffsetY = CGFloat(targetIndex) * feedCollectionView.bounds.height
+        XCTAssertEqual(
+            feedCollectionView.contentOffset.y,
+            expectedOffsetY,
+            accuracy: 1.0,
+            "returning to Douyin must align collectionView offset to the watched video instead of index 0"
+        )
+    }
+
+    private func settle(_ vc: UIViewController) {
+        vc.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        vc.view.layoutIfNeeded()
+    }
+
+    private func firstCollectionView(in root: UIView) -> UICollectionView? {
+        if let cv = root as? UICollectionView { return cv }
+        for subview in root.subviews {
+            if let found = firstCollectionView(in: subview) { return found }
+        }
+        return nil
+    }
+}

@@ -289,7 +289,7 @@ final class AppRouter: AppRouting {
     }
 
     func switchToTab(_ tab: AppTab) {
-        shell?.selectTab(tab)
+        shell?.selectTab(tab, triggerReselectAction: false)
     }
 
     func registerLongPlayer(_ player: LongPlayerViewController) {
@@ -349,7 +349,7 @@ final class AppRouter: AppRouting {
             if pathParts.count > 1 {
                 store.selectChannel(pathParts[1], for: mode)
             }
-            shell?.selectTab(.discover)
+            shell?.selectTab(.discover, triggerReselectAction: false)
             return true
 
         case "search":

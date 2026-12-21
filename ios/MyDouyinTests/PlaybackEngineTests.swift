@@ -597,3 +597,136 @@ final class PlaybackEngineTests: XCTestCase {
         )
     }
 }
+
+
+/// Verifies non-background video playback pauses immediately on lock/background (`willResignActive`
+/// and `didEnterBackground`) while preserving background listening (听抖音 / 后台听视频) and PiP (#1290).
+@MainActor
+final class PlaybackLifecyclePause1290Tests: XCTestCase {
+
+    func testLifecyclePausePolicyCoversShortFeedPiPAndBackgroundAudio() {
+        // Short feed (Douyin / Hongguo / TikTok): pauses immediately on resign active and background.
+        XCTAssertTrue(
+            PlaybackEngine.shouldPauseOnWillResignActive(
+                continuesInBackground: false,
+                allowsAutomaticPiP: false,
+                isPiPPossible: false,
+                isPiPActive: false
+            )
+        )
+        XCTAssertTrue(
+            PlaybackEngine.shouldPauseOnDidEnterBackground(
+                continuesInBackground: false,
+                isPiPActive: false
+            )
+        )
+
+        // Background audio listening (听抖音 / 后台听视频): never pauses on lock or background.
+        XCTAssertFalse(
+            PlaybackEngine.shouldPauseOnWillResignActive(
+                continuesInBackground: true,
+                allowsAutomaticPiP: false,
+                isPiPPossible: false,
+                isPiPActive: false
+            )
+        )
+        XCTAssertFalse(
+            PlaybackEngine.shouldPauseOnDidEnterBackground(
+                continuesInBackground: true,
+                isPiPActive: false
+            )
+        )
+
+        // Long player with automatic PiP possible: defers on willResignActive so iOS can launch PiP,
+        // then pauses immediately on didEnterBackground if PiP did not start (e.g. screen locked).
+        XCTAssertFalse(
+            PlaybackEngine.shouldPauseOnWillResignActive(
+                continuesInBackground: false,
+                allowsAutomaticPiP: true,
+                isPiPPossible: true,
+                isPiPActive: false
+            )
+        )
+        XCTAssertTrue(
+            PlaybackEngine.shouldPauseOnDidEnterBackground(
+                continuesInBackground: false,
+                isPiPActive: false
+            )
+        )
+
+        // Long player already in active PiP: stays playing across resign active and background.
+        XCTAssertFalse(
+            PlaybackEngine.shouldPauseOnWillResignActive(
+                continuesInBackground: false,
+                allowsAutomaticPiP: true,
+                isPiPPossible: true,
+                isPiPActive: true
+            )
+        )
+        XCTAssertFalse(
+            PlaybackEngine.shouldPauseOnDidEnterBackground(
+                continuesInBackground: false,
+                isPiPActive: true
+            )
+        )
+    }
+
+    func testShortFeedEnginePausesAVPlayerImmediatelyOnWillResignActiveAndRespectsBackgroundListening() throws {
+        let store = AppStore(repository: MockMediaRepository.shared)
+        store.attachCore(state: .unavailable, client: nil, repository: nil)
+        let engine = PlaybackEngine(store: store)
+        engine.isShortForm = true
+        engine.allowsAutomaticPiP = false
+        addTeardownBlock { @MainActor in engine.close() }
+
+        let session = try makePlayableOfflineSession()
+        engine.openOffline(session, card: session.card)
+        XCTAssertTrue(engine.state.isPlaying)
+        XCTAssertFalse(engine.isAVPlayerPaused, "AVPlayer should be active/buffering before resign active")
+
+        // Locking screen or entering switcher fires willResignActive first: AVPlayer must pause immediately.
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        XCTAssertTrue(engine.isAVPlayerPaused, "short-feed AVPlayer must pause immediately on willResignActive")
+        XCTAssertTrue(engine.state.isPlaying, "user playback intent should stay true for foreground resume")
+
+        // Returning from a transient resign-active (e.g. Control Center) resumes playback cleanly.
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertFalse(engine.isAVPlayerPaused, "transient resign-active should resume when becoming active again")
+
+        // Full lock / background sequence keeps AVPlayer paused.
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        XCTAssertTrue(engine.isAVPlayerPaused)
+
+        // Returning to foreground resumes the offline playback cleanly.
+        NotificationCenter.default.post(name: .myDouyinWillEnterForeground, object: store)
+        XCTAssertFalse(engine.isAVPlayerPaused)
+
+        // Enabling background listening (听抖音) must keep playback running across lock/background.
+        engine.continuesInBackground = true
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        XCTAssertFalse(engine.isAVPlayerPaused, "听抖音 background listening must not pause on lock/background")
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    private func makePlayableOfflineSession() throws -> PlaySessionData {
+        let card = MediaCard(
+            id: "dy-1290", source: .douyin, title: "短视频", subtitle: "", author: "作者", authorId: "u-1",
+            aspect: .vertical, badge: "", categoryTag: "", score: "", durationSec: 30, progressSec: 0,
+            episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "",
+            likeCountText: "", commentCountText: "", publishedText: "", artworkMood: .inkPorcelain,
+            artworkMonogram: "短", coverURL: nil
+        )
+        let localURL = try XCTUnwrap(URL(string: "http://127.0.0.1:1/test-1290.mp4"))
+        return PlaySessionData(
+            sessionId: "", card: card, authorAvatarURL: nil, streamURL: localURL, streamKind: .progressive,
+            headers: [:], audioURL: nil, volumeGain: 1, aspectRatio: 9.0 / 16.0, durationSec: 30,
+            resumePositionSec: 0, skipIntroSec: 0, skipOutroSec: 0, qualities: [], audioQualities: [],
+            routes: [], episodes: [], currentEpisodeIndex: 0, chapters: [], subtitles: [],
+            danmaku: DanmakuSourceInfo(supported: false, isLive: false, endpoint: "", wsEndpoint: ""),
+            actions: PlayActionState(canLike: false, liked: false, canCollect: false, collected: false, canFollow: false, followed: false, likeCount: 0, commentCount: 0),
+            nextCard: nil
+        )
+    }
+}
