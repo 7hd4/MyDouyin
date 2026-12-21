@@ -2835,7 +2835,7 @@ func (p *pluginMode) Chapter(ctx context.Context, bookID, itemID string) (ReadCh
 		if img.Inline || img.Index < 0 || img.Index >= len(paras) {
 			continue
 		}
-		if u := p.e.ImageURL(p.mode, strings.TrimSpace(img.URL)); u != "" {
+		if u := p.e.readerImageURL(p.mode, strings.TrimSpace(img.URL)); u != "" {
 			images = append(images, ReadImage{Index: img.Index, URL: u, Ratio: img.Ratio})
 		}
 	}
