@@ -806,6 +806,18 @@ internal fun nextPlaybackAfterEnd(
 internal fun loopsOnPhone(session: PlaySession): Boolean =
     !session.isLive && session.episodes.size <= 1 && session.source != Mode.HONGGUO && session.playableNextCard() == null
 
+/** Previous episode metadata for cross-episode horizontal rewind in 红果 dramas (#1258). */
+internal data class PreviousEpisodeInfo(val episode: Episode, val number: Int) {
+    val durationMs: Long get() = episode.durationSec.coerceAtLeast(0) * 1000L
+}
+
+internal fun previousEpisodeInfo(session: PlaySession?): PreviousEpisodeInfo? {
+    if (session == null || session.source != Mode.HONGGUO || session.episodes.size <= 1) return null
+    val pos = session.episodes.indexOfFirst { it.index == session.currentEpisodeIndex }
+    if (pos <= 0) return null
+    return PreviousEpisodeInfo(episode = session.episodes[pos - 1], number = pos)
+}
+
 /** The background audio the dock orb and the tablet mini bar show and control. */
 internal interface BackgroundAudio {
     val session: PlaySession?
@@ -2654,7 +2666,7 @@ class AppViewModel internal constructor(
      * Plays a finished download from the core's loopback file server, without asking the platform again. A drama's
      * other finished episodes come along as its episodes, so auto-play and the picker go on offline (#1068).
      */
-    internal fun openDownload(item: DownloadItem) {
+    internal fun openDownload(item: DownloadItem, seekFromEndMs: Long? = null) {
         val c = client ?: return
         val drama = offlineEpisodes(downloads.items, item).takeIf { eps -> eps.size > 1 && eps.any { it.jobId == item.jobId } }
         val card = MediaCard(
@@ -2688,7 +2700,12 @@ class AppViewModel internal constructor(
         playOrigin = card
         audioPlayerMinimized = false
         if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live = false))
-        playback.open(session, PlayRequest(item.source, item.id, episodeIndex = item.episodeIndex, episodeId = item.episodeId), origin = card)
+        playback.open(
+            session,
+            PlayRequest(item.source, item.id, episodeIndex = item.episodeIndex, episodeId = item.episodeId),
+            origin = card,
+            seekFromEndMs = seekFromEndMs,
+        )
     }
 
     /** The latest 「AI 找片」 question on the phone search page and the plugin's answer. */
@@ -3259,7 +3276,12 @@ class AppViewModel internal constructor(
         return true
     }
 
-    private fun resolve(request: PlayRequest, startAtSec: Int? = null, beforeOpen: (() -> Unit)? = null) {
+    private fun resolve(
+        request: PlayRequest,
+        startAtSec: Int? = null,
+        seekFromEndMs: Long? = null,
+        beforeOpen: (() -> Unit)? = null,
+    ) {
         val c = client ?: return
         episodeSwitch.resolving(request)
         offlineDrama = null
@@ -3294,13 +3316,18 @@ class AppViewModel internal constructor(
                 return@launch
             }
             if (inShortFeed) beforeOpen?.invoke()
-            onSessionResolved(checkNotNull(pending), request, startAtSec)
+            onSessionResolved(checkNotNull(pending), request, startAtSec, seekFromEndMs)
         }
     }
 
-    private fun onSessionResolved(s: PlaySession, request: PlayRequest, startAtSec: Int?) {
+    private fun onSessionResolved(
+        s: PlaySession,
+        request: PlayRequest,
+        startAtSec: Int?,
+        seekFromEndMs: Long? = null,
+    ) {
         if (remote is RemoteState.LongPlayer || inShortFeed) {
-            playback.open(s, request, startAtSec, playOrigin)
+            playback.open(s, request, startAtSec, playOrigin, seekFromEndMs)
             // A short that looped ([onPlaybackEnded]) left its player repeating; each item starts plain.
             playback.player?.repeatMode = Player.REPEAT_MODE_OFF
             if (s.source == Mode.XIMALAYA) audioOrigin = playOrigin
@@ -3397,21 +3424,21 @@ class AppViewModel internal constructor(
         resolve(r.copy(id = id, routeId = routeId, episodeIndex = ep.index, episodeId = ep.id), startAtSec = 0)
     }
 
-    fun playEpisode(index: Int) {
+    fun playEpisode(index: Int, seekFromEndMs: Long? = null) {
         val s = playback.session ?: return
         offlineDrama?.takeIf { s.sessionId.isEmpty() && it.first().id == s.id }?.let { drama ->
-            drama.firstOrNull { it.episodeIndex == index }?.let(::openDownload)
+            drama.firstOrNull { it.episodeIndex == index }?.let { openDownload(it, seekFromEndMs = seekFromEndMs) }
             return
         }
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
         episodeSwitch.begin(s.id, ep.index)
         val req = r.copy(episodeIndex = ep.index, episodeId = ep.id)
-        val start = if (s.source == Mode.HONGGUO) null else 0
+        val start = if (seekFromEndMs != null || s.source == Mode.HONGGUO) null else 0
         val cached = prefetched.remove(prefetchKey(req))
         if (cached != null) {
             resolveJob?.cancel()
-            onSessionResolved(cached, req, startAtSec = start)
+            onSessionResolved(cached, req, startAtSec = start, seekFromEndMs = seekFromEndMs)
             return
         }
         if (playback.canSeamlessEpisodeSwitch()) {
@@ -3419,7 +3446,13 @@ class AppViewModel internal constructor(
         } else {
             playback.prepareSwitch()
         }
-        resolve(req, start)
+        resolve(req, start, seekFromEndMs = seekFromEndMs)
+    }
+
+    /** Rewinds past 00:00 of the current 红果 episode into the tail of the previous episode (#1258). */
+    internal fun rewindToPreviousEpisode(overflowMs: Long) {
+        val prev = previousEpisodeInfo(playback.session) ?: return
+        playEpisode(prev.episode.index, seekFromEndMs = overflowMs.coerceAtLeast(0L))
     }
 
     private fun episodeStep(delta: Int) {
