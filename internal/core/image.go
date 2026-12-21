@@ -254,9 +254,19 @@ func acceptsHEIF(r *http.Request) bool {
 	return accept == "" || strings.Contains(accept, "image/heic") || strings.Contains(accept, "image/heif")
 }
 
-// maxCoverPixels bounds the picture heicToJPEG decodes, 64 MB as RGBA, as
-// decodeNativeImage bounds the desktop's: the core runs on the TV.
-const maxCoverPixels = 16 << 20
+// readerImageURL proxies a chapter illustration with format=jpeg so Android
+// 6–10 and clients without HEIC support never receive raw HEIC bytes (#1104).
+func (e *env) readerImageURL(m Mode, raw string) string {
+	u := e.ImageURL(m, raw)
+	if u == "" {
+		return ""
+	}
+	return u + "&format=jpeg"
+}
+
+// maxCoverPixels bounds the picture heicToJPEG decodes: 32M pixels covers tall
+// vertical comic/book strips (e.g. 1200×16000 in 半小时漫画) as well as covers.
+const maxCoverPixels = 32 << 20
 
 // heicToJPEG re-encodes a HEIC cover as JPEG, or returns nil when it does not
 // decode, and the route serves the original bytes as before.

@@ -968,7 +968,7 @@ func (f *fanqieMode) Chapter(ctx context.Context, bookID, itemID string) (ReadCh
 		out.Paragraphs = ch.Paragraphs
 		for i := range ch.Paragraphs { // a publication's pictures (#1218)
 			if im, ok := ch.Images[i]; ok {
-				if u := f.e.ImageURL(ModeFanqie, im.URL); u != "" {
+				if u := f.e.readerImageURL(ModeFanqie, im.URL); u != "" {
 					out.Images = append(out.Images, ReadImage{Index: i, URL: u, Ratio: im.Ratio})
 				}
 			}
