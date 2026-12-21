@@ -25,6 +25,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         router.shell = shell
 
         let window = UIWindow(windowScene: windowScene)
+        window.backgroundColor = store.opensImmersive(for: store.activeMode) ? .black : Theme.canvas
         window.rootViewController = shell
         window.tintColor = Theme.accent(for: store.activeMode)
         window.overrideUserInterfaceStyle = store.settings.appearance.interfaceStyle
@@ -48,6 +49,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         ) { [weak window] _ in
             Task { @MainActor in
                 window?.tintColor = Theme.accent(for: store.activeMode)
+                window?.backgroundColor = store.opensImmersive(for: store.activeMode) ? .black : Theme.canvas
             }
         }
 
