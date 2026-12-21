@@ -153,52 +153,33 @@ func (a *app) browserFocusOrOpenOmnibox(c *ui.Context) {
 	a.openNewBrowserTab()
 }
 
-func (a *app) browserWindowKeys(c *ui.Context, modalOpen, textFocused bool) {
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyB, func() {
-		if !c.ShortcutRepeated() {
-			a.toggleBrowserMode()
+// browserActionKeys runs fn on a press of id's keys, on the window. A key
+// without Ctrl, Alt or ⌘ waits while text is typed (#1209).
+func (a *app) browserActionKeys(c *ui.Context, id keyActionID, typing bool, fn func()) {
+	for _, k := range a.bound(id).combos {
+		if typing && k.mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 {
+			continue
 		}
-	})
+		c.OnWindowShortcut(k.mods, k.key, func() {
+			if !c.ShortcutRepeated() {
+				fn()
+			}
+		})
+	}
+}
+
+func (a *app) browserWindowKeys(c *ui.Context, modalOpen, textFocused bool) {
+	a.browserActionKeys(c, actBrowserMode, textFocused, a.toggleBrowserMode)
 	if !a.browser.on || modalOpen || a.browser.groupRenameID != 0 {
 		return
 	}
-	c.OnWindowShortcut(ui.Cmd, ui.KeyT, func() {
-		if !c.ShortcutRepeated() {
-			a.openNewBrowserTab()
-		}
-	})
-	c.OnWindowShortcut(ui.Cmd, ui.KeyW, func() {
-		if !c.ShortcutRepeated() {
-			a.browserHandleCloseShortcut(a.win)
-		}
-	})
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
-		if !c.ShortcutRepeated() {
-			a.reopenClosedBrowserTab()
-		}
-	})
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyA, func() {
-		if !c.ShortcutRepeated() {
-			a.toggleBrowserTabSwitcher()
-		}
-	})
-	c.OnWindowShortcut(ui.Cmd, ui.KeyL, func() {
-		if !c.ShortcutRepeated() {
-			a.browserFocusOrOpenOmnibox(c)
-		}
-	})
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() {
-		if !c.ShortcutRepeated() {
-			a.cycleBrowserTab(-1)
-		}
-	})
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() {
-		if !c.ShortcutRepeated() {
-			a.cycleBrowserTab(1)
-		}
-	})
-	c.OnWindowShortcut(ui.Cmd, ui.KeyBackslash, func() {
-		if !c.ShortcutRepeated() && a.browserLayout() == browserTabsSide {
+	a.browserActionKeys(c, actBrowserNewTab, textFocused, func() { a.openNewBrowserTab() })
+	a.browserActionKeys(c, actBrowserCloseTab, textFocused, func() { a.browserHandleCloseShortcut(a.win) })
+	a.browserActionKeys(c, actBrowserReopenTab, textFocused, func() { a.reopenClosedBrowserTab() })
+	a.browserActionKeys(c, actBrowserSwitcher, textFocused, a.toggleBrowserTabSwitcher)
+	a.browserActionKeys(c, actBrowserOmnibox, textFocused, func() { a.browserFocusOrOpenOmnibox(c) })
+	a.browserActionKeys(c, actBrowserSidebar, textFocused, func() {
+		if a.browserLayout() == browserTabsSide {
 			a.toggleBrowserSideCollapsed()
 		}
 	})
@@ -221,11 +202,7 @@ func (a *app) browserWindowKeys(c *ui.Context, modalOpen, textFocused bool) {
 				}
 			})
 		}
-		c.OnWindowShortcut(ui.Cmd, ui.KeyR, func() {
-			if !c.ShortcutRepeated() {
-				a.browserReloadActiveTab()
-			}
-		})
+		a.browserActionKeys(c, actBrowserReload, false, func() { a.browserReloadActiveTab() })
 	}
 }
 
@@ -241,16 +218,6 @@ func (a *app) browserTabKeys(c *ui.Context, textFocused bool) {
 			}
 		})
 	}
-	c.OnShortcut(ui.Cmd|ui.Alt, ui.KeyLeft, func() {
-		if !c.ShortcutRepeated() {
-			a.cycleBrowserTab(-1)
-		}
-	})
-	c.OnShortcut(ui.Cmd|ui.Alt, ui.KeyRight, func() {
-		if !c.ShortcutRepeated() {
-			a.cycleBrowserTab(1)
-		}
-	})
 	if !textFocused && !c.Focused(a.browser.switcherBox) && !c.Focused(a.browser.groupRenameBox) {
 		c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
 			if !c.ShortcutRepeated() {
@@ -269,11 +236,6 @@ func (a *app) browserTabKeys(c *ui.Context, textFocused bool) {
 				}
 			})
 		}
-		c.OnShortcut(ui.Cmd, ui.KeyR, func() {
-			if !c.ShortcutRepeated() {
-				a.browserReloadActiveTab()
-			}
-		})
 	}
 }
 
@@ -407,19 +369,20 @@ func (a *app) browserWrapContent(c *ui.Context, inner func()) {
 	})
 
 	if a.browser.on && len(a.browser.tabs) > 1 && !a.browser.switcherOpen && a.browser.groupRenameID == 0 && !a.settingsOpen {
-		if !a.browser.panelTabsActive || !a.panelTabShortcutBound(actPanelTabNext, ui.Ctrl, ui.KeyTab) {
-			c.OnWindowShortcut(ui.Ctrl, ui.KeyTab, func() {
-				if !c.ShortcutRepeated() {
-					a.cycleBrowserTab(1)
+		// Here, after the content, where a side panel has said whether it
+		// shows its tabs: a key they share is theirs then (#1171).
+		for id, d := range map[keyActionID]int{actBrowserNextTab: 1, actBrowserPrevTab: -1} {
+			for _, k := range a.bound(id).combos {
+				if a.browser.panelTabsActive && (a.panelTabShortcutBound(actPanelTabNext, k.mods, k.key) || a.panelTabShortcutBound(actPanelTabPrev, k.mods, k.key)) ||
+					k.mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 && c.FocusTakesText() {
+					continue
 				}
-			})
-		}
-		if !a.browser.panelTabsActive || !a.panelTabShortcutBound(actPanelTabPrev, ui.Ctrl|ui.Shift, ui.KeyTab) {
-			c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyTab, func() {
-				if !c.ShortcutRepeated() {
-					a.cycleBrowserTab(-1)
-				}
-			})
+				c.OnWindowShortcut(k.mods, k.key, func() {
+					if !c.ShortcutRepeated() {
+						a.cycleBrowserTab(d)
+					}
+				})
+			}
 		}
 	}
 }

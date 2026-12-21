@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"log"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -462,11 +463,38 @@ func (a *app) globalShortcuts() globalShortcutHost {
 	return nil
 }
 
+// boundAccelerator is every key of action id as mygo.GlobalShortcut takes
+// them, a line each: a global action's backup keys work system wide too
+// (#1209). "" for none.
 func (a *app) boundAccelerator(id keyActionID) string {
-	if ks := a.bound(id).combos; len(ks) > 0 {
-		return ks[0].accelerator()
+	accs := make([]string, len(a.bound(id).combos))
+	for i, k := range a.bound(id).combos {
+		accs[i] = k.accelerator()
 	}
-	return ""
+	return strings.Join(accs, "\n")
+}
+
+// registerAccelerators registers each line of want, and returns those
+// taken, unregistered again, with the first error: all of an action's keys
+// work, or none.
+func registerAccelerators(gs globalShortcutHost, want string, fn func()) error {
+	var done []string
+	for acc := range strings.SplitSeq(want, "\n") {
+		if err := gs.Register(acc, fn); err != nil {
+			for _, d := range done {
+				gs.Unregister(d)
+			}
+			return fmt.Errorf("%s: %w", acc, err)
+		}
+		done = append(done, acc)
+	}
+	return nil
+}
+
+func unregisterAccelerators(gs globalShortcutHost, accs string) {
+	for acc := range strings.SplitSeq(accs, "\n") {
+		gs.Unregister(acc)
+	}
 }
 
 func (a *app) mainPlayControl() (toggle func(), playing bool) {
@@ -574,15 +602,15 @@ func (a *app) applyBossKey() {
 	wantPlay := a.boundAccelerator(actGlobalPlay)
 	wantMute := a.boundAccelerator(actGlobalMute)
 	if a.bossAcc != "" && a.bossAcc != wantBoss {
-		gs.Unregister(a.bossAcc)
+		unregisterAccelerators(gs, a.bossAcc)
 		a.bossAcc = ""
 	}
 	if a.globalPlayAcc != "" && a.globalPlayAcc != wantPlay {
-		gs.Unregister(a.globalPlayAcc)
+		unregisterAccelerators(gs, a.globalPlayAcc)
 		a.globalPlayAcc = ""
 	}
 	if a.globalMuteAcc != "" && a.globalMuteAcc != wantMute {
-		gs.Unregister(a.globalMuteAcc)
+		unregisterAccelerators(gs, a.globalMuteAcc)
 		a.globalMuteAcc = ""
 	}
 	sync := func(want string, acc, keyErr *string, label string, fn func()) {
@@ -590,14 +618,14 @@ func (a *app) applyBossKey() {
 			return
 		}
 		if *acc != "" {
-			gs.Unregister(*acc)
+			unregisterAccelerators(gs, *acc)
 		}
 		*acc, *keyErr = "", ""
 		if want == "" {
 			return
 		}
-		if err := gs.Register(want, fn); err != nil {
-			log.Printf("douyin: %s %s: %v", label, want, err)
+		if err := registerAccelerators(gs, want, fn); err != nil {
+			log.Printf("douyin: %s: %v", label, err)
 			*keyErr = "这个键被别的程序占用了，换一个"
 			return
 		}
@@ -615,7 +643,7 @@ func (a *app) unregisterGlobalKeys() {
 	}
 	for _, acc := range []*string{&a.bossAcc, &a.globalPlayAcc, &a.globalMuteAcc, &a.stealth.acc} {
 		if *acc != "" {
-			gs.Unregister(*acc)
+			unregisterAccelerators(gs, *acc)
 			*acc = ""
 		}
 	}

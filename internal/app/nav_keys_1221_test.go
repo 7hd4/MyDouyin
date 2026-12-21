@@ -28,7 +28,7 @@ func TestPageBackForwardKeys1221(t *testing.T) {
 		t.Fatalf("Alt+→ shows %d pages, want @作者 back", len(a.pages))
 	}
 
-	a.bindKey(actNavBack, keyCombo{ui.Alt, ui.KeyB})
+	a.bindKey(actNavBack, 0, keyCombo{ui.Alt, ui.KeyB})
 	tt.Frame()
 	tt.Key(ui.Alt, ui.KeyB)
 	tt.Frame()

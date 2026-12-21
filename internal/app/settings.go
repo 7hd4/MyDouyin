@@ -58,10 +58,10 @@ type settings struct {
 	LiveStay              bool          `json:"liveStay,omitempty"` // 连播刷到直播间 stays there (#1020); false, as before it was a choice, skips it after 10 s
 	HideDouyinHot         bool          `json:"hideDouyinHot,omitempty"`
 	HideDouyinGuess       bool          `json:"hideDouyinGuess,omitempty"` // 隐藏抖音猜你想搜 (#1188)
-	SkipAds               bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
-	DouyinFilter          dyFilter      `json:"douyinFilter,omitzero"`  // how far SkipAds goes, and 推荐流过滤与屏蔽 (#908, #909)
-	QuietLikes            bool          `json:"quietLikes,omitempty"`   // 点赞不计入通知红点 (#766)
-	LoudnessNorm          bool          `json:"loudnessNorm,omitempty"` // 音量均衡
+	SkipAds               bool          `json:"skipAds,omitempty"`         // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
+	DouyinFilter          dyFilter      `json:"douyinFilter,omitzero"`     // how far SkipAds goes, and 推荐流过滤与屏蔽 (#908, #909)
+	QuietLikes            bool          `json:"quietLikes,omitempty"`      // 点赞不计入通知红点 (#766)
+	LoudnessNorm          bool          `json:"loudnessNorm,omitempty"`    // 音量均衡
 	Danmaku               bool          `json:"danmaku"`
 	DanmakuSpeed          float64       `json:"danmakuSpeed,omitempty"`
 	DanmakuSize           float32       `json:"danmakuSize,omitempty"`
@@ -1706,6 +1706,8 @@ func (a *app) keyNote(id keyActionID) string {
 		return onOff(a.globalMuteErr != "", a.globalMuteErr, globalMuteKeyNote)
 	case actAppMute:
 		return appMuteKeyNote
+	case actBrowserNextTab, actBrowserPrevTab:
+		return "右侧面板显示标签时，与右侧面板切换标签页相同的键归面板"
 	}
 	return ""
 }
@@ -3598,18 +3600,14 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 				r := a.keyRec
 				if r == nil || r.id != id {
 					s.row(act.what, a.keyNote(id), func() {
-						b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label(tl("修改" + act.what + "的快捷键"))
-						pill(b, a.bound(id).name, onOff(b.Hovered(), pal.accent, pal.hairline))
-						if b.Clicked() {
-							a.keyRec = &keyRecording{id: id, focus: true, other: actNone}
-						}
+						a.keyPills(c, id, pill)
 					})
 					continue
 				}
 				s.row(act.what, r.note, func() {
 					// It holds the focus, so that Escape comes to it before 设置,
 					// which would close.
-					rec := ui.Row(c.Key("key-rec")).Gap(8).Focusable().FocusRing(false).Label(tl("录制" + act.what + "的快捷键")).ObserveInput(a.recordKey)
+					rec := ui.Row(c.Key("key-rec")).Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Focusable().FocusRing(false).Label(tl("录制" + act.what + "的快捷键")).ObserveInput(a.recordKey)
 					rec.OnShortcut(0, ui.KeyEscape, func() { a.keyRec = nil })
 					if r.focus {
 						rec.Focus()
@@ -3617,13 +3615,14 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 					} else if rec.FocusLeft() {
 						a.keyRec = nil
 					}
-					if r.other == actNone {
-						pill(rec, "按下新的快捷键或鼠标侧键，Esc 取消，⌫ 清除", pal.accent)
-						return
-					}
 					rec.Children(func() {
+						if r.other == actNone {
+							pill(ui.Row(c), "按下新的快捷键或鼠标侧键，Esc 取消，⌫ 清除", pal.accent)
+							a.keyModToggles(c, r)
+							return
+						}
 						if ui.Button(c.Key("key-swap"), tl("交换")).Clicked() {
-							a.bindKey(id, r.combo)
+							a.bindKey(id, r.slot, r.combo)
 							a.keyRec = nil
 						}
 						if ui.Button(c.Key("key-cancel"), tl("取消")).Clicked() {
@@ -3637,6 +3636,75 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 	if !matchedAny {
 		ui.Text(c, tl("没有匹配的快捷键")).FontSize(13).TextColor(pal.muted).Padding(24, 0, 24, 0)
 	}
+}
+
+// keyPills are action id's keys in 快捷键, one pill each: a click records a
+// key in its place, × takes it away and + records one more (#1209).
+func (a *app) keyPills(c *ui.Context, id keyActionID, pill func(ui.Element, string, ui.Color)) {
+	act := keyActions[id]
+	keys := a.bound(id).combos
+	record := func(slot int) { a.keyRec = &keyRecording{id: id, slot: slot, focus: true, other: actNone} }
+	// It wraps, each key with its ×, rather than push past the row.
+	ui.Row(c.Key("keys-" + act.id)).Wrap().Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Children(func() {
+		if len(keys) == 0 {
+			b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label(tl("修改" + act.what + "的快捷键"))
+			pill(b, "未设置", onOff(b.Hovered(), pal.accent, pal.hairline))
+			if b.Clicked() {
+				record(0)
+			}
+			return
+		}
+		for i, k := range keys {
+			label := "修改" + act.what + "的快捷键"
+			if i > 0 {
+				label = "修改" + act.what + "的备用快捷键 " + k.label()
+			}
+			ui.Row(c.Key(fmt.Sprintf("key-pair-%s:%d", act.id, i))).AlignItems(ui.Center).Children(func() {
+				b := ui.ButtonBase(c.Key(fmt.Sprintf("key-%s:%d", act.id, i))).FocusRing(false).Label(tl(label))
+				pill(b, k.label(), onOff(b.Hovered(), pal.accent, pal.hairline))
+				if b.Clicked() {
+					record(i)
+				}
+				if iconButton(c.Key(fmt.Sprintf("key-del-%s:%d", act.id, i)), iconClose, 9, pal.faint, "删除"+act.what+"的快捷键 "+k.label()).Clicked() {
+					a.unbindKey(id, i)
+				}
+			})
+		}
+		if iconButton(c.Key("key-add-"+act.id), iconPlus, 12, pal.muted, "为"+act.what+"添加备用快捷键").Clicked() {
+			record(len(keys))
+		}
+	})
+}
+
+// keyModToggles tick Ctrl, Alt, Shift and Win (⌘) by hand while 快捷键
+// records, held with the next key pressed: a combo the system takes first,
+// as one with Win, still gets in (#1210). They keep the recorder's focus.
+func (a *app) keyModToggles(c *ui.Context, r *keyRecording) {
+	ui.Row(c.Key("key-mods")).Gap(4).AlignItems(ui.Center).Children(func() {
+		for _, m := range modNames {
+			on := r.mods&m.mod != 0
+			t := ui.Box(c.Key("key-mod-" + m.id)).Height(24).PaddingX(8).Radius(6).Center().Cursor(ui.CursorPointer).
+				Label(tl("手动按住 " + m.label)).AccessSelected(on).KeepFocus()
+			t.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+					r.mods ^= m.mod
+					return true
+				}
+				return false
+			})
+			switch {
+			case on:
+				t.Background(pal.accent.Alpha(0.16)).Border(1, pal.accent.Alpha(0.45))
+			case t.Hovered():
+				t.Background(pal.press).Border(1, pal.hairline)
+			default:
+				t.Border(1, pal.hairline)
+			}
+			t.Children(func() {
+				ui.Text(c, tl(m.label)).FontSize(11.5).FontWeight(onOff(on, 600, 500)).TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
+			})
+		}
+	})
 }
 
 func (a *app) settingsAboutBody(s *settingsUI) {

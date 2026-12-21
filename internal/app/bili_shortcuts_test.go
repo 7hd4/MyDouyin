@@ -330,8 +330,9 @@ func TestBiliBackShortcutAcrossPagesAndRebinding(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyK)
 	tt.Frame()
-	if a.bound(actBiliLike).name != "U" || a.bound(actBiliBack).name != "K" {
-		t.Fatalf("rebound names: like=%q back=%q, want U / K", a.bound(actBiliLike).name, a.bound(actBiliBack).name)
+	// The click records in place of the first key alone: macOS keeps ⌫ (#1209).
+	if a.bound(actBiliLike).name != "U" || a.bound(actBiliBack).combos[0] != (keyCombo{0, ui.KeyK}) {
+		t.Fatalf("rebound names: like=%q back=%q, want U / K first", a.bound(actBiliLike).name, a.bound(actBiliBack).name)
 	}
 	a.settingsOpen = false
 	tt.Frame()
@@ -366,7 +367,7 @@ func TestBiliBackShortcutAcrossPagesAndRebinding(t *testing.T) {
 	flushTestSettings(t, a)
 	next := &app{}
 	next.loadSettings(a.settingsFile)
-	if next.bound(actBiliLike).name != "U" || next.bound(actBiliBack).name != "K" {
+	if next.bound(actBiliLike).name != "U" || !slices.Equal(next.bound(actBiliBack).combos, a.bound(actBiliBack).combos) {
 		t.Fatalf("persisted bindings: like=%q back=%q, want U / K", next.bound(actBiliLike).name, next.bound(actBiliBack).name)
 	}
 }
