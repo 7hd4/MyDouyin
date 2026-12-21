@@ -1026,7 +1026,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
             let layoutSection = NSCollectionLayoutSection(group: group)
-            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: Theme.Space.sm, trailing: 0)
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: 0, bottom: Theme.Space.sm, trailing: 0)
             return layoutSection
 
         case .continueResume:
@@ -1912,14 +1912,23 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             items.removeAll { shown.contains($0.id) }
         }
 
-        if channel.kind == .live {
-            let hasRooms = !items.isEmpty
-            appendHero(limit: 3)
-            if hasRooms { result.append(.multiLiveCallout) }
-            appendShelves()
-            if !items.isEmpty {
-                result.append(.liveGrid(title: "全部直播间", items: items))
+        func appendLiveSections() {
+            var liveItems = items
+            if let hero = feed.hero, !liveItems.contains(where: { $0.id == hero.id }) {
+                liveItems.insert(hero, at: 0)
             }
+            let ordered = Self.orderedLiveCards(liveItems)
+            if ordered.contains(where: { $0.liveBroadcastState != .offline }) {
+                result.append(.multiLiveCallout)
+            }
+            appendShelves()
+            if !ordered.isEmpty {
+                result.append(.liveGrid(title: feed.shelves.isEmpty ? nil : "全部直播间", items: ordered))
+            }
+        }
+
+        if channel.kind == .live {
+            appendLiveSections()
             return result
         }
 
@@ -1979,13 +1988,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             }
 
         case .liveHub:
-            let hasRooms = !items.isEmpty
-            appendHero(limit: 4)
-            if hasRooms { result.append(.multiLiveCallout) }
-            appendShelves()
-            if !items.isEmpty {
-                result.append(.liveGrid(title: "全部直播间", items: items))
-            }
+            appendLiveSections()
 
         case .books:
             appendHero(limit: 4)
@@ -2005,6 +2008,17 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         }
 
         return result
+    }
+
+    static func orderedLiveCards(_ items: [MediaCard]) -> [MediaCard] {
+        items.enumerated()
+            .sorted { lhs, rhs in
+                let lRank = lhs.element.liveBroadcastState.sortRank
+                let rRank = rhs.element.liveBroadcastState.sortRank
+                if lRank != rRank { return lRank < rRank }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
     }
 
     private func heroShowcaseItems(hero: MediaCard?, pool: [MediaCard], limit: Int) -> [MediaCard] {
@@ -2202,7 +2216,9 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     /// Opens the 2×2 grid on the first live room on screen.
     @objc private func didTapMultiLive() {
-        let onScreen = sections.flatMap(\.playlist).first(where: \.isLive)
+        let playlist = sections.flatMap(\.playlist)
+        let onScreen = playlist.first { $0.liveBroadcastState == .live }
+            ?? playlist.first { $0.liveBroadcastState == .replay }
         guard let first = onScreen else {
             ToastPresenter.show("暂无开播的直播间", in: self)
             return
@@ -2555,7 +2571,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
 
         case .shelf(let shelf):
             let card = shelf.items[indexPath.item]
-            if card.isLive {
+            if card.source == .live || card.isLive {
                 guard let cell = collectionView.dequeueReusableCell(
                     withReuseIdentifier: LiveRoomCardCell.reuseId,
                     for: indexPath
