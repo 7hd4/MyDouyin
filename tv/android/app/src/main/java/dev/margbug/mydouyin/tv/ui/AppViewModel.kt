@@ -1103,6 +1103,16 @@ private fun qualityLinesOf(label: String): Int? {
     }
 }
 
+private val HONGGUO_QUALITY_RESOLUTIONS = setOf(0, 1080, 720, 540, 480, 360)
+
+/** Maps a Hongguo player quality option id ("智能", "1080p", "720P", etc.) to [TvSettings.hongguoResolution]. */
+internal fun hongguoResolutionForQuality(id: String): Int? {
+    val trimmed = id.trim()
+    if (trimmed.isEmpty() || trimmed == "智能" || trimmed.equals("auto", ignoreCase = true)) return 0
+    val lines = qualityLinesOf(trimmed) ?: return null
+    return lines.takeIf { it in HONGGUO_QUALITY_RESOLUTIONS }
+}
+
 /**
  * The finest of an on-demand title's [qualities] with fewer lines than the active one, or null when
  * none is known to be lower. VOD lists come in each source's own order (Douyin puts 智能 first).
@@ -3358,8 +3368,21 @@ class AppViewModel internal constructor(
             resetLiveRecoveryState()
         }
         if (r.source == Mode.DOUYIN) rememberDouyinQuality(id, isLive)
+        if (r.source == Mode.HONGGUO && !isLive) rememberHongguoQuality(id)
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(quality = id), resumeSec)
+    }
+
+    /**
+     * A quality picked in a Hongguo player persists to [TvSettings.hongguoResolution] ("智能" / ""
+     * maps to 0), matching Douyin's preference persistence (#1273). Automatic decoder step-downs do
+     * not come here, so they never overwrite the preference.
+     */
+    private fun rememberHongguoQuality(id: String) {
+        val target = hongguoResolutionForQuality(id) ?: return
+        if (target != settings.hongguoResolution) {
+            updateSettings { it.copy(hongguoResolution = target) }
+        }
     }
 
     /**

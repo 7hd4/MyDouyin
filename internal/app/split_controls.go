@@ -446,9 +446,14 @@ func (a *app) sideDanmaku(c *ui.Context, sp sidePlay, stage ui.Rect) {
 func (a *app) hgSideQualities(hp *hgPlayer) func() []sideOption {
 	return func() []sideOption {
 		shown := hp.qualityShown()
+		display := hp.qualityDisplayLabel()
 		var out []sideOption
 		for _, q := range hp.qualityOptions() {
-			out = append(out, sideOption{label: q, on: strings.EqualFold(q, shown), pick: func() { a.hgSetQuality(q) }})
+			itemLabel := q
+			if q == "智能" && shown == "智能" {
+				itemLabel = display
+			}
+			out = append(out, sideOption{label: itemLabel, on: strings.EqualFold(q, shown), pick: func() { a.hgSetQuality(q) }})
 		}
 		return out
 	}

@@ -1374,10 +1374,20 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		Actions: PlayActions{CanCollect: true, Collected: h.isFavorited(s.ID), FavoriteCount: s.FollowCount},
 	}
 	out.Drama = &DramaInfo{Score: s.Score}
-	quality := req.Quality
-	if quality == "" {
-		legacyHEVC, _ := req.Extra["legacyHevc"].(bool)
-		quality = hg.PreferredDefinition(pb, h.e.settings.Get().HongguoResolution, legacyHEVC)
+	rawQuality := strings.TrimSpace(req.Quality)
+	prefRes := h.e.settings.Get().HongguoResolution
+	legacyHEVC, _ := req.Extra["legacyHevc"].(bool)
+	isSmart := false
+	quality := rawQuality
+	switch strings.ToLower(rawQuality) {
+	case "", smartQuality, "auto":
+		if rawQuality == "" && prefRes > 0 {
+			quality = hg.PreferredDefinition(pb, prefRes, legacyHEVC)
+			isSmart = quality == ""
+		} else {
+			quality = hg.PreferredDefinition(pb, 0, legacyHEVC)
+			isSmart = true
+		}
 	}
 	chosen, err := h.openStream(ctx, scope, pb, quality, key, &out)
 	if err != nil {
@@ -1388,15 +1398,7 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		out.AspectRatio = float64(chosen.Width) / float64(chosen.Height)
 		out.IsVertical = chosen.Height > chosen.Width
 	}
-	seen := map[string]bool{}
-	for _, st := range hg.OrderedStreams(pb, "", hgPreferH264) {
-		def := adaptFirst(st.Definition, st.Quality)
-		if def == "" || seen[def] {
-			continue
-		}
-		seen[def] = true
-		out.Qualities = append(out.Qualities, Quality{ID: def, Label: def, Active: def == adaptFirst(chosen.Definition, chosen.Quality)})
-	}
+	out.Qualities = hgPlayQualities(pb, chosen, isSmart)
 	ep.Duration = adaptFirstDur(pb.Duration, ep.Duration)
 	syncWG.Wait()
 	hist, _ := h.hist.Get(s.ID)
@@ -1547,6 +1549,42 @@ func adaptFirstDur(ds ...time.Duration) time.Duration {
 		}
 	}
 	return 0
+}
+
+// hgPlayQualities builds the quality selector list for a Hongguo PlaySession:
+// when multiple playable definitions exist, 智能 comes first (showing the
+// active actual resolution such as "智能 · 1080P" when 智能 is active),
+// followed by each playable manual definition (#1273). Single-definition
+// episodes keep that sole definition active directly.
+func hgPlayQualities(pb hg.Playback, chosen hg.Stream, isSmart bool) []Quality {
+	chosenDef := adaptFirst(chosen.Definition, chosen.Quality)
+	var manual []Quality
+	seen := map[string]bool{}
+	for _, st := range hg.OrderedStreams(pb, "", hgPreferH264) {
+		def := adaptFirst(st.Definition, st.Quality)
+		if def == "" || seen[def] {
+			continue
+		}
+		seen[def] = true
+		manual = append(manual, Quality{ID: def, Label: def, Active: !isSmart && def == chosenDef})
+	}
+	if len(manual) == 0 {
+		return nil
+	}
+	if len(manual) == 1 {
+		manual[0].Active = manual[0].ID == chosenDef
+		return manual
+	}
+	smartLabel := smartQuality
+	if isSmart {
+		if res := hg.FormatResolution(chosen); res != "" {
+			smartLabel = smartQuality + " · " + res
+		}
+	}
+	out := make([]Quality, 0, len(manual)+1)
+	out = append(out, Quality{ID: smartQuality, Label: smartLabel, Active: isSmart})
+	out = append(out, manual...)
+	return out
 }
 
 // openStream registers pb as the desktop opens it: with a separate audio
