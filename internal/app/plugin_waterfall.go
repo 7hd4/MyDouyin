@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +44,22 @@ const (
 	pluginWaterfallFooter         = 64 // title and author line under a cover, for balancing the columns
 	pluginWaterfallPrefetchMargin = 1400
 	pluginWaterfallPrefetchDwell  = 60 * time.Millisecond
+	// pluginWaterfallPagesAhead is how many pages of the list are kept below
+	// the window. A page of MyIns takes 2-3 s to come and its covers 1.5 s
+	// more (measured 2026-12-21), and at a reading pace that is about two
+	// pages of scrolling; asked for 1400 DIPs ahead, it came after the end
+	// had shown 正在加载.
+	pluginWaterfallPagesAhead = 2
 )
+
+// notePageHeight keeps how tall a page of l stands in columns that the
+// waterfall laid out as heights.
+func (l *pluginCardList) notePageHeight(heights []float32) {
+	if l == nil || l.page <= 1 || len(heights) == 0 {
+		return
+	}
+	l.pageH = slices.Max(heights) / float32(l.page-1)
+}
 
 // pluginWaterfall holds a waterfall plugin's channels and their lists.
 type pluginWaterfall struct {
@@ -594,7 +610,8 @@ func (a *app) pluginWaterfallFoot(c *ui.Context, p *pluginApp, key string, l *pl
 			onMore()
 		}
 	})
-	l.auto.loadWith(c, foot, len(l.items), l.hasMore && !l.loading && l.err == "", pluginWaterfallPrefetchMargin, pluginWaterfallPrefetchDwell, onMore)
+	margin := max(pluginWaterfallPrefetchMargin, pluginWaterfallPagesAhead*l.pageH)
+	l.auto.loadWith(c, foot, len(l.items), l.hasMore && !l.loading && l.err == "", margin, pluginWaterfallPrefetchDwell, onMore)
 }
 
 // pluginGuestRefused: the list failed for a guest of a plugin one can sign
@@ -658,6 +675,7 @@ func (a *app) pluginWaterfall(c *ui.Context, p *pluginApp, key string, l *plugin
 		columns[shortest] = append(columns[shortest], i)
 		heights[shortest] += colW/pluginWaterfallCardAspect(p, l.cardAspect, card) + pluginWaterfallFooter + gap
 	}
+	l.notePageHeight(heights)
 	ui.Row(c.Key(key)).Gap(gap).AlignItems(ui.Start).Children(func() {
 		for j, idx := range columns {
 			ui.Column(c.Key(fmt.Sprintf("%s:col:%d", key, j))).Width(colW).Gap(gap + 4).Children(func() {

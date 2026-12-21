@@ -386,6 +386,7 @@ func (a *app) pluginDeclarativeMasonry(c *ui.Context, p *pluginApp, key string, 
 		}
 		heights[shortest] += colW/ch.ClampCardAspect(card, p.manifest, pageAspect) + estFooterH + gap
 	}
+	seq.notePageHeight(heights)
 	ui.Row(c.Key(key)).Width(innerW).Gap(gap).AlignItems(ui.Start).Children(func() {
 		for j, idx := range columns {
 			ui.Column(c.Key(fmt.Sprintf("%s:col:%d", key, j))).Width(colW).Gap(gap).Children(func() {

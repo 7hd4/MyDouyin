@@ -501,6 +501,9 @@ type pluginCardList struct {
 	sticky     pluginStickyBar
 	auto       autoPager
 	gen        int
+	// pageH is how tall a page of items stands, as a waterfall last laid
+	// them out: how far ahead of the window its next page loads.
+	pageH float32
 }
 
 func newPluginCardList() *pluginCardList {
