@@ -373,12 +373,26 @@ func (l *liveApp) resetSplitRatios() {
 	l.rowPct = 50
 }
 
+func (a *app) liveActiveBrowserTab(l *liveApp) *browserTab {
+	if !a.browser.on || l == nil {
+		return nil
+	}
+	t := a.browserActiveTab()
+	if t != nil && t.kind == browserTabMode && t.mode == modeLive && (t.ml == l || l == a.ml) {
+		return t
+	}
+	return nil
+}
+
 func (a *app) liveEffectiveCellMuted(l *liveApp, slotIdx int) bool {
 	if l == nil || slotIdx < 0 || slotIdx >= len(l.cells) {
 		return true
 	}
 	_, paneMuted := a.sound(modeLive)
 	if paneMuted || l.globalMuted {
+		return true
+	}
+	if t := a.liveActiveBrowserTab(l); t != nil && t.muted {
 		return true
 	}
 	if l.soloSlot >= 0 {
@@ -391,13 +405,16 @@ func (a *app) liveEffectiveCellGain(l *liveApp, slotIdx int) (float64, bool) {
 	if l == nil || slotIdx < 0 || slotIdx >= len(l.cells) {
 		return 0, true
 	}
-	muted := a.liveEffectiveCellMuted(l, slotIdx)
-	if muted {
+	if a.liveEffectiveCellMuted(l, slotIdx) {
 		return 0, true
 	}
-	paneGain, _ := a.sound(modeLive)
 	vol := max(0, min(liveMaxVolume, l.cells[slotIdx].volume))
-	return paneGain * vol, false
+	if t := a.liveActiveBrowserTab(l); t != nil {
+		vol *= browserTabVolumeScale(t)
+	} else if a.split.on && a.split.side == modeLive && a.split.sideVolumeSet {
+		vol *= a.split.sideVolume
+	}
+	return vol, false
 }
 
 func (a *app) liveGainForCell(cell *liveCell) (float64, bool) {
