@@ -1396,6 +1396,14 @@ const __veneraBridge = {
     return { images: [] };
   },
 
+  imageHooks() {
+    const s = __requireSource();
+    return {
+      hasImageLoad: Boolean(s.comic && typeof s.comic.onImageLoad === "function"),
+      hasThumbnailLoad: Boolean(s.comic && typeof s.comic.onThumbnailLoad === "function"),
+    };
+  },
+
   async imageConfig(imageKey, comicId, epId, isThumb) {
     const s = __requireSource();
     let cfg = null;

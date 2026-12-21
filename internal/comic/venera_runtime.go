@@ -97,8 +97,10 @@ type VeneraSource struct {
 	net     *comicNetClient
 	prompts atomic.Pointer[PromptBroker]
 
-	metaMu sync.RWMutex
-	meta   SourceMeta
+	metaMu           sync.RWMutex
+	meta             SourceMeta
+	hasImageLoad     bool
+	hasThumbnailLoad bool
 
 	storeMu      sync.Mutex
 	dataPath     string
@@ -210,6 +212,17 @@ func newVeneraSource(script, sourceURL, repoURL, profileDir, proxyURL string, al
 	// servers inside init(), so bound it tightly and treat network/init errors
 	// as non-fatal so the source still loads and remains configurable.
 	s.runWorkerInit(w)
+	var hooks struct {
+		HasImageLoad     bool `json:"hasImageLoad"`
+		HasThumbnailLoad bool `json:"hasThumbnailLoad"`
+	}
+	if err := s.callBridgeIntoOnWorker(context.Background(), w, "imageHooks", nil, &hooks); err == nil {
+		s.hasImageLoad = hooks.HasImageLoad
+		s.hasThumbnailLoad = hooks.HasThumbnailLoad
+	} else {
+		s.hasImageLoad = true
+		s.hasThumbnailLoad = true
+	}
 	s.releaseWorker(w, false)
 	return s, nil
 }
