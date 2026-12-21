@@ -4667,6 +4667,24 @@ func (a *app) refreshFunc() func() {
 		return a.refreshKey
 	case modeYouTube:
 		return a.ytRefreshKey
+	case modeRenren:
+		return a.rrRefreshKey
+	case modeHongguo:
+		return func() {
+			if a.hg != nil && a.hg.top() == nil && a.hg.root != hgRootFeed {
+				a.hgRefreshRoot()
+			}
+		}
+	case modeFanqie:
+		return a.fqRefreshKey
+	case modeTVBox:
+		return func() {
+			if a.tv != nil && a.tv.top() == nil && a.tv.root != tvRootMine {
+				a.tvSelectRoot(a.tv.root)
+			}
+		}
+	case modeXimalaya:
+		return a.xmRefreshKey
 	}
 	return a.pluginActiveRefreshFunc()
 }

@@ -1424,14 +1424,16 @@ func (a *app) browserReloadActiveTab() bool {
 	case modeHongguo:
 		a.hgRefreshRoot()
 	case modeFanqie:
-		a.fqReloadMallTab()
+		a.fqRefreshKey()
 	case modeRenren:
-		if a.rr != nil {
-			a.rrEnsureActiveLoaded()
-		}
+		a.rrRefreshKey()
 	case modeTVBox:
 		if a.tv != nil {
-			a.tvEnsureActiveLoaded()
+			if a.tv.top() == nil && a.tv.root != tvRootMine {
+				a.tvSelectRoot(a.tv.root)
+			} else {
+				a.tvEnsureActiveLoaded()
+			}
 		}
 	case modeLive:
 		if a.ml != nil {
@@ -1442,9 +1444,7 @@ func (a *app) browserReloadActiveTab() bool {
 			}
 		}
 	case modeXimalaya:
-		if a.xm != nil {
-			a.xmEnsureActiveLoaded()
-		}
+		a.xmRefreshKey()
 	default:
 		if cur.mode.isPlugin() {
 			if fn := a.pluginActiveRefreshFunc(); fn != nil {

@@ -728,7 +728,6 @@ func (a *app) pluginSocialStreamView(c *ui.Context, p *pluginApp, ch plugin.Chan
 					rawText(c, title).FontSize(17).FontWeight(700).TextColor(pal.strong).SingleLine()
 				}
 				ui.Box(c).Grow(1)
-				a.pluginRefreshBtn(c, prefix+"-stream-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 			})
 			ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 		})
@@ -775,7 +774,6 @@ func (a *app) pluginInsHomeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSp
 					}
 				}
 				ui.Box(c).Grow(1)
-				a.pluginRefreshBtn(c, prefix+"-home-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 			})
 			ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 		})
@@ -818,7 +816,6 @@ func (a *app) pluginInsExploreView(c *ui.Context, p *pluginApp, ch plugin.Channe
 			} else {
 				ui.Box(c).Grow(1)
 			}
-			a.pluginRefreshBtn(c, prefix+"-explore-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 		})
 		if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
 			return
@@ -845,7 +842,6 @@ func (a *app) pluginInsReelsView(c *ui.Context, p *pluginApp, ch plugin.ChannelS
 				p.wf.seq = l
 				a.pluginOpenCardFor(p, l.items[0])
 			}
-			a.pluginRefreshBtn(c, prefix+"-reels-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 		})
 
 		if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
@@ -925,7 +921,6 @@ func (a *app) pluginInsMeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec
 						}
 					})
 					ui.Box(c).Grow(1)
-					a.pluginRefreshBtn(c, prefix+"-me-refresh", l.loading, func() { a.pluginWaterfallRefresh(p, ch) })
 				})
 			})
 
@@ -1076,10 +1071,6 @@ func (a *app) pluginInsUserView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 							}
 						})
 						ui.Box(c).Grow(1)
-						a.pluginRefreshBtn(c, prefix+"-user-refresh", l.loading, func() {
-							a.pluginLoadSearchPage(p, pg, false)
-							a.pluginLoadUserProfile(p, up)
-						})
 					})
 				})
 

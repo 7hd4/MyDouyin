@@ -820,16 +820,6 @@ func (a *app) biliPopularView(c *ui.Context, b *biliApp) {
 		ui.Text(c, tl("当前全站热度飙升视频")).FontSize(12.5).TextColor(pal.faint).Grow(1).SingleLine()
 		a.biliFilterManageButton(c, b, "popular")
 		a.biliGridDensityBar(c, "popular")
-		rb := ui.ButtonBase(c.Key("bili-popular-refresh")).Height(32).PaddingX(12).Gap(5).Radius(16).
-			AlignItems(ui.Center).FocusRing(false).Label(tl("刷新热门"))
-		rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
-		rb.Children(func() {
-			spinningRefresh(c, rb, iconRefresh, 13).TextColor(pal.text)
-			ui.Text(c, tl("刷新")).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
-		})
-		if rb.Clicked() {
-			a.biliLoadPopular(true)
-		}
 	})
 
 	l := b.popular

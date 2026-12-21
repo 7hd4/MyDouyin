@@ -1192,17 +1192,6 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 						a.pluginTimelineAutoTranslateToggle(c, p, prefix+"-autotrans")
 						a.pluginScaleToggle(c, p, prefix+"-scale")
 					}
-					refBtn := tlPx(36, s)
-					rb := ui.ButtonBase(c.Key(prefix+"-ch-refresh:me")).Size(refBtn, refBtn).Radius(refBtn / 2).Center().FocusRing(false).Label(tl("刷新"))
-					rb.Background(onOff(rb.Hovered(), pal.hover, ui.Transparent)).Children(func() {
-						spinningRefresh(c, rb, iconRefresh, tlPx(16, s)).TextColor(onOff(rb.Hovered(), pluginTimelineAccent(p), pal.muted))
-					})
-					if rb.Clicked() {
-						if p.tl.selfProf != nil {
-							a.pluginLoadUserProfile(p, p.tl.selfProf)
-						}
-						a.pluginWaterfallRefresh(p, ch)
-					}
 				})
 				return
 			}
@@ -1232,14 +1221,6 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 				if !wide {
 					a.pluginTimelineAutoTranslateToggle(c, p, prefix+"-autotrans")
 					a.pluginScaleToggle(c, p, prefix+"-scale")
-				}
-				refBtn := tlPx(36, s)
-				rb := ui.ButtonBase(c.Key(prefix+"-ch-refresh:"+ch.ID)).Size(refBtn, refBtn).Radius(refBtn / 2).Center().FocusRing(false).Label(tl("刷新"))
-				rb.Background(onOff(rb.Hovered(), pal.hover, ui.Transparent)).Children(func() {
-					spinningRefresh(c, rb, iconRefresh, tlPx(16, s)).TextColor(onOff(rb.Hovered(), pluginTimelineAccent(p), pal.muted))
-				})
-				if rb.Clicked() {
-					a.pluginWaterfallRefresh(p, ch)
 				}
 			})
 		},

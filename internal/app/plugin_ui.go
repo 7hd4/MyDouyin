@@ -1085,7 +1085,9 @@ func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
 			ui.Text(c, tl(title)).FontSize(20).FontWeight(700).TextColor(pal.strong)
 			ui.Text(c, tl(sub)).FontSize(12.5).TextColor(pal.muted)
 		})
-		a.pluginRefreshBtn(c, prefix+"-home-refresh", p.homeLoading, func() { a.pluginLoadHomeFor(p, false) })
+		if p.manifest.HomePreload && p.homePreload.stalled {
+			a.pluginRefreshBtn(c, prefix+"-home-refresh", p.homeLoading, func() { a.pluginLoadHomeFor(p, false) })
+		}
 	})
 }
 
@@ -1155,10 +1157,9 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 		TrackScroll(&p.catalog.scroll).Children(func() {
 		ui.Column(c.Key(prefix+"-cat-filters")).Padding(14, 16).Gap(10).Radius(12).
 			Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
-			for idx, fg := range fgs {
+			for _, fg := range fgs {
 				group := fg
 				curVal := p.catFilters[group.Key]
-				isLast := idx == len(fgs)-1
 				ui.Row(c.Key(fmt.Sprintf("%s-fg:%s", prefix, group.Key))).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Text(c, tl(pluginFirstNonEmpty(group.Label, group.Key))).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
 					for _, opt := range group.Options {
@@ -1167,10 +1168,6 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 							p.catFilters[group.Key] = o.Value
 							a.pluginLoadCatalogFor(p, false)
 						}
-					}
-					if isLast {
-						ui.Box(c).Grow(1)
-						a.pluginRefreshBtn(c, prefix+"-cat-refresh", p.catalog.loading, func() { a.pluginLoadCatalogFor(p, false) })
 					}
 				})
 			}
@@ -1219,7 +1216,6 @@ func (a *app) pluginShortDramaView(c *ui.Context, p *pluginApp) {
 					a.pluginLoadShortDramaFor(p, false)
 				}
 			}
-			a.pluginRefreshBtn(c, prefix+"-short-refresh", p.shortLoading, func() { a.pluginLoadShortDramaFor(p, false) })
 		})
 
 		a.pluginErrorBanner(c, prefix+":short", p.shortErr, func() { a.pluginLoadShortDramaFor(p, false) })
@@ -1273,8 +1269,6 @@ func (a *app) pluginCalendarView(c *ui.Context, p *pluginApp) {
 						a.pluginLoadCalendarFor(p, true)
 					}
 				}
-				ui.Box(c).Grow(1)
-				a.pluginRefreshBtn(c, prefix+"-cal-refresh", p.calLoading, func() { a.pluginLoadCalendarFor(p, true) })
 			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, tl("星期")).FontSize(12.5).FontWeight(600).TextColor(pal.faint).Margin(0, 4, 0, 0)
@@ -1459,9 +1453,6 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				ui.Text(c, tl(foundMsg)).FontSize(12.5).TextColor(pal.muted)
 			}
 			ui.Box(c).Grow(1)
-			if isInsPlugin(p) {
-				a.pluginRefreshBtn(c, prefix+"-ins-search-refresh", l.loading, func() { a.pluginLoadSearchPage(p, pg, false) })
-			}
 			if hasAI {
 				aiBtn := ui.ButtonBase(c.Key(prefix+"-search-to-ai")).Height(30).PaddingX(12).Gap(5).Radius(8).
 					AlignItems(ui.Center).FocusRing(false).Label(tl("改用 AI 智能找片")).

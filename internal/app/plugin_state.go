@@ -1211,11 +1211,66 @@ func (a *app) pluginSelectRootFor(p *pluginApp, root pluginRootKind) {
 	if !slices.Contains(p.availableRoots(), root) {
 		root = p.defaultRoot()
 	}
+	sameRoot := len(p.stack) == 0 && p.root == root
 	for len(p.stack) > 0 {
 		a.pluginPopFor(p)
 	}
 	p.root = root
+	if sameRoot {
+		a.pluginRefreshRootFor(p)
+		return
+	}
 	a.pluginEnsureLoadedFor(p)
+}
+
+func (a *app) pluginRefreshRootFor(p *pluginApp) bool {
+	if p == nil || p.inst == nil {
+		return false
+	}
+	switch p.root {
+	case pluginRootWaterfall, pluginRootTimeline:
+		if ch, ok := p.waterfallChannel(); ok {
+			a.pluginWaterfallRefresh(p, ch)
+			return true
+		}
+	case pluginRootFeed:
+		if ch, ok := p.feedChannel(); ok {
+			p.feed.scrollOwner = ""
+			a.pluginFeedLoad(p, ch.ID, false)
+			return true
+		}
+	case pluginRootHome:
+		did := false
+		if p.hasCap(plugin.CapHome) {
+			a.pluginLoadHomeFor(p, false)
+			did = true
+		}
+		if p.hasCap(plugin.CapReader) {
+			a.pluginSyncReading(p, true)
+			did = true
+		}
+		return did
+	case pluginRootCatalog:
+		if p.hasCap(plugin.CapComicSources) {
+			a.pluginComicRefreshCatalog(p)
+			return true
+		}
+		if p.hasCap(plugin.CapCatalog) {
+			a.pluginLoadCatalogFor(p, false)
+			return true
+		}
+	case pluginRootShortDrama:
+		if p.hasCap(plugin.CapShortDrama) {
+			a.pluginLoadShortDramaFor(p, false)
+			return true
+		}
+	case pluginRootCalendar:
+		if p.hasCap(plugin.CapCalendar) {
+			a.pluginLoadCalendarFor(p, true)
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) pluginSelectRoot(root pluginRootKind) {

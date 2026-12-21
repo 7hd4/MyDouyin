@@ -259,6 +259,9 @@ func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
 func (a *app) pluginWaterfallRefresh(p *pluginApp, ch plugin.ChannelSpec) {
 	p.wf.scrollOwner = ""
 	p.wf.scroll = ui.ScrollState{}
+	if pluginIsTimeline(p) && ch.ID == "me" && p.tl.selfProf != nil {
+		a.pluginLoadUserProfile(p, p.tl.selfProf)
+	}
 	if (ch.EffectiveView(p.manifest) == plugin.ChannelViewProfile || (isInsPlugin(p) && ch.ID == "me")) && p.wf.insMeProf != nil {
 		a.pluginLoadUserProfile(p, p.wf.insMeProf)
 	}
@@ -266,15 +269,17 @@ func (a *app) pluginWaterfallRefresh(p *pluginApp, ch plugin.ChannelSpec) {
 }
 
 func (a *app) pluginActiveRefreshFunc() func() {
-	if fn := a.pluginReadingRefreshKey(); fn != nil {
-		return fn
-	}
 	if !a.mode.isPlugin() {
 		return nil
 	}
 	p := a.activePlugin()
 	if p == nil || p.inst == nil {
 		return nil
+	}
+	if p.root == pluginRootHome {
+		if fn := a.pluginReadingRefreshKey(); fn != nil {
+			return fn
+		}
 	}
 	if top := p.top(); top != nil {
 		if top.kind == pluginPageSearch && top.search != nil {
@@ -290,12 +295,32 @@ func (a *app) pluginActiveRefreshFunc() func() {
 		}
 		return nil
 	}
+	if pluginIsFeed(p) {
+		if p.feed.drill != nil && p.feed.drill.qid != "" {
+			drill := p.feed.drill
+			return func() {
+				qs := a.pluginFeedEnsureQState(p, drill.qid)
+				a.pluginFeedLoadPage(p, qs.answers, plugin.BrowseQuery{Filters: map[string]string{"list": drill.qid}}, false)
+			}
+		}
+		if ch, ok := p.feedChannel(); ok {
+			return func() {
+				p.feed.scrollOwner = ""
+				a.pluginFeedLoad(p, ch.ID, false)
+			}
+		}
+		return nil
+	}
 	if pluginIsSocialFeed(p) {
 		if ch, ok := p.waterfallChannel(); ok {
 			return func() { a.pluginWaterfallRefresh(p, ch) }
 		}
+		return nil
 	}
-	return nil
+	if p.root == pluginRootAISearch {
+		return nil
+	}
+	return func() { a.pluginRefreshRootFor(p) }
 }
 
 // pluginWaterfallDockIcon picks a sidebar icon for a channel by its id.

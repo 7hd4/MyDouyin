@@ -467,10 +467,14 @@ func (a *app) pluginFeedLoadHotSearch(p *pluginApp) {
 }
 
 func (a *app) pluginFeedSelect(p *pluginApp, chanID string) {
+	hadDrill := p.feed.drill != nil
 	p.feed.drill = nil
 	p.feed.narrowReading = false
 	if len(p.stack) == 0 && p.root == pluginRootFeed {
 		if cur, ok := p.feedChannel(); ok && cur.ID == chanID {
+			if hadDrill {
+				return
+			}
 			p.feed.scrollOwner = ""
 			a.pluginFeedLoad(p, chanID, false)
 			return
@@ -1792,7 +1796,7 @@ func (a *app) pluginFeedLeftPane(c *ui.Context, p *pluginApp, key string, src fe
 			}
 			ui.Box(c).Grow(1)
 		}
-		if src.onRefresh != nil {
+		if src.onRefresh != nil && src.isDrill {
 			if refreshIconButton(c.Key(key+":refresh"), 14, pal.muted, "刷新").Clicked() {
 				src.onRefresh()
 			}
