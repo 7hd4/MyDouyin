@@ -4160,6 +4160,11 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 				}
 			})
 		})
+		row("赞助开发", "MyDouyin 免费开源，喜欢的话可以在爱发电支持开发", func() {
+			if ui.Button(c.Key("sponsor"), tl("爱发电")).Clicked() {
+				a.openInBrowser(sponsorURL)
+			}
+		})
 	}
 	u := &a.upd
 	if u.check == nil {
