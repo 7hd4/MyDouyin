@@ -107,6 +107,7 @@ type settings struct {
 	FeedCardRatio         string        `json:"feedCardRatio,omitempty"`     // 推荐网格卡片比例: "" 3:4, "16:9" or "4:3" (#964)
 	PickPreview           string        `json:"pickPreview,omitempty"`       // 精选's previews: "" on, "hover" or "off" (#913)
 	DyCoverPreviewOff     bool          `json:"dyCoverPreviewOff,omitempty"` // a right click on a Douyin cover opens its menu, not the preview (#917)
+	DyCoverPreviewMouse   bool          `json:"dyCoverPreviewMouse,omitempty"`
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
@@ -279,6 +280,8 @@ type settings struct {
 	BrowserSavedTabs       []browserSavedTab   `json:"browserSavedTabs,omitempty"`
 	BrowserSavedGroups     []browserSavedGroup `json:"browserSavedGroups,omitempty"`
 	BrowserSavedActive     int                 `json:"browserSavedActive,omitempty"`
+
+	PluginInputPrefs map[string]pluginInputPrefs `json:"pluginInputPrefs,omitempty"`
 }
 
 // biliAutoNext is B 站's 连播: 抖音's in a file from before it had its own.
@@ -366,6 +369,7 @@ func (s settings) equal(other settings) bool {
 		maps.Equal(s.ModeSpeeds, other.ModeSpeeds) &&
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
+		maps.Equal(normalizePluginInputPrefs(s.PluginInputPrefs), normalizePluginInputPrefs(other.PluginInputPrefs)) &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
 		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
 		s.SeekStepSec == other.SeekStepSec &&
@@ -387,7 +391,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.HiddenDouyinPickTabs, other.HiddenDouyinPickTabs) &&
 		s.PickLayout == other.PickLayout && s.FeedView == other.FeedView &&
 		normalizeFeedCardRatio(s.FeedCardRatio) == normalizeFeedCardRatio(other.FeedCardRatio) &&
-		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff &&
+		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff && s.DyCoverPreviewMouse == other.DyCoverPreviewMouse &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
@@ -788,6 +792,7 @@ func (a *app) loadSettings(file string) {
 	a.setDanmakuBlock(s.DanmakuBlock)
 	a.pluginMarketURLs = slices.Clone(s.PluginMarketURLs)
 	a.pluginAutoUpdate = s.PluginAutoUpdate
+	a.pluginInputPrefs = normalizePluginInputPrefs(s.PluginInputPrefs)
 	a.browser.layout = normalizeBrowserTabLayout(s.BrowserTabLayout)
 	a.browser.openPosition = normalizeBrowserTabOpenPosition(s.BrowserTabOpenPosition)
 	a.browser.wheelKey = normalizeBrowserWheelKey(s.BrowserWheelSwitchKey)
@@ -829,6 +834,7 @@ func (a *app) loadSettings(file string) {
 	a.setPickLayout(pickLayout(s.PickLayout))
 	a.setGridPreview(gridPreview(s.PickPreview))
 	a.dyPreview.off = s.DyCoverPreviewOff
+	a.dyPreview.mouseZoom = s.DyCoverPreviewMouse
 	a.setFeedCardRatio(s.FeedCardRatio)
 	if s.FeedView != a.saved.FeedView { // read anew, as a restored backup is: the view it had before stays otherwise
 		a.setFeedGrid(s.FeedView == "grid")
@@ -1213,6 +1219,7 @@ func (a *app) current() settings {
 		PickLayout:            string(a.pickLayout),
 		PickPreview:           string(a.gridPreview),
 		DyCoverPreviewOff:     a.dyPreview.off,
+		DyCoverPreviewMouse:   a.dyPreview.mouseZoom,
 		FeedView:              onOff(a.feedGrid(), "grid", ""),
 		FeedCardRatio:         a.feedRatio,
 		BiliDockOrder:         biliOrder,
@@ -1350,6 +1357,7 @@ func (a *app) current() settings {
 		FQTTS:                  a.exportFQTTSSettings(),
 		PluginMarketURLs:       slices.Clone(a.pluginMarketURLs),
 		PluginAutoUpdate:       a.pluginAutoUpdate,
+		PluginInputPrefs:       normalizePluginInputPrefs(a.pluginInputPrefs),
 		BrowserMode:            a.browser.on,
 		BrowserTabLayout:       onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
 		BrowserTabOpenPosition: onOff(a.browserTabOpenPosition() == browserTabsAfterActive, "", string(a.browserTabOpenPosition())),
@@ -3092,6 +3100,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		s.row("播放画面鼠标中键（滚轮键）单击", "在播放画面上按一下滚轮键进入或退出全屏 / 网页全屏", func() {
 			s.pictureActionSeg("middleClickAction", "鼠标中键动作选择", "", a.middleClick, func(v pictureAction) { a.middleClick = v })
 		})
+		s.row("封面快捷预览右键 / 中键放大", "开启后，在抖音封面快捷预览中右键单击切换窗口内铺满，中键单击切换系统全屏放大；滚轮缩放、拖拽平移与双击还原始终可用", func() {
+			ui.Switch(c.Key("dyCoverPreviewMouse"), &a.dyPreview.mouseZoom).Label(tl("封面快捷预览右键中键放大开关"))
+		})
 		s.row("播放画面鼠标滚轮", "抖音与 TikTok 播放画面上滚动滚轮的作用，左右分控以画面中线为界；按住 Alt 滚动临时改为另一种操作，评论区等画面外的区域照常滚动", func() {
 			labels := make([]string, len(stageWheels))
 			for i, w := range stageWheels {
@@ -3119,6 +3130,17 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 	})
 
 	s.group("弹幕与 AI 字幕", func() {
+		s.row("弹幕字体大小", "调整播放画面中弹幕的字号，与播放栏「弹幕设置」中的字号同步", func() {
+			st := a.danmakuStyle()
+			size := float64(st.Size)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				if ui.Slider(c.Key("danmakuSize"), &size, dmMinSize, dmMaxSize).Step(1).Width(150).Label(tl("弹幕字体大小调节")).Changed() {
+					st.Size = float32(size)
+					a.setDanmakuStyle(st)
+				}
+				ui.Text(c, fmt.Sprintf("%dpx", int(math.Round(float64(a.danmakuStyle().Size))))).FontSize(13).TextColor(pal.muted).Width(44)
+			})
+		})
 		merge := !a.dmMergeOff
 		s.row("合并重复弹幕", "刷屏内容折叠为单条，如「来了×12」", func() {
 			if ui.Switch(c.Key("dmMerge"), &merge).Label(tl("合并重复弹幕开关")).Changed() {
@@ -3643,6 +3665,19 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 				})
 			}
 		})
+	}
+	if activeScope == "all" {
+		if manifests := a.pluginManifests(); len(manifests) > 0 && matches("插件快捷键与滚轮", "为已安装的插件单独设置播放时的 ↑/↓ 方向键与画面滚轮行为，默认跟随插件与全局设置") {
+			matchedAny = true
+			s.group("插件快捷键与滚轮", func() {
+				for _, m := range manifests {
+					m := m
+					s.row(pluginDisplayLabel(m), "为已安装的插件单独设置播放时的 ↑/↓ 方向键与画面滚轮行为，默认跟随插件与全局设置", func() {
+						a.pluginInputControlRow(c, "keys-plg-in-"+m.ID, m.ID)
+					})
+				}
+			})
+		}
 	}
 	if !matchedAny {
 		ui.Text(c, tl("没有匹配的快捷键")).FontSize(13).TextColor(pal.muted).Padding(24, 0, 24, 0)

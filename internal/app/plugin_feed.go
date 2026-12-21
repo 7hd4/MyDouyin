@@ -973,9 +973,14 @@ func (a *app) pluginFeedKeys(c *ui.Context) {
 		return
 	}
 	c.OnShortcut(0, ui.KeyJ, func() { a.pluginFeedStepList(p, 1) })
-	c.OnShortcut(0, ui.KeyDown, func() { a.pluginFeedStepList(p, 1) })
 	c.OnShortcut(0, ui.KeyK, func() { a.pluginFeedStepList(p, -1) })
-	c.OnShortcut(0, ui.KeyUp, func() { a.pluginFeedStepList(p, -1) })
+	if a.pluginUpDownOverrideFor(p) == pluginInputVolume {
+		c.OnShortcut(0, ui.KeyUp, a.onKey(c, actVolumeUp, func() { a.nudgeVolume(a.volumeKeyDelta()) }))
+		c.OnShortcut(0, ui.KeyDown, a.onKey(c, actVolumeDown, func() { a.nudgeVolume(-a.volumeKeyDelta()) }))
+	} else {
+		c.OnShortcut(0, ui.KeyDown, func() { a.pluginFeedStepList(p, 1) })
+		c.OnShortcut(0, ui.KeyUp, func() { a.pluginFeedStepList(p, -1) })
+	}
 	c.OnShortcut(0, ui.KeyRight, func() { a.pluginFeedStepAnswer(p, 1) })
 	c.OnShortcut(0, ui.KeyLeft, func() { a.pluginFeedStepAnswer(p, -1) })
 	c.OnShortcut(0, ui.KeyC, func() {
@@ -1645,7 +1650,7 @@ func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix strin
 		p.feed.readerScroll = ui.ScrollState{}
 	}
 
-	workspace := ui.Box(c.Key(prefix + "-ws")).Grow(1).FillWidth().MinHeight(0).
+	workspace := ui.Box(c.Key(prefix+"-ws")).Grow(1).FillWidth().MinHeight(0).
 		Margin(0, 10, 10, 0).Radius(12).Clip().Border(1, pal.hairline).Background(feedBackdropColor())
 	workspace.Children(func() {
 		ui.Row(c.Key(prefix + "-cols")).Fill().AlignItems(ui.Stretch).Children(func() {

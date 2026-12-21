@@ -1033,13 +1033,28 @@ func anyKeyDown(c *ui.Context, combos []keyCombo) bool {
 // under ? leaves the letters out. Callers register it only while no text
 // field, menu or dialog takes the keys (#973).
 func (a *app) stepKeys(c *ui.Context, step func(d int)) {
+	override := a.pluginUpDownOverrideFor(a.activePlugin())
+	if !a.mode.isPlugin() {
+		override = pluginInputDefault
+	}
 	for _, s := range [...]struct {
 		id keyActionID
 		d  int
 	}{{actPrev, -1}, {actNext, 1}} {
 		for _, k := range a.bound(s.id).combos {
+			if override == pluginInputVolume && k.mods == 0 && (k.key == ui.KeyUp || k.key == ui.KeyDown) {
+				continue
+			}
 			c.OnShortcut(k.mods, k.key, func() { step(s.d) })
 		}
+	}
+	switch override {
+	case pluginInputStep:
+		c.OnShortcut(0, ui.KeyUp, func() { step(-1) })
+		c.OnShortcut(0, ui.KeyDown, func() { step(1) })
+	case pluginInputVolume:
+		c.OnShortcut(0, ui.KeyUp, a.onKey(c, actVolumeUp, func() { a.nudgeVolume(a.volumeKeyDelta()) }))
+		c.OnShortcut(0, ui.KeyDown, a.onKey(c, actVolumeDown, func() { a.nudgeVolume(-a.volumeKeyDelta()) }))
 	}
 }
 
@@ -1439,6 +1454,9 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 		}
 		for _, k := range a.bound(id).combos {
 			if id == actVideoMute && scope == scopeBili && slices.Contains(a.bound(actBiliMute).combos, k) {
+				continue
+			}
+			if (id == actVolumeUp || id == actVolumeDown) && a.mode.isPlugin() && a.pluginUpDownOverrideFor(a.activePlugin()) == pluginInputStep && k.mods == 0 && (k.key == ui.KeyUp || k.key == ui.KeyDown) {
 				continue
 			}
 			c.OnShortcut(k.mods, k.key, a.onKey(c, id, func() { run(a, s) }))

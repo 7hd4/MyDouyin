@@ -1056,6 +1056,10 @@ func (a *app) pluginStepEpisodeFor(p *pluginApp, delta int) {
 		pl.resetEpisodeLinesState()
 		pl.dmLoaded, pl.dmLoading, pl.danmaku, pl.dm = false, false, nil, dmField{}
 		a.pluginResolveAndPlay(p, pl, nextTok, pl.wantProviderID, 0)
+		return
+	}
+	if pluginIsWaterfall(p) {
+		a.pluginNoteStep(p, pl.card.ID, delta)
 	}
 }
 
@@ -2867,17 +2871,17 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 
 	box.Children(func() {
 		input := a.videoInput(func() { a.pluginTogglePlayFor(p) })
-		if pluginIsWaterfall(p) && !a.theater {
-			// A video note steps notes by the wheel as an image note does;
-			// Alt+wheel turns the sound, as in MyHongguo.
-			step := a.pluginNoteWheel(p, pl.card.ID)
-			video := input
-			input = func(ev ui.InputEvent) bool {
-				if ev.Kind == ui.InputScroll && ev.Mods&ui.Alt == 0 {
+		step := a.pluginStageWheelStep(p, pl)
+		wheelMode := a.pluginEffectiveWheelMode(p)
+		video := input
+		input = func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputScroll {
+				wantStep := (wheelMode == pluginInputStep) != (ev.Mods&ui.Alt != 0)
+				if wantStep {
 					return step(ev)
 				}
-				return video(ev)
 			}
+			return video(ev)
 		}
 		picture := ui.Box(c.Key(prefix + "-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 			HandleInput(input)

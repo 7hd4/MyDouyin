@@ -919,6 +919,7 @@ type app struct {
 	pluginLogos         map[string]cachedPluginLogo
 	pluginMarketURLs    []string
 	pluginAutoUpdate    bool
+	pluginInputPrefs    map[string]pluginInputPrefs
 	pluginMarketItems   []plugin.MarketItem
 	pluginMarketSeeded  bool
 	pluginMarketLoading bool

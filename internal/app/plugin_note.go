@@ -121,11 +121,20 @@ func (a *app) pluginNoteLayout(c *ui.Context, p *pluginApp, key string, card plu
 	panelW := min(float32(pluginNotePanelW), max(320, width*0.36))
 	typing := cm != nil && c.Focused(cm.inputBox)
 	if !typing && !p.authOpen {
-		if c.Shortcut(0, ui.KeyUp) {
-			a.pluginNoteStep(p, card.ID, -1)
-		}
-		if c.Shortcut(0, ui.KeyDown) {
-			a.pluginNoteStep(p, card.ID, 1)
+		if a.pluginUpDownOverrideFor(p) == pluginInputVolume {
+			if c.Shortcut(0, ui.KeyUp) {
+				a.nudgeVolume(a.volumeKeyDelta())
+			}
+			if c.Shortcut(0, ui.KeyDown) {
+				a.nudgeVolume(-a.volumeKeyDelta())
+			}
+		} else {
+			if c.Shortcut(0, ui.KeyUp) {
+				a.pluginNoteStep(p, card.ID, -1)
+			}
+			if c.Shortcut(0, ui.KeyDown) {
+				a.pluginNoteStep(p, card.ID, 1)
+			}
 		}
 	}
 	a.pluginEnsureEmojis(p)
@@ -141,7 +150,7 @@ func (a *app) pluginNoteLayout(c *ui.Context, p *pluginApp, key string, card plu
 			if dark { // the video stage fills it, and paints its own black
 				m.Column().AlignItems(ui.Stretch)
 			} else {
-				m.Center().Background(pal.well).HandleInput(a.pluginNoteWheel(p, card.ID))
+				m.Center().Background(pal.well).HandleInput(a.pluginNoteStageWheel(p, card.ID))
 			}
 			m.Children(func() {
 				media()
