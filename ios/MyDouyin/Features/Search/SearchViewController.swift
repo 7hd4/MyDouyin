@@ -357,6 +357,7 @@ final class SearchViewController: UIViewController {
         collectionView.register(LandscapeVideoCardCell.self, forCellWithReuseIdentifier: LandscapeVideoCardCell.reuseId)
         collectionView.register(LiveRoomCardCell.self, forCellWithReuseIdentifier: LiveRoomCardCell.reuseId)
         collectionView.register(BookListRowCell.self, forCellWithReuseIdentifier: BookListRowCell.reuseId)
+        collectionView.register(ZhihuFeedCardCell.self, forCellWithReuseIdentifier: ZhihuFeedCardCell.reuseId)
         collectionView.register(AudioRowCell.self, forCellWithReuseIdentifier: AudioRowCell.reuseId)
 
         collectionView.register(
@@ -443,6 +444,16 @@ final class SearchViewController: UIViewController {
 
         case .results(let data, let isSingleScope):
             let presentation = CardPresentation.of(data.source, aspect: data.items.first?.aspect)
+            if presentation == .feedRow {
+                let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(176))
+                let item = NSCollectionLayoutItem(layoutSize: itemSize)
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+                let layoutSection = NSCollectionLayoutSection(group: group)
+                layoutSection.interGroupSpacing = 0
+                layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: 0, bottom: Theme.Space.xl, trailing: 0)
+                layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 40)]
+                return layoutSection
+            }
             if presentation == .bookRow {
                 let columns = width >= 760 ? 2 : 1
                 let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(122))
@@ -483,7 +494,7 @@ final class SearchViewController: UIViewController {
                 case .shortVideo:
                     itemWidth = width >= 600 ? 168 : 150
                     estHeight = 258
-                case .poster, .bookRow, .audioRow:
+                case .poster, .bookRow, .audioRow, .feedRow:
                     itemWidth = width >= 600 ? 146 : 128
                     estHeight = 236
                 }
@@ -510,7 +521,7 @@ final class SearchViewController: UIViewController {
             case .landscape, .liveRoom:
                 columns = width >= 900 ? 3 : 2
                 estHeight = 180
-            case .shortVideo, .bookRow, .audioRow:
+            case .shortVideo, .bookRow, .audioRow, .feedRow:
                 columns = width >= 900 ? 4 : (width >= 600 ? 3 : 2)
                 estHeight = 280
             }
@@ -959,6 +970,17 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
                     for: indexPath
                 ) as? BookListRowCell else { return UICollectionViewCell() }
                 cell.configure(with: card)
+                return cell
+
+            case .feedRow:
+                guard let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: ZhihuFeedCardCell.reuseId,
+                    for: indexPath
+                ) as? ZhihuFeedCardCell else { return UICollectionViewCell() }
+                cell.configure(with: card) { [weak self] in
+                    guard let self, !card.creatorId.isEmpty else { return }
+                    self.router.openCreator(of: card, from: self)
+                }
                 return cell
 
             case .audioRow:

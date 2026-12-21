@@ -155,7 +155,7 @@ final class MediaDetailViewController: UIViewController {
         let moods: [ArtworkMood] = [.slateCobalt, .crimsonGold, .forestJade, .warmOchre, .violetNoir]
         let defaultRole: String
         switch card.source.content {
-        case .reader, .comic: defaultRole = "作者"
+        case .reader, .comic, .feed: defaultRole = "作者"
         case .audio: defaultRole = "主播"
         case .shortVideo, .drama, .video: defaultRole = card.source.isCreatorCommunity ? "创作者" : "主演"
         }
@@ -174,6 +174,7 @@ final class MediaDetailViewController: UIViewController {
         switch card.source.content {
         case .reader: return "章"
         case .comic: return "话"
+        case .feed: return "篇"
         case .audio: return "期"
         case .shortVideo, .drama, .video: return "集"
         }
@@ -1259,7 +1260,7 @@ final class MediaDetailViewController: UIViewController {
         let sectionName: String
         switch card.source.content {
         case .audio: sectionName = "主播"
-        case .reader, .comic: sectionName = "作者"
+        case .reader, .comic, .feed: sectionName = "作者"
         case .shortVideo, .drama, .video: sectionName = card.source.isCreatorCommunity ? "创作者" : "演职员"
         }
         castSection.addArrangedSubview(makeSectionTitleLabel(sectionName))

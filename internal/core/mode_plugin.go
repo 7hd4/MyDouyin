@@ -383,6 +383,10 @@ func (p *pluginMode) isSocialFeedLayout() bool {
 	return l == plugin.LayoutWaterfall || l == plugin.LayoutTimeline
 }
 
+func (p *pluginMode) isArticleFeedLayout() bool {
+	return p.manifest().Layout == plugin.LayoutFeed
+}
+
 func (p *pluginMode) isAudioPlugin() bool {
 	return p.manifest().IsAudio()
 }
@@ -403,7 +407,7 @@ func (p *pluginMode) cardAspect(contentKind string) string {
 	if p.manifest().Layout == plugin.LayoutWaterfall {
 		return Aspect3x4
 	}
-	if p.manifest().Layout == plugin.LayoutTimeline {
+	if p.manifest().Layout == plugin.LayoutTimeline || p.isArticleFeedLayout() {
 		return Aspect16x9
 	}
 	return Aspect2x3
@@ -716,16 +720,34 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 	isVert := c.ContentKind == "short_drama" || p.manifest().IsVertical
 	aspect := p.cardAspect(c.ContentKind)
 	kind := strings.ToLower(strings.TrimSpace(c.ContentKind))
-	author := strings.Join(c.Directors, " / ")
-	if author == "" && len(c.Actors) > 0 {
-		author = strings.Join(c.Actors[:min(3, len(c.Actors))], " / ")
+	isFeed := p.isArticleFeedLayout()
+	var author string
+	if isFeed {
+		if len(c.Actors) > 0 {
+			author = strings.Join(c.Actors[:min(3, len(c.Actors))], " / ")
+		}
+		if author == "" && c.Social != nil {
+			author = strings.TrimSpace(c.Social.AuthorName)
+		}
+		if author == "" {
+			author = strings.Join(c.Directors, " / ")
+		}
+	} else {
+		author = strings.Join(c.Directors, " / ")
+		if author == "" && len(c.Actors) > 0 {
+			author = strings.Join(c.Actors[:min(3, len(c.Actors))], " / ")
+		}
+	}
+	subtitle := adaptFirst(pluginCardMeta(c), c.Remarks)
+	if isFeed {
+		subtitle = adaptFirst(c.Remarks, pluginCardMeta(c))
 	}
 	rawCoverURL := adaptFirst(c.PosterURL, c.BackdropURL)
 	card := MediaCard{
 		Source:      p.mode,
 		ID:          c.ID,
 		Title:       c.Title,
-		Subtitle:    adaptFirst(pluginCardMeta(c), c.Remarks),
+		Subtitle:    subtitle,
 		Author:      author,
 		AuthorID:    c.AuthorID,
 		Cover:       p.mediaImageURL(rawCoverURL),
@@ -749,6 +771,38 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 	// A note community's heat is the note's likes, which its waterfall shows.
 	if c.HeatValue > 0 && p.isSocialFeedLayout() {
 		card.Extra["likeCount"] = int64(c.HeatValue)
+	}
+	if isFeed {
+		if headline := strings.TrimSpace(strings.Join(c.Directors, " / ")); headline != "" && headline != author {
+			card.Extra["authorHeadline"] = headline
+		}
+		if excerpt := strings.TrimSpace(c.Description); excerpt != "" {
+			card.Extra["excerpt"] = excerpt
+		}
+		if moment := strings.TrimSpace(c.Area); moment != "" {
+			card.Extra["moment"] = moment
+		}
+		likes := int64(c.HeatValue)
+		if likes <= 0 && c.Social != nil && c.Social.Likes > 0 {
+			likes = c.Social.Likes
+		}
+		if likes > 0 {
+			card.Extra["likeCount"] = likes
+			card.Extra["upvoteCount"] = likes
+		}
+		if c.Social != nil && c.Social.Collects > 0 {
+			card.Extra["collectCount"] = c.Social.Collects
+		}
+		if parsedCount, err := strconv.ParseInt(strings.TrimSpace(c.Score), 10, 64); err == nil && parsedCount > 0 {
+			if kind == "question" {
+				card.Extra["answerCount"] = parsedCount
+			} else {
+				card.Extra["commentCount"] = parsedCount
+			}
+		}
+		if c.Social != nil && c.Social.Comments > 0 {
+			card.Extra["commentCount"] = c.Social.Comments
+		}
 	}
 	if c.AvatarURL != "" {
 		card.Extra["authorAvatar"] = p.mediaImageURL(c.AvatarURL)
@@ -1033,6 +1087,9 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		}
 		// The note page's bar opens on the site's counts and the viewer's own like.
 		card.Extra["likeCount"], card.Extra["collectCount"], card.Extra["commentCount"] = s.Likes, s.Collects, s.Comments
+		if p.isArticleFeedLayout() && s.Likes > 0 {
+			card.Extra["upvoteCount"] = s.Likes
+		}
 		if s.TimeText != "" {
 			card.Extra["pubTime"] = s.TimeText
 		}
@@ -1049,6 +1106,14 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 			card.Extra["liked"] = s.Liked
 			out.CanCollect, out.Collected = true, s.Collected
 			out.CanFollow, out.Followed = s.AuthorID != "", s.Following
+		}
+	}
+	if p.isArticleFeedLayout() {
+		if totalEps > 0 && strings.EqualFold(det.Card.ContentKind, "question") {
+			card.Extra["answerCount"] = totalEps
+		}
+		if det.EpisodeProgressText != "" {
+			card.Extra["progressText"] = det.EpisodeProgressText
 		}
 	}
 	if strings.EqualFold(det.Card.ContentKind, plugin.ContentKindGallery) || len(det.Images) > 0 {

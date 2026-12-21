@@ -129,7 +129,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func chapter(mode: ModeID, bookId: String, itemId: String) async throws -> ReadChapterData {
-        Self.chapter(try await client.readChapter(mode: mode, book: bookId, item: itemId))
+        chapter(try await client.readChapter(mode: mode, book: bookId, item: itemId), source: mode)
     }
 
     // MARK: - Comic
@@ -415,6 +415,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             switch mode.content {
             case .reader: return .books
             case .audio: return .audio
+            case .feed: return kind == "shelves" ? .shelves : .grid
             case .comic, .shortVideo, .drama, .video: return kind == "grid" || kind == "mine" ? .grid : .shelves
             }
         }
@@ -686,6 +687,18 @@ final class CoreMediaRepository: AsyncMediaRepository {
         }
     }
 
+    func chapter(_ wire: CoreReadChapter, source: ModeID) -> ReadChapterData {
+        var data = Self.chapter(wire)
+        data.images = wire.images.compactMap { img in
+            let resolved = img.url.hasPrefix("/")
+                ? client.tokenizedURL(img.url)
+                : client.imageURL(for: img.url, source: source.rawValue)
+            guard let resolved else { return nil }
+            return ReadChapterImage(index: img.index, url: resolved, ratio: img.ratio)
+        }
+        return data
+    }
+
     static func chapter(_ wire: CoreReadChapter) -> ReadChapterData {
         ReadChapterData(
             bookId: wire.bookId,
@@ -702,7 +715,11 @@ final class CoreMediaRepository: AsyncMediaRepository {
             nextItemId: wire.nextId,
             resumeParagraph: wire.paragraph,
             locked: wire.locked,
-            notice: wire.notice
+            notice: wire.notice,
+            images: wire.images.compactMap { img in
+                guard let url = URL(string: img.url) else { return nil }
+                return ReadChapterImage(index: img.index, url: url, ratio: img.ratio)
+            }
         )
     }
 
