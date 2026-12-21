@@ -4,6 +4,8 @@
 declare const host: {
   kvGet?(key: string): string | undefined;
   kvSet?(key: string, value: string | null | undefined): void;
+  getCookieHeader?(rawUrl: string): string;
+  importCookie?(rawCookie: string, targetUrl?: string): void;
 };
 
 export type ShillAnswerMode = "drop_answer" | "strip_cards" | "off";
@@ -27,6 +29,8 @@ export interface AdblockDecision {
 const KV_ADBLOCK_CONFIG = "zh_adblock_config_v1";
 const KV_ADBLOCK_STATS = "zh_adblock_stats_v1";
 const KV_ADBLOCK_REV = "zh_adblock_rev_v1";
+const PREFS_COOKIE_ORIGIN = "https://prefs.zhihu.local";
+const PREFS_COOKIE_NAME = "zh_adblock_cfg";
 
 const DEFAULT_CONFIG: ZhihuAdblockConfig = {
   block_hard_ads: true,
@@ -75,8 +79,58 @@ function normalizeShillMode(raw: unknown): ShillAnswerMode {
   return DEFAULT_CONFIG.shill_answer_mode;
 }
 
+function readConfigCookie(): string {
+  try {
+    if (typeof host === "undefined" || typeof host.getCookieHeader !== "function") {
+      return "";
+    }
+    const hdr = host.getCookieHeader(PREFS_COOKIE_ORIGIN) || "";
+    if (!hdr) return "";
+    const parts = hdr.split(";");
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i].trim();
+      const eq = part.indexOf("=");
+      if (eq <= 0) continue;
+      if (part.slice(0, eq).trim() === PREFS_COOKIE_NAME) {
+        let raw = part.slice(eq + 1).trim();
+        if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+          raw = raw.slice(1, -1);
+        }
+        if (!raw) return "";
+        try {
+          return decodeURIComponent(raw);
+        } catch {
+          return raw;
+        }
+      }
+    }
+  } catch {
+    // ignore cookie read errors
+  }
+  return "";
+}
+
+function writeConfigCookie(json: string): void {
+  try {
+    if (typeof host !== "undefined" && typeof host.importCookie === "function") {
+      host.importCookie(
+        PREFS_COOKIE_NAME + "=" + encodeURIComponent(json),
+        PREFS_COOKIE_ORIGIN,
+      );
+    }
+  } catch {
+    // ignore cookie write errors (e.g. webLogin mode)
+  }
+}
+
 export function getAdblockConfig(): ZhihuAdblockConfig {
-  const raw = kvRead(KV_ADBLOCK_CONFIG);
+  let raw = kvRead(KV_ADBLOCK_CONFIG);
+  if (!raw) {
+    raw = readConfigCookie();
+    if (raw) {
+      kvWrite(KV_ADBLOCK_CONFIG, raw);
+    }
+  }
   if (!raw) return { ...DEFAULT_CONFIG };
   try {
     const parsed = JSON.parse(raw);
@@ -100,7 +154,9 @@ export function getAdblockConfig(): ZhihuAdblockConfig {
 }
 
 function saveAdblockConfig(cfg: ZhihuAdblockConfig): void {
-  kvWrite(KV_ADBLOCK_CONFIG, JSON.stringify(cfg));
+  const json = JSON.stringify(cfg);
+  kvWrite(KV_ADBLOCK_CONFIG, json);
+  writeConfigCookie(json);
 }
 
 export function getAdblockStats(): ZhihuAdblockStats {
