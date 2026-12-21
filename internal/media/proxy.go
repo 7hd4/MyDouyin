@@ -94,6 +94,10 @@ type StreamOptions struct {
 	// LiveDelay holds back live playlist publication by up to MaxLiveDelay
 	// (30 s) for multi-room delay alignment; zero keeps default live-edge playback.
 	LiveDelay time.Duration
+	// RefreshLive gives a live FLV or MPEG-TS a fresh address when, opened
+	// again after a break, its own is refused (HTTP 403): a CDN may serve a
+	// signed address once (#1092).
+	RefreshLive func(context.Context) (string, error)
 
 	// onSegmentAudio receives, now and then, the head of an HLS segment the
 	// proxy served (kind "ts" or "adts"), on a goroutine of its own, for the
@@ -2196,6 +2200,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				if !vod && opts.LiveDelay > 0 {
 					plan.setDelay(opts.LiveDelay)
 				}
+				if !vod {
+					plan.setRefresh(opts.RefreshLive)
+				}
 				route.flv = plan
 				ext = ".m3u8"
 			} else if !vod {
@@ -2211,6 +2218,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 					if opts.LiveDelay > 0 {
 						plan.setDelay(opts.LiveDelay)
 					}
+					plan.setRefresh(opts.RefreshLive)
 					route.flv = plan
 					ext = ".m3u8"
 				}
