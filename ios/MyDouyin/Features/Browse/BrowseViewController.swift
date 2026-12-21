@@ -339,6 +339,9 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     var immersiveChannelBar: UICollectionView { immersiveChannelCollectionView }
     var browseChannelBar: UICollectionView { channelCollectionView }
+    var browseModePillTitle: String? { browseModePill.titleText }
+    var immersiveModePillTitle: String? { immersiveModePill.titleText }
+    var isImmersiveChromeVisible: Bool { !immersiveContainerView.isHidden && browseHeaderView.isHidden }
 
     // Horizontal browse channel-switch swipe gestures (disabled on orthogonal shelves)
     private var channelSwipeLeftGesture: UISwipeGestureRecognizer!
@@ -350,7 +353,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     }
 
     private var isShowingImmersiveSwipe: Bool {
-        activeChannel?.kind.isImmersiveSwipe == true
+        activeChannel?.kind.isImmersiveSwipe ?? (store.activeMode.isVerticalFeed || store.activeMode.content == .drama)
     }
 
     private var hasCinematicHero: Bool {
@@ -391,7 +394,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Theme.canvas
+        view.backgroundColor = store.opensImmersive(for: store.activeMode) ? .black : Theme.canvas
         navigationItem.largeTitleDisplayMode = .never
 
         setupFeedCollectionView()
@@ -1383,7 +1386,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     private func reloadFeedContent(scrollToTop: Bool, forceEmbeddedReload: Bool = false) {
         let mode = store.activeMode
         let currentChannel = activeChannel
-        let immersive = currentChannel?.kind.isImmersiveSwipe == true
+        let immersive = currentChannel?.kind.isImmersiveSwipe ?? (mode.isVerticalFeed || mode.content == .drama)
 
         if renderedMode != mode || renderedChannelId != currentChannel?.id {
             selectedFilter = [:]
@@ -1404,10 +1407,24 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         }
 
         if let key = currentFeedKey, feedStates[key] == nil {
+            if key.filter.isEmpty, let cached = store.cachedFeedSnapshot(mode: key.mode, channelId: key.channelId) {
+                var seeded = FeedState()
+                seeded.hero = cached.snapshot.hero
+                seeded.shelves = cached.snapshot.shelves
+                seeded.filters = cached.filters
+                seeded.items = cached.snapshot.gridItems
+                seeded.firstPageCount = cached.snapshot.gridItems.count
+                seeded.nextCursor = cached.nextCursor
+                seeded.hasMore = cached.hasMore && !cached.nextCursor.isEmpty
+                feedStates[key] = seeded
+                if !cached.filters.isEmpty {
+                    lastFiltersByChannel[ChannelFilterScope(mode: key.mode, channelId: key.channelId)] = cached.filters
+                }
+            }
             loadFeed(key, reset: true)
         }
 
-        if immersive, let currentChannel, let key = currentFeedKey {
+        if immersive {
             browseHeaderView.isHidden = true
             collectionView.isHidden = true
             immersiveContainerView.isHidden = false
@@ -1417,17 +1434,25 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             immersiveTopBar.alpha = isEmbeddedCleanScreen ? 0 : 1
             view.backgroundColor = .black
 
-            let state = feedStates[key] ?? FeedState()
-            if state.items.isEmpty {
+            if let currentChannel, let key = currentFeedKey {
+                let state = feedStates[key] ?? FeedState()
+                if state.items.isEmpty {
+                    detachEmbeddedSwipe()
+                    immersiveStatusView.configure(status: immersiveStatus(for: state), accent: Theme.accent(for: mode)) { [weak self] action in
+                        self?.performStatusAction(action)
+                    }
+                    immersiveStatusView.isHidden = false
+                } else {
+                    immersiveStatusView.isHidden = true
+                    let swipeKind: SwipeFeedKind = currentChannel.kind == .dramaFeed ? .dramaRecommend : .shortVideo
+                    mountOrReloadEmbeddedSwipe(key: key, items: state.items, kind: swipeKind, forceReload: forceEmbeddedReload)
+                }
+            } else {
                 detachEmbeddedSwipe()
-                immersiveStatusView.configure(status: immersiveStatus(for: state), accent: Theme.accent(for: mode)) { [weak self] action in
+                immersiveStatusView.configure(status: immersiveStatus(for: FeedState()), accent: Theme.accent(for: mode)) { [weak self] action in
                     self?.performStatusAction(action)
                 }
                 immersiveStatusView.isHidden = false
-            } else {
-                immersiveStatusView.isHidden = true
-                let swipeKind: SwipeFeedKind = currentChannel.kind == .dramaFeed ? .dramaRecommend : .shortVideo
-                mountOrReloadEmbeddedSwipe(key: key, items: state.items, kind: swipeKind, forceReload: forceEmbeddedReload)
             }
         } else {
             detachEmbeddedSwipe()
@@ -1483,6 +1508,9 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                     next.items = page.snapshot.gridItems
                     next.firstPageCount = page.snapshot.gridItems.count
                     self.lastFiltersByChannel[ChannelFilterScope(mode: key.mode, channelId: key.channelId)] = page.filters
+                    if key.filter.isEmpty {
+                        self.store.saveFeedSnapshot(page, mode: key.mode, channelId: key.channelId)
+                    }
                 } else {
                     let seen = Set(next.items.map { "\($0.source.rawValue)/\($0.id)" })
                     appendedItems = page.snapshot.gridItems.filter { !seen.contains("\($0.source.rawValue)/\($0.id)") }
@@ -3392,11 +3420,17 @@ private final class FloatingModePillButton: UIControl {
         }
     }
 
+    var titleText: String? { titleLabel.text }
+
     func configure(mode: ModeID) {
         ModeIcon.apply(mode, to: iconView)
-        titleLabel.text = mode.label
+        titleLabel.text = Self.displayTitle(for: mode)
         accentDot.backgroundColor = Theme.accent(for: mode)
         accessibilityLabel = "当前平台 \(mode.label)，点击切换"
+    }
+
+    static func displayTitle(for mode: ModeID) -> String {
+        mode == .hongguo ? mode.shortLabel : mode.label
     }
 
     func updateOverlayProgress(_ progress: CGFloat) {
@@ -3632,6 +3666,8 @@ private final class ImmersiveModePillButton: UIControl {
             }
         }
     }
+
+    var titleText: String? { titleLabel.text }
 
     func configure(mode: ModeID) {
         ModeIcon.apply(mode, to: iconView)
