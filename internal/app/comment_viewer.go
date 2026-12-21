@@ -53,6 +53,13 @@ func picLong(bw, bh, stageW, stageH float32) bool {
 	return bw > 0 && bh > 0 && bw*stageH/bh < 0.4*min(stageW, picReadWidth)
 }
 
+func picURLIsGIF(raw string) bool {
+	if i := strings.IndexByte(raw, '?'); i >= 0 {
+		raw = raw[:i]
+	}
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(raw)), ".gif")
+}
+
 func (a *app) openPicViewer(img *images, pics []dy.CommentPic, idx int) {
 	a.picViewer.show(img, pics, idx)
 }
@@ -139,10 +146,11 @@ func (a *app) picViewerDialogFor(c *ui.Context, v *picViewer, parent *mygo.Windo
 	fullURL := pic.Full()
 	var bmp *ui.Bitmap
 	var player *ui.VideoPlayer // a GIF's or an animated WebP's frames, playing (#230)
+	isGIF := picURLIsGIF(fullURL)
 	switch {
-	case v.readable && fullURL != "":
+	case v.readable && fullURL != "" && !isGIF:
 		bmp = v.img.getReadable(fullURL)
-	case v.fullEdge > 0 && fullURL != "":
+	case v.fullEdge > 0 && fullURL != "" && !isGIF:
 		bmp = v.img.getKeyed("@full:"+fullURL, fullURL, v.fullEdge)
 	default:
 		bmp, player = v.img.getFull(fullURL)
