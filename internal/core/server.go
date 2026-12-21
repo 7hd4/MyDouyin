@@ -1283,6 +1283,7 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 	}
 	c.env.hub.SetPaused(cur.Incognito)
 	if old.ProxyURL != cur.ProxyURL {
+		c.syncWebProxy(cur.ProxyURL, true, true)
 		if c.plugins != nil {
 			_ = c.plugins.SetProxy(cur.ProxyURL)
 		}

@@ -160,6 +160,11 @@ func bridgeEval(ctx context.Context, b *bridge, pageURL, js string, blank bool, 
 	params := map[string]any{
 		"url": pageURL, "js": wrapped, "timeoutMs": timeout.Milliseconds(), "blank": blank,
 	}
+	if !blank && b.webProxyURL != nil {
+		if ep := b.webProxyURL(); ep != "" {
+			params["proxyUrl"] = ep
+		}
+	}
 	if len(seedCookies) != 0 {
 		params["seedCookies"] = seedCookies
 	}

@@ -22,6 +22,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.RequiresApi
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -149,16 +152,46 @@ internal enum class WebLoginSite(
     }
 }
 
+internal interface WebViewProxyController {
+    fun isSupported(): Boolean
+    suspend fun setProxy(proxyUrl: String)
+    suspend fun clearProxy()
+    fun clearProxyAsync()
+}
+
+private object AndroidXWebViewProxyController : WebViewProxyController {
+    override fun isSupported() = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }.getOrDefault(false)
+    override suspend fun setProxy(proxyUrl: String) {
+        val done = CompletableDeferred<Unit>()
+        val config = ProxyConfig.Builder().addProxyRule(proxyUrl)
+            .addBypassRule("127.0.0.1").addBypassRule("localhost").addBypassRule("[::1]").addBypassRule("<local>").build()
+        ProxyController.getInstance().setProxyOverride(config, { it.run() }) { done.complete(Unit) }
+        withTimeout(3_000) { done.await() }
+    }
+    override suspend fun clearProxy() {
+        val done = CompletableDeferred<Unit>()
+        ProxyController.getInstance().clearProxyOverride({ it.run() }) { done.complete(Unit) }
+        withTimeout(3_000) { done.await() }
+    }
+    override fun clearProxyAsync() { ProxyController.getInstance().clearProxyOverride({ it.run() }) {} }
+}
+
 /**
  * Android capabilities the Go core asks for (contract §4.1 "Reverse Bridge"):
  * the system HTTP proxy, pushed to `POST /api/v1/native/proxy` at startup and on changes on API 24+, and
- * `webview.eval` requests arriving on `WS /api/v1/native/bridge`.
+ * `webview.eval` / `webview.proxy` requests arriving on `WS /api/v1/native/bridge`.
  */
-class NativeReverseBridge(
+class NativeReverseBridge internal constructor(
     private val context: Context,
     private val client: CoreClient,
     private val scope: CoroutineScope,
+    private val webViewProxy: WebViewProxyController,
 ) {
+    constructor(
+        context: Context,
+        client: CoreClient,
+        scope: CoroutineScope,
+    ) : this(context, client, scope, AndroidXWebViewProxyController)
     private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     @Volatile private var spider: SpiderConnection? = null
 
@@ -197,6 +230,7 @@ class NativeReverseBridge(
         setLocalT3(false)
         bridgeJob?.cancel()
         Handler(Looper.getMainLooper()).post {
+            clearWebViewProxyOnMain()
             discardDouyinLogin()
             webView?.destroy()
             webView = null
@@ -246,6 +280,11 @@ class NativeReverseBridge(
                 else runCatching { BridgeResponse(request.id, runtime.handle(request)) }
                     .getOrElse { BridgeResponse(request.id, error = "T3 service: ${it.javaClass.simpleName}") }
             }
+            "webview.proxy" -> runCatching {
+                val params = CoreJson.decodeFromJsonElement<WebProxyParams>(request.params)
+                updateWebViewProxy(params.proxyUrl, params.reset)
+                BridgeResponse(request.id, CoreJson.encodeToJsonElement(mapOf("ok" to true)))
+            }.getOrElse { BridgeResponse(request.id, error = it.message ?: it.toString()) }
             "webview.eval" -> runCatching {
                 val params = CoreJson.decodeFromJsonElement<WebEvalParams>(request.params)
                 val seeds = request.params["seedCookies"]?.let { CoreJson.decodeFromJsonElement<List<SeedCookie>>(it) }.orEmpty()
@@ -263,9 +302,36 @@ class NativeReverseBridge(
     private var verifiedLogin: WebView? = null
     private var pageUrl: String? = null
     private var pageReady: CompletableDeferred<Unit>? = null
+    private var appliedProxyUrl: String = ""
     private val pending = ConcurrentHashMap<String, CancellableContinuation<String>>()
     private val evalLock = Mutex()
     private var seq = 0L
+
+    internal suspend fun updateWebViewProxy(proxyUrl: String, reset: Boolean = false) = evalLock.withLock {
+        withContext(Dispatchers.Main) { applyWebViewProxyLocked(proxyUrl, reset) }
+    }
+
+    private suspend fun applyWebViewProxyLocked(proxyUrl: String, reset: Boolean) {
+        val normalized = proxyUrl.trim()
+        val changed = normalized != appliedProxyUrl
+        if (changed && webViewProxy.isSupported()) {
+            runCatching {
+                if (normalized.isNotEmpty()) webViewProxy.setProxy(normalized) else webViewProxy.clearProxy()
+            }.onSuccess { appliedProxyUrl = normalized }
+        }
+        if (reset || changed) {
+            val current = pageUrl?.removePrefix("blank:") ?: return
+            val site = WebLoginSite.entries.firstOrNull { it.allowsNavigation(current) }
+            if (site == WebLoginSite.TIKTOK || site == WebLoginSite.TWITTER || site == WebLoginSite.INSTAGRAM) pageUrl = null
+        }
+    }
+
+    private fun clearWebViewProxyOnMain() {
+        if (appliedProxyUrl.isNotEmpty() && webViewProxy.isSupported()) {
+            runCatching { webViewProxy.clearProxyAsync() }
+            appliedProxyUrl = ""
+        }
+    }
 
     private val systemUserAgent by lazy {
         runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
@@ -351,6 +417,9 @@ class NativeReverseBridge(
         withContext(Dispatchers.Main) {
             oldWebView?.let { throw IllegalStateException(it) }
             withTimeout(params.timeoutMs) {
+                if (!params.blank) {
+                    applyWebViewProxyLocked(params.proxyUrl, reset = false)
+                }
                 if (seeds.isNotEmpty() && !params.blank) {
                     val manager = CookieManager.getInstance()
                     val changedLogin = withContext(Dispatchers.IO) { seedWebCookies(manager, params.url, seeds) }
