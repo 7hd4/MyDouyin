@@ -770,6 +770,10 @@ type app struct {
 	stageWheel              stageWheel // 播放画面鼠标滚轮 over 抖音's and TikTok's picture (#972)
 	stageClock              stageClock // 播放画面时间显示 (#1077)
 	stageClockLeft          bool       // its 时间显示位置 is 左上角
+	stageClockSeconds       bool       // 精确到秒 (#1177)
+	stageClockDate          bool       // 显示日期 (#1177)
+	stageClockHideYear      bool       // 隐藏年份 (#1177)
+	stageClockTZ            string     // 地区 / 时区 (#1177); default Asia/Shanghai
 
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 
