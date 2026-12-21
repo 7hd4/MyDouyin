@@ -52,6 +52,14 @@ import { ZHIHU_DEFAULT_EMOJIS } from "./emojis";
 import { htmlToChapter, stripHtml } from "./html";
 import type { ChapterImage } from "./html";
 import { encryptZse96Payload, buildZse96Headers, parseZhihuJSON } from "./sign";
+import {
+  adblockRevision,
+  recordBlockedItems,
+  shouldBlockFeedItem,
+  shouldBlockHotListItem,
+  zhihuCallAction,
+  zhihuSettingsSchema,
+} from "./adblock";
 
 declare const host: {
   config(): { baseUrl: string; proxyUrl: string; direct: boolean };
@@ -827,20 +835,40 @@ function buildMomentArea(item: any, target: any): string {
   return head;
 }
 
-function mapFeedArray(items: any[], withMomentArea = false): CatalogCard[] {
+const ADBLOCK_REFILL_MIN_CARDS = 4;
+
+function filterRawFeedItems(items: any[]): { kept: any[]; blocked: number } {
+  const kept: any[] = [];
+  let blocked = 0;
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const itemType = str(item.type).toLowerCase();
+    if (itemType === "ai_zhida") continue;
+    const target = item.target || item.object;
+    if (str(target?.type).toLowerCase() === "ai_zhida") continue;
+    if (shouldBlockFeedItem(item).blocked) {
+      blocked++;
+      continue;
+    }
+    kept.push(item);
+  }
+  if (blocked > 0) {
+    recordBlockedItems(blocked);
+  }
+  return { kept, blocked };
+}
+
+function mapRawFeedItems(items: any[], withMomentArea = false): CatalogCard[] {
   const out: CatalogCard[] = [];
   const seen: Record<string, boolean> = {};
   for (const item of items) {
     if (!item || typeof item !== "object") continue;
-    const itemType = str(item.type).toLowerCase();
-    if (itemType === "ai_zhida" || itemType === "ad" || itemType === "zvideo_ad") continue;
     const target =
       item.target ||
       item.object ||
       (item.column && typeof item.column === "object"
         ? { ...item.column, type: "column" }
         : item);
-    if (str(target?.type).toLowerCase() === "ai_zhida") continue;
     const card = mapTargetCard(target, item.highlight);
     if (card && !seen[card.id]) {
       if (withMomentArea) {
@@ -852,6 +880,88 @@ function mapFeedArray(items: any[], withMomentArea = false): CatalogCard[] {
     }
   }
   return out;
+}
+
+function mapFeedArray(items: any[], withMomentArea = false): CatalogCard[] {
+  const { kept } = filterRawFeedItems(items);
+  return mapRawFeedItems(kept, withMomentArea);
+}
+
+function mergeUniqueCards(base: CatalogCard[], extra: CatalogCard[]): CatalogCard[] {
+  const seen: Record<string, boolean> = {};
+  const out: CatalogCard[] = [];
+  for (const c of base) {
+    if (!seen[c.id]) {
+      seen[c.id] = true;
+      out.push(c);
+    }
+  }
+  for (const c of extra) {
+    if (!seen[c.id]) {
+      seen[c.id] = true;
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+async function fetchFilteredRecommendPage(
+  cursor: string,
+  limit: number,
+): Promise<{ cards: CatalogCard[]; next: string; isEnd: boolean }> {
+  const first = await fetchRecommendFeed(cursor, limit);
+  const f1 = filterRawFeedItems(first.data);
+  let cards = mapRawFeedItems(f1.kept);
+  let next = first.next;
+  let isEnd = first.isEnd;
+
+  if (f1.blocked > 0 && cards.length < ADBLOCK_REFILL_MIN_CARDS && !isEnd && next) {
+    const second = await fetchRecommendFeed(next, limit);
+    const f2 = filterRawFeedItems(second.data);
+    cards = mergeUniqueCards(cards, mapRawFeedItems(f2.kept));
+    next = second.next;
+    isEnd = second.isEnd;
+  }
+
+  return { cards, next, isEnd };
+}
+
+async function fetchFilteredFollowPage(
+  cursor: string,
+  limit: number,
+): Promise<{ cards: CatalogCard[]; next: string; isEnd: boolean }> {
+  const first = await fetchFollowFeed(cursor, limit);
+  const f1 = filterRawFeedItems(first.data);
+  let cards = mapRawFeedItems(f1.kept, true);
+  let next = first.next;
+  let isEnd = first.isEnd;
+
+  if (f1.blocked > 0 && cards.length < ADBLOCK_REFILL_MIN_CARDS && !isEnd && next) {
+    const second = await fetchFollowFeed(next, limit);
+    const f2 = filterRawFeedItems(second.data);
+    cards = mergeUniqueCards(cards, mapRawFeedItems(f2.kept, true));
+    next = second.next;
+    isEnd = second.isEnd;
+  }
+
+  return { cards, next, isEnd };
+}
+
+function filterHotRawItems(items: any[]): any[] {
+  const kept: any[] = [];
+  let blocked = 0;
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    if (shouldBlockHotListItem(item).blocked) {
+      blocked++;
+      continue;
+    }
+    kept.push(item);
+  }
+  if (blocked > 0) {
+    recordBlockedItems(blocked);
+  }
+  return kept;
 }
 
 // ---------- Progress Persistence ----------
@@ -902,7 +1012,7 @@ export function channels(): any[] {
 async function loadHotCards(limit = 50): Promise<CatalogCard[]> {
   if (hasZc0()) {
     try {
-      const items = await fetchAuthHotList(limit);
+      const items = filterHotRawItems(await fetchAuthHotList(limit));
       const cards = items.map(mapAuthHotItem).filter((x): x is CatalogCard => x !== null);
       if (cards.length > 0) {
         cacheSet("zh_hot_cards", JSON.stringify(cards));
@@ -912,7 +1022,7 @@ async function loadHotCards(limit = 50): Promise<CatalogCard[]> {
       // fall through to zero-cookie billboard-er
     }
   }
-  const items = await fetchGuestHotList(limit);
+  const items = filterHotRawItems(await fetchGuestHotList(limit));
   const cards = items.map(mapGuestHotItem).filter((x): x is CatalogCard => x !== null);
   if (cards.length > 0) {
     cacheSet("zh_hot_cards", JSON.stringify(cards));
@@ -960,10 +1070,9 @@ export async function homeFeed(cursor: string): Promise<any> {
   }
 
   if (cur) {
-    const rec = await fetchRecommendFeed(cur, 12);
-    const cards = mapFeedArray(rec.data);
+    const rec = await fetchFilteredRecommendPage(cur, 12);
     return {
-      sections: cards.length ? [{ id: "recommend", title: "为你推荐", cards }] : [],
+      sections: rec.cards.length ? [{ id: "recommend", title: "为你推荐", cards: rec.cards }] : [],
       next_cursor: !rec.isEnd && rec.next ? rec.next : "",
       has_more: !rec.isEnd && Boolean(rec.next),
     };
@@ -1018,7 +1127,7 @@ export async function homeFeed(cursor: string): Promise<any> {
   const [hotRes, chipsRes, recRes] = await Promise.allSettled([
     loadHotCards(50),
     fetchHotSearch(),
-    fetchRecommendFeed("", 12),
+    fetchFilteredRecommendPage("", 12),
   ]);
 
   if (
@@ -1074,7 +1183,7 @@ export async function homeFeed(cursor: string): Promise<any> {
   let nextCursor = "";
   let hasMore = false;
   if (recRes.status === "fulfilled") {
-    const recCards = mapFeedArray(recRes.value.data);
+    const recCards = recRes.value.cards;
     if (recCards.length > 0) {
       sections.push({
         id: "recommend",
@@ -1209,13 +1318,34 @@ export async function browseCatalog(q: {
     if (isLiveGuest()) throwNeedLogin();
     const qid = list.slice(9).trim();
     if (!qid) return { cards: [], page, has_more: false };
-    const res = await questionAnswersPage(qid, page);
-    for (const item of res.data) {
+    const first = await questionAnswersPage(qid, page);
+    const f1 = filterRawFeedItems(first.data);
+    for (const item of f1.kept) {
       const a = toCachedAnswer(item, qid);
       if (a) cacheSet("zh_ans_" + a.id, JSON.stringify(a));
     }
-    const cards = mapFeedArray(res.data);
-    return { cards, page, has_more: !res.isEnd && cards.length > 0 };
+    let cards = mapRawFeedItems(f1.kept);
+    let next = first.next;
+    let isEnd = first.isEnd;
+
+    if (f1.blocked > 0 && cards.length < ADBLOCK_REFILL_MIN_CARDS && !isEnd && next) {
+      const second = await fetchQuestionAnswers(qid, 10, "default", next);
+      const f2 = filterRawFeedItems(second.data);
+      for (const item of f2.kept) {
+        const a = toCachedAnswer(item, qid);
+        if (a) cacheSet("zh_ans_" + a.id, JSON.stringify(a));
+      }
+      cards = mergeUniqueCards(cards, mapRawFeedItems(f2.kept));
+      next = second.next;
+      isEnd = second.isEnd;
+      const nexts = (questionNext[qid] = questionNext[qid] || {});
+      if (!isEnd && next) {
+        nexts[page + 1] = next;
+      } else {
+        delete nexts[page + 1];
+      }
+    }
+    return { cards, page, has_more: !isEnd && (Boolean(next) || cards.length > 0) };
   }
 
   // 3. Specific collection items ("favlist:<collectionId>")
@@ -1308,11 +1438,11 @@ export async function browseCatalog(q: {
     }
     try {
       const nextUrl = page > 1 ? host.kvGet(feedCursorKey("recommend", page)) || "" : "";
-      const res = await fetchRecommendFeed(nextUrl, Math.min(12, limit));
+      const res = await fetchFilteredRecommendPage(nextUrl, Math.min(12, limit));
       if (res.next && !res.isEnd) {
         host.kvSet(feedCursorKey("recommend", page + 1), res.next);
       }
-      return { cards: mapFeedArray(res.data), page, has_more: !res.isEnd && Boolean(res.next) };
+      return { cards: res.cards, page, has_more: !res.isEnd && Boolean(res.next) };
     } catch (e) {
       if (e instanceof ZhihuApiError && e.needLogin) {
         return loadGuestRecommend();
@@ -1324,11 +1454,11 @@ export async function browseCatalog(q: {
   if (channel === "follow") {
     if (isLiveGuest()) throwNeedLogin();
     const nextUrl = page > 1 ? host.kvGet(feedCursorKey("follow", page)) || "" : "";
-    const res = await fetchFollowFeed(nextUrl, Math.min(12, limit));
+    const res = await fetchFilteredFollowPage(nextUrl, Math.min(12, limit));
     if (res.next && !res.isEnd) {
       host.kvSet(feedCursorKey("follow", page + 1), res.next);
     }
-    return { cards: mapFeedArray(res.data, true), page, has_more: !res.isEnd && Boolean(res.next) };
+    return { cards: res.cards, page, has_more: !res.isEnd && Boolean(res.next) };
   }
 
   if (channel === "column") {
@@ -1394,12 +1524,17 @@ export async function suggest(prefix: string): Promise<any[]> {
 
 function cacheQuestionAnswers(qid: string, answers: CachedAnswer[]): void {
   cacheSet("zh_qans_" + qid, JSON.stringify(answers), true);
+  cacheSet("zh_qans_rev_" + qid, String(adblockRevision()), true);
   for (const a of answers) {
     cacheSet("zh_ans_" + a.id, JSON.stringify(a));
   }
 }
 
 function loadQuestionAnswers(qid: string): CachedAnswer[] | null {
+  const savedRev = cacheGet("zh_qans_rev_" + qid);
+  if (savedRev && savedRev !== String(adblockRevision())) {
+    return null;
+  }
   const raw = cacheGet("zh_qans_" + qid);
   if (!raw) return null;
   try {
@@ -1445,6 +1580,17 @@ function toCachedAnswer(raw: any, fallbackQid = "", fallbackTitle = ""): CachedA
 // questionNext holds, per question, the paging.next that fetches each page
 // after the first: questionNext[qid][page].
 const questionNext: Record<string, Record<number, string>> = {};
+let questionNextAdblockRev = -1;
+
+function resetQuestionNextIfSettingsChanged(): void {
+  const curRev = adblockRevision();
+  if (questionNextAdblockRev !== curRev) {
+    for (const k of Object.keys(questionNext)) {
+      delete questionNext[k];
+    }
+    questionNextAdblockRev = curRev;
+  }
+}
 
 // questionAnswersPage fetches page (from 1) of a question's answers, 10 to a
 // page, walking from the last page whose next it knows.
@@ -1452,6 +1598,7 @@ async function questionAnswersPage(
   qid: string,
   page: number,
 ): Promise<{ data: any[]; isEnd: boolean; next: string }> {
+  resetQuestionNextIfSettingsChanged();
   const nexts = (questionNext[qid] = questionNext[qid] || {});
   let at = page;
   while (at > 1 && !nexts[at]) at--;
@@ -1471,7 +1618,8 @@ async function fetchAndCacheQuestionAnswers(qid: string, questionTitle = ""): Pr
   for (let page = 1; page <= 3; page++) {
     const res = await questionAnswersPage(qid, page);
     if (!res.data.length) break;
-    for (const item of res.data) {
+    const { kept } = filterRawFeedItems(res.data);
+    for (const item of kept) {
       const a = toCachedAnswer(item, qid, questionTitle);
       if (a && !seen[a.id]) {
         seen[a.id] = true;
@@ -2805,6 +2953,20 @@ export async function qrStart(): Promise<any> {
 
 export async function qrPoll(sessionId: string): Promise<any> {
   return apiQrPoll(sessionId);
+}
+
+// ---------- Declarative Settings (CapSettings) ----------
+
+export function settingsSchema(): any {
+  return zhihuSettingsSchema();
+}
+
+export function callAction(actionId: string, payload?: Record<string, string>): any {
+  const res = zhihuCallAction(actionId, payload);
+  if (res && res.reload) {
+    resetQuestionNextIfSettingsChanged();
+  }
+  return res;
 }
 
 // Test exports for direct unit verification
