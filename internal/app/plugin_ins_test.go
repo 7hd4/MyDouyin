@@ -1706,3 +1706,60 @@ func (f *fakeInsPrefetchPlugin) Channels(context.Context) ([]plugin.ChannelSpec,
 func (f *fakeInsPrefetchPlugin) BrowseCatalog(_ context.Context, q plugin.BrowseQuery) (plugin.BrowsePage, error) {
 	return f.onBrowse(q), nil
 }
+
+func TestPluginInsStageReusesCachedWaterfallCoverAndKeepsOpaqueUntilReady(t *testing.T) {
+	const coverURL = "https://scontent.cdninstagram.com/v/t51.2885-15/reel-cover.jpg?stp=dst-jpg_e35_p480x480"
+	const detailURL = "https://scontent.cdninstagram.com/v/t51.2885-15/reel-cover.jpg?stp=dst-jpg_e35_p1080x1080"
+
+	// Minimal valid 1x1 opaque black PNG.
+	tinyPNG := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+		0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0x60, 0x60, 0x60, 0x00,
+		0x00, 0x00, 0x04, 0x00, 0x01, 0x27, 0x34, 0x27, 0x0a, 0x00, 0x00, 0x00,
+		0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+
+	var fetchCalls int
+	im := newImages(func(raw string) ([]byte, error) {
+		fetchCalls++
+		return tinyPNG, nil
+	}, func(fn func()) { fn() })
+
+	// Seed the waterfall cache key just as pluginInsMasonry does.
+	if bmp := im.getKeyed(insCoverCacheKey(coverURL), coverURL, insGridCoverEdge); bmp == nil {
+		// Wait briefly for the async decode callback if needed.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if bmp = im.getKeyed(insCoverCacheKey(coverURL), coverURL, insGridCoverEdge); bmp != nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if bmp == nil {
+			t.Fatal("failed to warm ins waterfall cover cache")
+		}
+	}
+	warmCalls := fetchCalls
+
+	p := &pluginApp{id: "ins", img: im}
+	pl := &pluginPlayer{
+		card:   plugin.CatalogCard{ID: "ins:reel1", PosterURL: coverURL},
+		detail: plugin.WorkDetail{Card: plugin.CatalogCard{ID: "ins:reel1", PosterURL: detailURL}},
+	}
+	if bmp := pluginStagePosterBitmap(p, pl, detailURL); bmp == nil {
+		t.Fatal("pluginStagePosterBitmap returned nil, want instant hit from waterfall insCoverCacheKey")
+	}
+	if fetchCalls != warmCalls {
+		t.Fatalf("pluginStagePosterBitmap triggered %d extra fetches, want 0", fetchCalls-warmCalls)
+	}
+
+	unreadyNative := &streamPlayer{native: true, layer: &media.Layer{}}
+	if !nativePlayer(unreadyNative) {
+		t.Fatal("expected unreadyNative to satisfy nativePlayer")
+	}
+	if nativeVideoReady(unreadyNative) {
+		t.Fatal("unready native player must not report nativeVideoReady=true before frame 1 is ready")
+	}
+}

@@ -2843,7 +2843,7 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 	} else {
 		box.Radius(radius)
 	}
-	if !isAudioStage && nativePlayer(pl.pl.vp) {
+	if !isAudioStage && nativeVideoReady(pl.pl.vp) {
 		box.Background(ui.Color{})
 	}
 
@@ -2890,9 +2890,9 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 			if isAudioStage {
 				a.pluginAudioStageCard(c, p, pl, posterURL)
 			} else {
-				if !videoPictureReady(pl.pl.vp) && p != nil && p.img != nil && posterURL != "" {
+				if !videoPictureReady(pl.pl.vp) {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGB(0, 0, 0)).PassThrough().Children(func() {
-						if bmp := p.img.get(posterURL); bmp != nil {
+						if bmp := pluginStagePosterBitmap(p, pl, posterURL); bmp != nil {
 							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).PassThrough()
 						}
 					})
@@ -2949,6 +2949,33 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 			a.miniProgress(c, prefix+"-mini-progress", pl.at, dur, !pl.paused, alpha, pal.accent)
 		}
 	})
+}
+
+func pluginStagePosterBitmap(p *pluginApp, pl *pluginPlayer, posterURL string) *ui.Bitmap {
+	if p == nil || p.img == nil || pl == nil {
+		return nil
+	}
+	if isInsPlugin(p) {
+		if pl.card.PosterURL != "" {
+			if bmp := p.img.getKeyed(insCoverCacheKey(pl.card.PosterURL), pl.card.PosterURL, insGridCoverEdge); bmp != nil {
+				return bmp
+			}
+		}
+		if posterURL != "" && posterURL != pl.card.PosterURL {
+			if bmp := p.img.getKeyed(insCoverCacheKey(posterURL), posterURL, insGridCoverEdge); bmp != nil {
+				return bmp
+			}
+		}
+	}
+	if posterURL != "" {
+		if bmp := p.img.get(posterURL); bmp != nil {
+			return bmp
+		}
+	}
+	if pl.card.PosterURL != "" && pl.card.PosterURL != posterURL {
+		return p.img.get(pl.card.PosterURL)
+	}
+	return nil
 }
 
 func (a *app) pluginAudioStageCard(c *ui.Context, p *pluginApp, pl *pluginPlayer, posterURL string) {
