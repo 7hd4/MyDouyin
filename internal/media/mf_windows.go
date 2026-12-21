@@ -1096,31 +1096,48 @@ func (l *Live) Close() error {
 	fallback := l.fallback
 	l.fallback = nil
 	l.vp, l.split, l.cancelRoute, l.route, l.diagRoute = nil, nil, nil, nil, nil
-	// The engine shuts down on the thread of the last call on it: this one,
-	// the UI thread for a player it showed, unless a call is still under way
-	// (unlockPinned). mygo's VideoPlayer has no lock, and the frame after this
-	// still sweeps the old player (unseen -> Pause), so closing it from
-	// another goroutine could free the engine under that Pause.
+	// Detach engine-backed players synchronously on the caller's thread so
+	// mygo's next UI frame sweep never touches them, then run Media Foundation
+	// shutdown on a background COM worker (#1087). l.group.done(l) runs after
+	// teardown finishes so ShutdownPlayback drains every detached engine.
 	l.afterPins = append(l.afterPins, func() {
-		if split != nil {
-			split.close()
+		var releaseVP, releaseRestored func()
+		if d, ok := vp.(detachablePlayer); ok {
+			releaseVP = d.Detach()
+			vp = nil
 		}
-		if fallback != nil {
-			fallback.close()
+		if split != nil && split.restoredVP != nil {
+			releaseRestored = split.restoredVP.Detach()
+			split.restoredVP = nil
 		}
-		// Release an idle reader immediately. A busy reader closes after Next.
-		if p, ok := vp.(*SourcePlayer); ok {
-			if v, ok := p.dec.VideoSeeker.(*VideoDecoder); ok && v.mu.TryLock() {
-				v.closeLocked()
-				v.mu.Unlock()
+		finish := func() {
+			if split != nil {
+				split.close()
+			}
+			if fallback != nil {
+				fallback.close()
+			}
+			// Release an idle reader immediately. A busy reader closes after Next.
+			if p, ok := vp.(*SourcePlayer); ok {
+				if v, ok := p.dec.VideoSeeker.(*VideoDecoder); ok && v.mu.TryLock() {
+					v.closeLocked()
+					v.mu.Unlock()
+				}
+			}
+			if vp != nil {
+				closeWindowsPlayer(vp)
+			}
+			closeDetachedWindowsPlayer(releaseRestored)
+			closeDetachedWindowsPlayer(releaseVP)
+			if l.group != nil {
+				l.group.done(l)
 			}
 		}
-		if vp != nil {
-			closeWindowsPlayer(vp)
+		if releaseVP != nil || releaseRestored != nil {
+			go finish()
+			return
 		}
-		if l.group != nil {
-			l.group.done(l)
-		}
+		finish()
 	})
 	l.pins++
 	l.mu.Unlock()
@@ -1276,6 +1293,10 @@ func ensureMF() error {
 	return g.mfErr
 }
 
+type detachablePlayer interface {
+	Detach() func()
+}
+
 // A canceled open or shutdown can release an engine on a Go worker
 // that never entered COM. Keep the UI thread's existing STA intact.
 func closeWindowsPlayer(vp windowsPlayer) {
@@ -1285,6 +1306,45 @@ func closeWindowsPlayer(vp windowsPlayer) {
 		VideoDiagf("player close: %v", err)
 	}
 	vp.Close()
+}
+
+func closeDetachedWindowsPlayer(release func()) {
+	if release == nil {
+		return
+	}
+	if leave, err := enterMediaCOM(); err == nil {
+		defer leave()
+	} else {
+		VideoDiagf("player close: %v", err)
+	}
+	release()
+}
+
+// closeWindowsPlayerAsync detaches vp synchronously on the caller's thread so
+// the UI loop never touches its engine again, and finishes Media Foundation
+// teardown on a background COM worker tracked by playbackGroup (#1087).
+func closeWindowsPlayerAsync(vp windowsPlayer) {
+	if vp == nil {
+		return
+	}
+	d, ok := vp.(detachablePlayer)
+	if !ok {
+		closeWindowsPlayer(vp)
+		return
+	}
+	release := d.Detach()
+	if release == nil {
+		return
+	}
+	done := playback.beginJob()
+	if done == nil {
+		closeDetachedWindowsPlayer(release)
+		return
+	}
+	go func() {
+		defer done()
+		closeDetachedWindowsPlayer(release)
+	}()
 }
 
 // Media calls move between Go workers. Balance S_OK and S_FALSE
