@@ -945,14 +945,16 @@ func (a *app) pluginCheckpointFor(p *pluginApp, force bool) {
 
 	if isLive || pos > 0 {
 		a.recordItem(hub.Item{
-			Source:   p.hubSource(),
-			ID:       pl.card.ID,
-			Episode:  epNum,
-			Title:    title,
-			Author:   remarks,
-			Cover:    poster,
-			Duration: dur,
-			Progress: pos,
+			Source:      p.hubSource(),
+			ID:          pl.card.ID,
+			Episode:     epNum,
+			Title:       title,
+			Author:      remarks,
+			Cover:       poster,
+			ContentKind: kind,
+			Live:        isLive,
+			Duration:    dur,
+			Progress:    pos,
 		})
 	}
 }
@@ -2491,6 +2493,7 @@ func (a *app) pluginWatchHeader(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 					rawText(c, epTitle).FontSize(11.5).FontWeight(600).TextColor(pal.accent).SingleLine().MaxWidth(240)
 				})
 			}
+			a.localBookmarkPill(c, prefix+"-head-local-fav", pluginPlayerBookmarkItem(p, pl), 26, false)
 			if pl.canNext() {
 				nb := ui.ButtonBase(c.Key(prefix+"-head-next-ep")).Height(24).PaddingX(10).Gap(4).Radius(6).
 					AlignItems(ui.Center).FocusRing(false).Label(tl("下一集")).
@@ -3119,6 +3122,7 @@ func (a *app) pluginStageTopOverlay(c *ui.Context, p *pluginApp, pl *pluginPlaye
 			})
 		}
 		ui.Spacer(c)
+		a.localBookmarkPill(c, prefix+"-stage-local-fav", pluginPlayerBookmarkItem(p, pl), 28, true)
 	})
 	return hovered
 }
