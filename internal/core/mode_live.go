@@ -124,15 +124,21 @@ func newLiveMode(e *env) (adapter, error) {
 	if e.profileDir != "" {
 		followsPath = filepath.Join(e.profileDir, "live-follows.json")
 	}
+	douyuCookiePath := ""
+	if e.profileDir != "" {
+		douyuCookiePath = filepath.Join(e.profileDir, "douyu-cookies.json")
+	}
 	lh, err := livehub.New(livehub.Config{
-		HTTPClient:         newLiveHTTPClient(nil),
-		OverseasHTTPClient: newLiveHTTPClient(&m.proxy),
-		FollowsPath:        followsPath,
-		HuyaCookies:        func() string { return readLiveCookieHeader(filepath.Join(e.profileDir, "huya-cookies.json")) },
-		DouyuCookies:       func() string { return readLiveCookieHeader(filepath.Join(e.profileDir, "douyu-cookies.json")) },
-		Bili:               biliSvc,
-		Douyin:             dyCli,
-		DouyinWSSign:       m.signDouyinWS,
+		HTTPClient:            newLiveHTTPClient(nil),
+		OverseasHTTPClient:    newLiveHTTPClient(&m.proxy),
+		FollowsPath:           followsPath,
+		HuyaCookies:           func() string { return readLiveCookieHeader(filepath.Join(e.profileDir, "huya-cookies.json")) },
+		DouyuCookies:          func() string { return readLiveCookieHeader(douyuCookiePath) },
+		DouyuCookiesUpdated:   func(cs []*http.Cookie) { mergeLiveCookieFile(douyuCookiePath, cs, ".douyu.com") },
+		DouyuCookiesUpdatedAt: func() time.Time { return liveCookieFileModTime(douyuCookiePath) },
+		Bili:                  biliSvc,
+		Douyin:                dyCli,
+		DouyinWSSign:          m.signDouyinWS,
 	})
 	if err != nil {
 		return nil, err
@@ -1538,6 +1544,53 @@ func readLiveCookieHeader(path string) string {
 		return ""
 	}
 	return hdr
+}
+
+func liveCookieFileModTime(path string) time.Time {
+	if path == "" {
+		return time.Time{}
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
+}
+
+var liveCookieFileMu sync.Mutex
+
+func mergeLiveCookieFile(path string, incoming []*http.Cookie, defaultDomain string) {
+	if path == "" || len(incoming) == 0 {
+		return
+	}
+	liveCookieFileMu.Lock()
+	defer liveCookieFileMu.Unlock()
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var list []dy.Cookie
+	if json.Unmarshal(bytes.TrimSpace(raw), &list) != nil || len(list) == 0 {
+		_, hdr, _, perr := parseLiveCookiePayload(raw)
+		if perr != nil || hdr == "" {
+			return
+		}
+		for part := range strings.SplitSeq(hdr, ";") {
+			k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+			k, v = strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), `"`)
+			if ok && k != "" && v != "" {
+				list = append(list, dy.Cookie{Name: k, Value: v, Domain: defaultDomain, Path: "/"})
+			}
+		}
+	}
+	merged, changed := livehub.MergeDYCookies(list, incoming, defaultDomain, time.Now())
+	if !changed {
+		return
+	}
+	if data, err := json.MarshalIndent(merged, "", "  "); err == nil {
+		_ = writeFileAtomic(path, data)
+	}
 }
 
 func parseLiveAuthImport(raw []byte) (live.Platform, string, []byte, error) {
