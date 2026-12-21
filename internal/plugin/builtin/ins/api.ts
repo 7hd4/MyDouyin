@@ -1198,6 +1198,12 @@ export function extractMediasFromPayload(payload: any): NormalizedMedia[] {
       if (Array.isArray(lc.fill_items)) {
         for (const m of lc.fill_items) rawItems.push(m?.media ?? m);
       }
+      if (lc.two_by_two_item?.media) {
+        rawItems.push(lc.two_by_two_item.media);
+      }
+      if (lc.one_by_two_item?.media) {
+        rawItems.push(lc.one_by_two_item.media);
+      }
       if (lc.two_by_two_item?.channel?.media) {
         rawItems.push(lc.two_by_two_item.channel.media);
       }
@@ -1215,8 +1221,12 @@ export function extractMediasFromPayload(payload: any): NormalizedMedia[] {
   }
   if (Array.isArray(payload.feed_items)) {
     for (const it of payload.feed_items) {
-      const m = it?.media_or_ad ?? it?.media;
-      if (m && !m.ad_id) rawItems.push(m);
+      const m =
+        it?.media_or_ad ??
+        it?.media ??
+        it?.explore_story?.media_or_ad ??
+        it?.explore_story?.media;
+      if (m && !m.ad_id && !m.injected?.ad_id) rawItems.push(m);
     }
   }
   pushSectionList(payload.sectional_items);
@@ -1227,7 +1237,7 @@ export function extractMediasFromPayload(payload: any): NormalizedMedia[] {
   pushSectionList(payload.recent?.sections);
   pushSectionList(payload.top?.sections);
 
-  const pushRelayEdges = (edges: any, checkExploreStory = false) => {
+  const pushRelayEdges = (edges: any) => {
     if (!Array.isArray(edges)) return;
     for (const e of edges) {
       const node = e?.node ?? e;
@@ -1236,16 +1246,22 @@ export function extractMediasFromPayload(payload: any): NormalizedMedia[] {
         pushSectionList([node]);
         continue;
       }
-      const candidate = node.media && typeof node.media === "object" ? node.media : node;
-      if (node.ad_id || node.ad || candidate.ad_id || candidate.injected?.ad_id || node.media_or_ad?.ad_id) {
-        continue;
-      }
+      const rawExplore =
+        node.explore_story && typeof node.explore_story === "object"
+          ? node.explore_story
+          : null;
+      const candidate =
+        (node.media && typeof node.media === "object" ? node.media : null) ||
+        (rawExplore?.media && typeof rawExplore.media === "object" ? rawExplore.media : null) ||
+        (rawExplore?.media_or_ad && typeof rawExplore.media_or_ad === "object" ? rawExplore.media_or_ad : null) ||
+        node;
       if (
-        checkExploreStory &&
-        node.explore_story &&
-        !candidate.code &&
-        !candidate.shortcode &&
-        !candidate.pk
+        node.ad_id ||
+        node.ad ||
+        rawExplore?.ad_id ||
+        candidate.ad_id ||
+        candidate.injected?.ad_id ||
+        node.media_or_ad?.ad_id
       ) {
         continue;
       }
@@ -1268,23 +1284,23 @@ export function extractMediasFromPayload(payload: any): NormalizedMedia[] {
   };
 
   if (Array.isArray(payload.edges)) {
-    pushRelayEdges(payload.edges, true);
+    pushRelayEdges(payload.edges);
   }
 
   const timelineConn =
     payload.xdt_api__v1__feed__timeline__connection ||
     payload.data?.xdt_api__v1__feed__timeline__connection;
-  pushRelayEdges(timelineConn?.edges, true);
+  pushRelayEdges(timelineConn?.edges);
 
   const clipsConn =
     payload.xdt_api__v1__clips__home__connection_v2 ||
     payload.data?.xdt_api__v1__clips__home__connection_v2;
-  pushRelayEdges(clipsConn?.edges, false);
+  pushRelayEdges(clipsConn?.edges);
 
   const userTimelineConn =
     payload.xdt_api__v1__feed__user_timeline_graphql_connection ||
     payload.data?.xdt_api__v1__feed__user_timeline_graphql_connection;
-  pushRelayEdges(userTimelineConn?.edges, false);
+  pushRelayEdges(userTimelineConn?.edges);
 
   const shortcodeInfo =
     payload.xdt_api__v1__media__shortcode__web_info ||
@@ -1300,7 +1316,7 @@ export function extractMediasFromPayload(payload: any): NormalizedMedia[] {
     payload.data?.xdt_api__v1__discover__web__explore_grid__connection,
   ]) {
     if (!exploreConn || typeof exploreConn !== "object") continue;
-    pushRelayEdges(exploreConn.edges, false);
+    pushRelayEdges(exploreConn.edges);
     pushSectionList(exploreConn.sectional_items);
     pushSectionList(exploreConn.sections);
   }
