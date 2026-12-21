@@ -798,7 +798,8 @@ func liveH264(streamData string) string {
 // Mix is a series of videos an author groups (合集), and the episode a video is of it.
 type Mix struct {
 	ID, Name         string
-	Episode, Updated int // this video's episode, and how many there are so far
+	Episode, Updated int  // this video's episode, and how many there are so far
+	IsSeries         bool // true for official Douyin short dramas (/aweme/v1/web/series/*)
 }
 
 // New loads the cookies the login step saved; without them the client is anonymous.
@@ -1364,6 +1365,14 @@ type aweme struct {
 			Updated int `json:"updated_to_episode"`
 		} `json:"statis"`
 	} `json:"mix_info"`
+	Series *struct {
+		ID    flexID `json:"series_id"`
+		Name  string `json:"series_name"`
+		Stats struct {
+			Episode int `json:"current_episode"`
+			Updated int `json:"updated_to_episode"`
+		} `json:"stats"`
+	} `json:"series_info"`
 	Stats struct {
 		Likes    int `json:"digg_count"`
 		Comments int `json:"comment_count"`
@@ -1512,7 +1521,9 @@ func videos(list []aweme) []Video {
 		}
 		var mix Mix
 		if a.Mix != nil {
-			mix = Mix{a.Mix.ID, a.Mix.Name, a.Mix.Statis.Episode, a.Mix.Statis.Updated}
+			mix = Mix{ID: a.Mix.ID, Name: a.Mix.Name, Episode: a.Mix.Statis.Episode, Updated: a.Mix.Statis.Updated}
+		} else if a.Series != nil && a.Series.ID != "" {
+			mix = Mix{ID: string(a.Series.ID), Name: a.Series.Name, Episode: a.Series.Stats.Episode, Updated: a.Series.Stats.Updated, IsSeries: true}
 		}
 		public := a.Visibility.Private == "0" && (a.Visibility.Part == "" || a.Visibility.Part == "0" || a.Visibility.Part == "false")
 		v := Video{Mix: mix, Public: public, ID: a.ID, AwemeType: a.Type, Ad: a.Ads, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus,

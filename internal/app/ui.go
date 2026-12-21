@@ -1123,6 +1123,8 @@ func (a *app) pageBody(c *ui.Context, p *page, beside bool) {
 		switch {
 		case p == a.picks:
 			a.tabsRow(c)
+		case p == a.drama:
+			a.dyDramaBrowseHeader(c)
 		case p == a.live:
 			a.liveCategoriesRow(c)
 		case p == a.lv.page:
@@ -1136,6 +1138,8 @@ func (a *app) pageBody(c *ui.Context, p *page, beside bool) {
 			if p.authorID != "" && !a.isTikTok() {
 				a.creatorTabs(c, p)
 			}
+		case p.dramaMeta != nil:
+			a.dyDramaEpisodeHeader(c, p)
 		case len(p.users) > 0 || len(p.searchLive) > 0:
 			a.usersRow(c.Key("users"), p.users, a.searchLiveRooms(p))
 		}
@@ -1167,6 +1171,8 @@ func (a *app) pageBody(c *ui.Context, p *page, beside bool) {
 			a.localGrid(c, p)
 		case p.replays:
 			a.replayList(c, p)
+		case p.dramas != nil:
+			a.dyDramaGrid(c, p)
 		default:
 			a.grid(c, p)
 		}
@@ -2051,6 +2057,10 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 			} else if p.authorID != "" && v.Pinned {
 				ui.Row(c).Absolute().Top(8).Left(8).Height(20).PaddingX(8).Radius(5).AlignItems(ui.Center).Background(ui.Hex("#f9cc66")).Children(func() {
 					ui.Text(c, tl("置顶")).FontSize(11).FontWeight(700).TextColor(vid.bg)
+				})
+			} else if p.dramaMeta != nil && v.Mix.Episode > 0 {
+				ui.Row(c).Absolute().Top(8).Left(8).Height(20).PaddingX(7).Radius(5).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.65)).Children(func() {
+					ui.Text(c, tl(fmt.Sprintf("第 %d 集", v.Mix.Episode))).FontSize(11).FontWeight(600).TextColor(white)
 				})
 			}
 			ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(18, 10, 7, 10).AlignItems(ui.Center).
@@ -6249,7 +6259,11 @@ func (a *app) mixHead(c *ui.Context, sh *sheet) {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tl(title)).FontSize(15).FontWeight(700).TextColor(pal.strong).SingleLine().Grow(1).MinWidth(0)
 			if !a.isTikTok() && a.c != nil && m.ID != "" && ui.Link(c.Key("mix-download"), tl("缓存全部"), "").FontSize(13).TextColor(commentLinkInk()).Shrink(0).Clicked() {
-				a.startDownloadBatch(title, a.c.MixVideos(m.ID))
+				pager := a.c.MixVideos(m.ID)
+				if m.IsSeries {
+					pager = a.c.SeriesVideos(m.ID)
+				}
+				a.startDownloadBatch(title, pager)
 			}
 		})
 		if m.Updated <= 0 && f.startCursor <= 0 {
