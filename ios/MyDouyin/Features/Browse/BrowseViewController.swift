@@ -1,10 +1,28 @@
 import UIKit
 
+/// Adopted by screens that draw their own top chrome and hide `UINavigationController.navigationBar`.
+@MainActor
+protocol SystemNavigationBarHiding: AnyObject {
+    var prefersHiddenNavigationBar: Bool { get }
+}
+
+extension UINavigationController {
+    func syncNavigationBarHiddenForTopViewController(animated: Bool) {
+        guard let top = topViewController else { return }
+        let shouldHide = (top as? any SystemNavigationBarHiding)?.prefersHiddenNavigationBar ?? false
+        if isNavigationBarHidden != shouldHide {
+            setNavigationBarHidden(shouldHide, animated: animated)
+        }
+    }
+}
+
 /// Mode-aware primary discover & browse screen pairing a full-screen inline swipe engine
 /// (`抖音 推荐`, `TikTok For You`, `红果 刷剧`) with a Netflix & Apple TV inspired cinematic
 /// browse showcase across all 11 platforms.
 @MainActor
-final class BrowseViewController: UIViewController {
+final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
+
+    var prefersHiddenNavigationBar: Bool { true }
 
     private enum BrowseSection {
         case cinematicHero(items: [MediaCard])
@@ -418,7 +436,7 @@ final class BrowseViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isViewVisible = true
-        syncWithStoreIfNeeded()
+        syncWithStoreIfNeeded(animated: animated)
         if needsLibraryRefreshOnAppear {
             needsLibraryRefreshOnAppear = false
             if !isShowingImmersiveSwipe {
@@ -444,7 +462,7 @@ final class BrowseViewController: UIViewController {
         mainShell?.setCleanScreenChromeHidden(false, animated: false)
         mainShell?.setImmersiveDarkChrome(false)
         if let nav = navigationController, nav.topViewController !== self {
-            nav.setNavigationBarHidden(false, animated: animated)
+            nav.syncNavigationBarHiddenForTopViewController(animated: animated)
         }
     }
 
@@ -493,13 +511,13 @@ final class BrowseViewController: UIViewController {
     }
 
     /// Synchronizes active mode/channel from `AppStore` when switched externally (e.g. shortcuts / deep links).
-    func syncWithStoreIfNeeded() {
+    func syncWithStoreIfNeeded(animated: Bool = false) {
         let currentMode = store.activeMode
         let currentChannelId = store.activeChannelId(for: currentMode)
         if renderedMode != currentMode || renderedChannelId != currentChannelId {
             reloadForActiveMode(scrollToTop: false)
         } else {
-            syncPresentationChrome(animated: false)
+            syncPresentationChrome(animated: animated)
         }
     }
 
@@ -1697,8 +1715,8 @@ final class BrowseViewController: UIViewController {
     private func syncPresentationChrome(animated: Bool) {
         let immersive = isShowingImmersiveSwipe
         let isTopOfNav = navigationController == nil || navigationController?.topViewController === self
-        if isTopOfNav {
-            navigationController?.setNavigationBarHidden(true, animated: animated)
+        if isTopOfNav, let nav = navigationController, !nav.isNavigationBarHidden {
+            nav.setNavigationBarHidden(true, animated: animated)
         }
         if isViewVisible || isTopOfNav {
             let showImmersive = immersive && isTopOfNav
