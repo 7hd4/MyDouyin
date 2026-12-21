@@ -2090,7 +2090,10 @@ func (a *app) pluginLogoutFor(p *pluginApp) {
 	p.closeCookieWebLogin()
 	inst := p.inst
 	label := p.displayLabel()
-	_, webDomain, hasWebSign := pluginWebSignSpec(p.manifest)
+	var webDomain string
+	if pluginWebSignCapable(p) {
+		_, webDomain, _ = pluginWebSignSpec(p.manifest)
+	}
 	proxySess := a.overseas.session
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -2098,7 +2101,7 @@ func (a *app) pluginLogoutFor(p *pluginApp) {
 		cancel()
 		if err == nil {
 			a.pluginClearWebQRAuthCookies(p)
-			if hasWebSign && webDomain != "" {
+			if webDomain != "" {
 				clearOverseasCookies(proxySess, webDomain)
 			}
 		}
