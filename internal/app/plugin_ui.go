@@ -207,13 +207,11 @@ func (a *app) pluginView(c *ui.Context) {
 			a.pluginReaderView(c, p, top) // full-canvas, as in MyFanqie
 			return
 		}
-		if !pluginIsFeed(p) {
-			a.pluginDock(c, p, winH)
-		}
+		a.pluginDock(c, p, winH)
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
 			a.pluginTopBar(c, p)
-			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(onOff(pluginIsFeed(p), float32(0), a.pageLeft())).Children(func() {
+			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft()).Children(func() {
 				if top := p.top(); top != nil {
 					switch top.kind {
 					case pluginPageSearch:
@@ -280,6 +278,24 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 	}
 
 	prefix := "pl-" + p.id + "-dock"
+	if pluginIsFeed(p) {
+		chans := p.feedChannels()
+		cur, _ := p.feedChannel()
+		dock, look := a.dockFrame(c, prefix, winH, len(chans)+1, 1)
+		dock.Children(func() {
+			if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open, pal.accent, look, "") {
+				a.openHubHistory()
+			}
+			ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
+			for _, ch := range chans {
+				on := len(p.stack) == 0 && ch.ID == cur.ID
+				if dockRow(c, prefix+":ch:"+ch.ID, pluginFeedDockIcon(ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), on, pal.accent, look, "") {
+					a.pluginFeedSelect(p, ch.ID)
+				}
+			}
+		})
+		return
+	}
 	if pluginIsSocialFeed(p) {
 		chans := p.waterfallChannels()
 		cur, _ := p.waterfallChannel()
@@ -430,7 +446,13 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 
 func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 	p := a.activePlugin()
-	if p == nil || p.webSession == nil && !p.hasCap(plugin.CapCookieAuth) {
+	if p == nil {
+		return
+	}
+	if pluginIsFeed(p) {
+		a.pluginFeedTopRight(c, p)
+	}
+	if p.webSession == nil && !p.hasCap(plugin.CapCookieAuth) {
 		return
 	}
 	on := p.authOpen || p.webLogin != nil

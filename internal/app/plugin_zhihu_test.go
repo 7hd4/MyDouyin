@@ -319,16 +319,28 @@ func TestZhihuFeedLayoutWebUI(t *testing.T) {
 	env.a.switchMode(pluginMode("zhihu_feed"))
 	t.Cleanup(env.a.pluginsClose)
 
-	// 1. Default 推荐 tab renders top nav tabs, left compact list, and right full answer immediately (no 阅读全文 wall).
+	// 1. Default 推荐 tab renders channel nav in the left dock (stacked vertically, not in top bar),
+	// left compact list, and right full answer immediately (no 阅读全文 wall).
 	env.wait(t, "zhihu split reader loaded", func() bool {
 		return env.tt.HasText("什么样的人适合做销售？") &&
 			env.tt.HasText("这是展开后的完整回答正文第一段。") &&
 			env.tt.HasText("赞同 562")
 	})
-	for _, want := range []string{"关注", "推荐", "热榜", "专栏", "想法", "视频", "赞同 562", "评论 16", "全部回答 ›"} {
+	for _, want := range []string{"历史", "关注", "推荐", "热榜", "专栏", "想法", "视频", "赞同 562", "评论 16", "全部回答 ›"} {
 		if !env.tt.HasText(want) {
 			t.Fatalf("missing %q on zhihu split layout; texts=%q", want, env.tt.Texts())
 		}
+	}
+	prevY := float32(-1)
+	for _, chLbl := range []string{"关注", "推荐", "热榜", "专栏", "想法", "视频"} {
+		r := railButton(t, env.tt, chLbl)
+		if r.X >= contentLeft || r.Y < topBarHeight {
+			t.Fatalf("channel %q expected in left dock (X<%v, Y>=%v), got %+v", chLbl, contentLeft, topBarHeight, r)
+		}
+		if prevY >= 0 && r.Y <= prevY {
+			t.Fatalf("channel %q expected stacked vertically below prevY=%v, got %+v", chLbl, prevY, r)
+		}
+		prevY = r.Y
 	}
 
 	// 2. Focusing search box opens 大家都在搜 popover, and 换一换 rotates to page 2.

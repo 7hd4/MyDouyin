@@ -406,6 +406,8 @@ func init() {
 	enText["账号"] = "Account"
 	enText["热榜"] = "Hot"
 	enText["专栏"] = "Columns"
+	enText["圈子"] = "Circles"
+	enText["想法"] = "Pins"
 	enText["刷新推荐 ›"] = "Refresh feed ›"
 	enText["切换热榜 ›"] = "Hot list ›"
 	enText["大家都在搜"] = "Trending searches"

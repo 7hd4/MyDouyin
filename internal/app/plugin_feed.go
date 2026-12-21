@@ -15,8 +15,11 @@ import (
 
 // plugin_feed.go is the desktop split-pane reader for a plugin whose manifest
 // says "layout": "feed" (MyZhihu):
-//   - Top bar: brand switcher (or narrow back), channel tabs, pill search box
-//     (with 大家都在搜 in the search dropdown), focus toggle (F), and scale pill.
+//   - Left dock: unified MyDouyin sidebar dock hosting channels (关注 / 推荐 /
+//     热榜 / 专栏 / 圈子 / 视频) and history, matching all other modes.
+//   - Top bar: brand switcher (or narrow back), centered pill search box
+//     (with 大家都在搜 in the search dropdown), and right-side focus toggle (F)
+//     + scale pill alongside the account and settings controls.
 //   - Left pane: dense independently scrollable feed list (or drilled-in answer
 //     list for a question, with ← 返回 to restore the feed in place).
 //   - Right pane: clean reading canvas with immediate full content and a
@@ -40,6 +43,7 @@ var (
 	iconVoteUp    = fillIcon(`<path d="M12 6 4.5 17h15z"/>`)
 	iconVoteDown  = fillIcon(`<path d="M12 18 4.5 7h15z"/>`)
 	iconFlame     = fillIcon(`<path d="M12.9 2.3c.5 2.9-.9 4.7-2.2 6.2-1.2 1.3-2.4 2.6-2.4 4.8 0 1.4.8 2.6 2 3.1-.5-.8-.6-1.8-.1-2.8.4-.9 1.1-1.5 1.8-2.2.5 1.3 1.7 2.2 1.7 3.9 0 1.1-.5 2-1.2 2.7 2.8-.7 4.9-3.3 4.9-6.4 0-3.6-2.2-6.9-4.5-9.3zM7.6 9.6C5.9 11.2 5 13.1 5 15.1c0 3.6 3 6.5 6.8 6.5.8 0 1.5-.1 2.2-.4-1.4-.4-2.4-1.7-2.4-3.2 0-1.1.4-2.1 1.1-2.9-1.1.4-2.2.1-2.8-.8-.6-.8-.6-2-.1-3-.7.4-1.5.9-2.2 1.3z"/>`)
+	iconFlameLine = strokeIcon(`<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>`)
 	iconBookOpen  = strokeIcon(`<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5a2.5 2.5 0 0 1 2.5 2.5z"/>`)
 	iconFeedFocus = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`)
 	iconFeedNext  = strokeIcon(`<path d="m9 18 6-6-6-6"/>`)
@@ -143,6 +147,30 @@ type pluginFeedQuestion struct {
 
 func pluginIsFeed(p *pluginApp) bool {
 	return p != nil && p.manifest.Layout == plugin.LayoutFeed
+}
+
+func pluginFeedDockIcon(id string) *ui.SVG {
+	switch id {
+	case "follow":
+		return iconFollow
+	case "recommend":
+		return iconCompass
+	case "hot":
+		return iconFlameLine
+	case "column":
+		return iconBookOpen
+	case "pin":
+		return iconFriends
+	case "zvideo", "video":
+		return iconFilm
+	default:
+		return iconGrid
+	}
+}
+
+func (a *app) pluginFeedAvailW(c *ui.Context) float32 {
+	winW, _ := a.roomSize(c)
+	return max(float32(320), winW-a.pageLeft()-10)
 }
 
 func (f *pluginFeed) commentInputFocused(c *ui.Context) bool {
@@ -1165,149 +1193,122 @@ func feedFollowTarget(card plugin.CatalogCard) string {
 
 // ---------- Top Navigation Bar ----------
 
+func (a *app) pluginFeedTopRight(c *ui.Context, p *pluginApp) {
+	if !pluginIsFeed(p) {
+		return
+	}
+	if top := p.top(); top != nil && top.kind != pluginPageSearch && top.kind != pluginPageFeedQuestion {
+		return
+	}
+	prefix := "pl-" + p.id
+	isNarrow := a.pluginFeedAvailW(c) < pluginFeedNarrowMaxW
+	if !isNarrow {
+		fBtn := ui.ButtonBase(c.Key(prefix+"-focus-toggle")).Size(32, 32).Radius(16).Center().
+			FocusRing(false).Label(tl("专注阅读")).Tooltip(tl("专注阅读 (F)"))
+		if p.feed.focusMode {
+			fBtn.Background(pal.accent.Alpha(onOff(pal.dark, float32(0.18), 0.12))).
+				Border(1, pal.accent.Alpha(0.45))
+		} else {
+			fBtn.Background(onOff(fBtn.Hovered(), pal.pillHoverBg, pal.pillBg)).
+				Border(1, pal.pillBorder)
+		}
+		fBtn.Children(func() {
+			ui.Icon(c, iconFeedFocus).Size(15, 15).TextColor(onOff(p.feed.focusMode, feedBlueTextColor(), onOff(fBtn.Hovered(), pal.strong, pal.muted)))
+		})
+		if fBtn.Clicked() {
+			p.feed.focusMode = !p.feed.focusMode
+		}
+	}
+	a.pluginScaleToggle(c, p, prefix+"-scale")
+}
+
 func (a *app) pluginFeedTopBar(c *ui.Context, p *pluginApp) {
 	prefix := "pl-" + p.id
-	winW, _ := a.roomSize(c)
-	isNarrow := winW < pluginFeedNarrowMaxW
+	isNarrow := a.pluginFeedAvailW(c) < pluginFeedNarrowMaxW
 
-	ui.Column(c.Key(prefix + "-feed-topbar-wrap")).FillWidth().Background(pal.raised).Children(func() {
-		ui.Row(c.Key(prefix+"-topbar")).Height(topBarHeight-1).Padding(0, 8, 0, brandBarLeft()).Gap(4).
-			AlignItems(ui.Center).DragWindow().Children(func() {
-			a.topLeft(c, prefix+"-top-left", func() {
-				if isNarrow && p.feed.narrowReading && p.top() == nil {
-					backBtn := ui.ButtonBase(c.Key(prefix+"-narrow-back")).Row().Height(30).Padding(0, 10, 0, 6).Gap(4).
-						Radius(7).AlignItems(ui.Center).FocusRing(false).Label(tl("返回列表"))
-					backBtn.Background(onOff(backBtn.Hovered(), pal.hover, pal.pillBg))
-					backBtn.Children(func() {
-						ui.Icon(c, iconBack).Size(15, 15).TextColor(pal.strong)
-						ui.Text(c, tl("列表")).FontSize(13).FontWeight(600).TextColor(pal.strong).SingleLine()
-					})
-					if backBtn.Clicked() {
-						p.feed.narrowReading = false
-					}
-					return
-				}
-				if top := p.top(); top != nil {
-					if iconButton(c.Key(prefix+"-back"), iconBack, 18, pal.muted, "返回").Clicked() {
-						a.pluginPopFor(p)
-					}
-					if top.kind != pluginPagePlayer && top.title != "" {
-						rawText(c, top.title).FontSize(14).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(150)
-					}
-				} else {
-					a.brandSwitcher(c)
-				}
-			})
-
-			leftBound := a.topLeftEnd
-			if leftBound <= 0 {
-				leftBound = brandBarLeft() + 148
-			}
-			rightBound := a.topRightX
-			if rightBound <= 0 {
-				rightBound = winW - 220
-			}
-			safeL := leftBound + 10
-			safeR := rightBound - 10
-			barW := max(0, safeR-safeL)
-
-			chans := p.feedChannels()
-			cur, _ := p.feedChannel()
-			onRoot := p.top() == nil
-
-			ui.Row(c.Key(prefix + "-feed-nav")).Absolute().Top(0).Left(safeL).Width(barW).Height(topBarHeight - 1).
-				Gap(onOff(barW >= 620, float32(10), float32(6))).AlignItems(ui.Center).Children(func() {
-				tabGap := onOff(barW >= 720, float32(4), float32(1))
-				tabPad := onOff(barW >= 720, float32(10), float32(6))
-				ui.Row(c.Key(prefix + "-feed-tabs")).Gap(tabGap).Height(topBarHeight - 1).AlignItems(ui.Stretch).Shrink(0).Children(func() {
-					for _, ch := range chans {
-						spec := ch
-						active := onRoot && spec.ID == cur.ID
-						lbl := pluginFirstNonEmpty(spec.Title, spec.ID)
-						btn := ui.ButtonBase(c.Key(prefix + "-feed-tab:" + spec.ID)).Height(topBarHeight - 1).
-							PaddingX(tabPad).Center().FocusRing(false).Label(rawStr(lbl))
-						hovered := btn.Hovered()
-						btn.Children(func() {
-							rawText(c, lbl).FontSize(onOff(active, float32(14.5), float32(14))).FontWeight(onOff(active, 700, 500)).
-								TextColor(onOff(active, pal.strong, onOff(hovered, pal.strong, feedMutedColor()))).SingleLine()
-							if active {
-								ui.Row(c).Absolute().Bottom(0).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-									ui.Box(c).Width(24).Height(2.5).Radius(1.5).Background(pal.accent).PassThrough()
-								})
-							}
-						})
-						if btn.Clicked() {
-							a.pluginFeedSelect(p, spec.ID)
-						}
-					}
+	ui.Row(c.Key(prefix+"-topbar")).Height(topBarHeight).Padding(0, 8, 0, brandBarLeft()).Gap(4).
+		AlignItems(ui.Center).DragWindow().Children(func() {
+		a.topLeft(c, prefix+"-top-left", func() {
+			if isNarrow && p.feed.narrowReading && p.top() == nil {
+				backBtn := ui.ButtonBase(c.Key(prefix+"-narrow-back")).Row().Height(30).Padding(0, 10, 0, 6).Gap(4).
+					Radius(7).AlignItems(ui.Center).FocusRing(false).Label(tl("返回列表"))
+				backBtn.Background(onOff(backBtn.Hovered(), pal.hover, pal.pillBg))
+				backBtn.Children(func() {
+					ui.Icon(c, iconBack).Size(15, 15).TextColor(pal.strong)
+					ui.Text(c, tl("列表")).FontSize(13).FontWeight(600).TextColor(pal.strong).SingleLine()
 				})
-
-				ui.Box(c).Grow(1).MinWidth(0)
-
-				if p.hasCap(plugin.CapSearch) && barW >= 420 {
-					focused := c.Focused(p.searchBox)
-					searchBg := onOff(focused, pal.searchFocus, onOff(pal.dark, pal.searchTint, feedBackdropColor()))
-					searchBd := onOff(focused, pal.accent.Alpha(0.65), pal.searchBorder)
-					field := ui.Row(c.Key(prefix+"-search-field")).Width(min(float32(268), max(float32(150), barW*0.32))).Height(32).
-						Radius(16).Padding(0, 6, 0, 12).Gap(5).AlignItems(ui.Center).
-						Background(searchBg).Border(1, searchBd).Shrink(1)
-					p.searchFieldEl = field
-					field.Children(func() {
-						in := ui.TextInputBase(c.Key(prefix+"-search"), &p.searchQuery).Bind(&p.searchBox).
-							Grow(1).MinWidth(0).Placeholder(tl(p.searchPlaceholder())).FontSize(12.5).
-							Label(tl("搜索 " + p.displayLabel()))
-						if p.feed.wantSearchFocus {
-							in.Focus()
-							p.feed.wantSearchFocus = false
-						}
-						if in.Submitted() {
-							a.pluginSearchFor(p, p.searchQuery)
-						} else if in.Changed() {
-							a.pluginSuggestFor(p)
-						}
-						if p.searchQuery != "" {
-							if iconButton(c.Key(prefix+"-search-clear"), iconClose, 11, pal.muted, "清空搜索").Clicked() {
-								p.searchQuery = ""
-								p.suggests, p.sugFor = nil, ""
-								p.sugSeq++
-							}
-						}
-						goBtn := ui.ButtonBase(c.Key(prefix+"-go")).Size(24, 24).Radius(12).Center().
-							FocusRing(false).Label(tl("搜索按钮"))
-						if goBtn.Hovered() {
-							goBtn.Background(pal.hover)
-						}
-						goBtn.Children(func() {
-							ui.Icon(c, iconSearch).Size(13, 13).TextColor(onOff(goBtn.Hovered(), pal.accent, pal.muted))
-						})
-						if goBtn.Clicked() {
-							a.pluginSearchFor(p, p.searchQuery)
-						}
-					})
+				if backBtn.Clicked() {
+					p.feed.narrowReading = false
 				}
+				return
+			}
+			if top := p.top(); top != nil {
+				if iconButton(c.Key(prefix+"-back"), iconBack, 18, pal.muted, "返回").Clicked() {
+					a.pluginPopFor(p)
+				}
+				if top.kind != pluginPagePlayer && top.title != "" {
+					rawText(c, top.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
+				}
+			} else {
+				a.brandSwitcher(c)
+			}
+		})
 
-				if !isNarrow {
-					fBtn := ui.ButtonBase(c.Key(prefix+"-focus-toggle")).Size(30, 30).Radius(7).Center().
-						FocusRing(false).Label(tl("专注阅读")).Tooltip(tl("专注阅读 (F)"))
-					if p.feed.focusMode {
-						fBtn.Background(pal.accent.Alpha(onOff(pal.dark, float32(0.18), 0.11)))
-					} else if fBtn.Hovered() {
-						fBtn.Background(pal.hover)
-					}
-					fBtn.Children(func() {
-						ui.Icon(c, iconFeedFocus).Size(15, 15).TextColor(onOff(p.feed.focusMode, feedBlueTextColor(), onOff(fBtn.Hovered(), pal.strong, pal.muted)))
-					})
-					if fBtn.Clicked() {
-						p.feed.focusMode = !p.feed.focusMode
+		if !p.hasCap(plugin.CapSearch) {
+			return
+		}
+
+		left, fieldW := a.searchField(c)
+		if fieldW < 120 {
+			return
+		}
+		focused := c.Focused(p.searchBox)
+		field := ui.Row(c.Key(prefix+"-search-field")).Absolute().Top(10).Left(left).Width(fieldW).Height(36).
+			Radius(18).Padding(0, 6, 0, 14).Gap(6).AlignItems(ui.Center).
+			Background(onOff(focused, pal.searchFocus, pal.searchTint)).
+			Border(1, onOff(focused, pal.focusBorder, pal.searchBorder)).
+			Shadow(0, 6, 18, -8, pal.searchShadow)
+		p.searchFieldEl = field
+		field.Children(func() {
+			in := ui.TextInputBase(c.Key(prefix+"-search"), &p.searchQuery).Bind(&p.searchBox).
+				Grow(1).MinWidth(0).Placeholder(tl(p.searchPlaceholder())).FontSize(13.5).
+				Label(tl("搜索 " + p.displayLabel()))
+			if p.feed.wantSearchFocus {
+				in.Focus()
+				p.feed.wantSearchFocus = false
+			}
+			if in.Submitted() {
+				a.pluginSearchFor(p, p.searchQuery)
+			} else if in.Changed() {
+				a.pluginSuggestFor(p)
+			}
+			if p.searchQuery != "" {
+				if iconButton(c.Key(prefix+"-search-clear"), iconClose, 12, pal.muted, "清空搜索").Clicked() {
+					p.searchQuery = ""
+					p.suggests, p.sugFor = nil, ""
+					p.sugSeq++
+					if p.sugTimer != nil {
+						p.sugTimer.Stop()
+						p.sugTimer = nil
 					}
 				}
-
-				if barW >= 340 {
-					a.pluginScaleToggle(c, p, prefix+"-scale")
+			}
+			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
+			goBtn := ui.ButtonBase(c.Key(prefix + "-go")).Height(28).PaddingX(10).Gap(4).Radius(14).
+				AlignItems(ui.Center).FocusRing(false).Label(tl("搜索按钮"))
+			if goBtn.Hovered() {
+				goBtn.Background(pal.hover)
+			}
+			goBtn.Children(func() {
+				ui.Icon(c, iconSearch).Size(13.5, 13.5).TextColor(onOff(goBtn.Hovered(), pal.accent, pal.text))
+				if fieldW >= searchIconW+40 {
+					ui.Text(c, tl("搜索")).FontSize(12.5).FontWeight(600).TextColor(onOff(goBtn.Hovered(), pal.accent, pal.text)).SingleLine()
 				}
 			})
+			if goBtn.Clicked() {
+				a.pluginSearchFor(p, p.searchQuery)
+			}
 		})
-		ui.Box(c.Key(prefix + "-topbar-line")).Height(1).FillWidth().Background(pal.hairline)
 	})
 }
 
@@ -1553,22 +1554,22 @@ func (a *app) pluginFeedQuestionView(c *ui.Context, p *pluginApp, pg *pluginPage
 
 func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix string, src feedWorkspaceSource, listScroll *ui.ScrollState) {
 	s := p.uiScale()
-	winW, _ := a.roomSize(c)
-	isNarrow := winW < pluginFeedNarrowMaxW
-	isWide := winW >= pluginFeedWideMinW
+	availW := a.pluginFeedAvailW(c)
+	isNarrow := availW < pluginFeedNarrowMaxW
+	isWide := availW >= pluginFeedWideMinW
 	showList := (!p.feed.focusMode && !isNarrow) || (isNarrow && !p.feed.narrowReading)
 	showReader := !isNarrow || p.feed.narrowReading
 	dockedComments := p.feed.commentsOpen && isWide && !p.feed.focusMode
 	drawerComments := p.feed.commentsOpen && !dockedComments
 
-	listW := min(tlPx(pluginFeedListW, s), max(float32(310), winW*0.30))
+	listW := min(tlPx(pluginFeedListW, s), max(float32(310), availW*0.30))
 	if !isWide {
-		listW = min(tlPx(pluginFeedListMedW, s), max(float32(280), winW*0.34))
+		listW = min(tlPx(pluginFeedListMedW, s), max(float32(280), availW*0.34))
 	}
 	if isNarrow {
-		listW = winW
+		listW = availW
 	}
-	cmW := min(tlPx(pluginFeedCmW, s), max(float32(300), winW*0.28))
+	cmW := min(tlPx(pluginFeedCmW, s), max(float32(300), availW*0.28))
 
 	// Resolve selected card from the active list.
 	var selCard plugin.CatalogCard
@@ -1644,7 +1645,8 @@ func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix strin
 		p.feed.readerScroll = ui.ScrollState{}
 	}
 
-	workspace := ui.Box(c.Key(prefix + "-ws")).Grow(1).FillWidth().MinHeight(0).Background(feedBackdropColor())
+	workspace := ui.Box(c.Key(prefix + "-ws")).Grow(1).FillWidth().MinHeight(0).
+		Margin(0, 10, 10, 0).Radius(12).Clip().Border(1, pal.hairline).Background(feedBackdropColor())
 	workspace.Children(func() {
 		ui.Row(c.Key(prefix + "-cols")).Fill().AlignItems(ui.Stretch).Children(func() {
 			// 1. LEFT PANE: Dense Scannable List
@@ -1685,7 +1687,7 @@ func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix strin
 
 		// 4. DRAWER COMMENTS OVERLAY (medium / narrow / focus screens)
 		if drawerComments && hasSel {
-			drawerW := min(tlPx(368, s), max(float32(300), winW-24))
+			drawerW := min(tlPx(368, s), max(float32(300), availW-24))
 			backdrop := ui.ButtonBase(c.Key(prefix + "-cm-backdrop")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 				Background(ui.RGBA(0, 0, 0, onOff(pal.dark, float32(0.45), 0.22))).FocusRing(false).ZIndex(40).Label(tl("关闭评论"))
 			if backdrop.Clicked() {
@@ -1965,8 +1967,8 @@ func (a *app) pluginFeedReaderPane(
 	ansIdx, ansTotal int,
 ) {
 	s := p.uiScale()
-	winW, _ := a.roomSize(c)
-	isNarrow := winW < pluginFeedNarrowMaxW
+	availW := a.pluginFeedAvailW(c)
+	isNarrow := availW < pluginFeedNarrowMaxW
 
 	// Trigger chapter load immediately for readable content (answer / article / pin / guest question)
 	isVideo := readCard.ContentKind == "video"
@@ -2003,7 +2005,7 @@ func (a *app) pluginFeedReaderPane(
 		Padding(onOff(isNarrow, float32(12), float32(20)), padX+barGutter, 28, padX).
 		TrackScroll(&p.feed.readerScroll).Children(func() {
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-			sheetW := min(tlPx(pluginFeedSheetMaxW, s), max(float32(300), winW-padX*2-barGutter))
+			sheetW := min(tlPx(pluginFeedSheetMaxW, s), max(float32(300), availW-padX*2-barGutter))
 			ui.Column(c.Key(key+":sheet:"+readCard.ID)).FillWidth().MaxWidth(tlPx(pluginFeedSheetMaxW, s)).
 				Padding(onOff(isNarrow, tlPx(18, s), tlPx(26, s)), onOff(isNarrow, tlPx(16, s), tlPx(30, s))).
 				Gap(tlPx(14, s)).Radius(12).Background(pal.raised).Border(1, pal.hairline).Children(func() {
