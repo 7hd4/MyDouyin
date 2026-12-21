@@ -1385,6 +1385,7 @@ func (a *app) pluginLoadDetailAndEpisodes(p *pluginApp, pl *pluginPlayer, startP
 			}
 			pl.detailLoaded = true
 			pl.detailErr = ""
+			rawDetail := detail
 			if detailErr == nil {
 				if detail.Card.ID == "" {
 					detail.Card.ID = pl.card.ID
@@ -1409,6 +1410,11 @@ func (a *app) pluginLoadDetailAndEpisodes(p *pluginApp, pl *pluginPlayer, startP
 				pl.epIdx = pick
 				pl.epGroup = max(0, pick) / pluginPlayerEpisodeGroupSize
 			}
+			if detailErr == nil && detail.Card.ContentKind == plugin.ContentKindGallery && len(pl.episodes) == 0 && !launchedPlay && pl.wantEpToken == "" {
+				if a.pluginHandoffPlayerToGallery(p, pl, rawDetail) {
+					return
+				}
+			}
 			if startPlayback && !launchedPlay {
 				tok := pl.currentEpisodeToken()
 				if tok == "" && len(pl.episodes) > 0 {
@@ -1429,6 +1435,34 @@ func (a *app) pluginLoadDetailAndEpisodes(p *pluginApp, pl *pluginPlayer, startP
 			}
 		})
 	}()
+}
+
+// pluginHandoffPlayerToGallery replaces the active player page with a gallery
+// page when a URL-opened work resolves as ContentKindGallery without episodes.
+func (a *app) pluginHandoffPlayerToGallery(p *pluginApp, pl *pluginPlayer, detail plugin.WorkDetail) bool {
+	if p == nil || pl == nil {
+		return false
+	}
+	top := p.top()
+	if top == nil || top.kind != pluginPagePlayer || top.player != pl {
+		return false
+	}
+	card := pl.card
+	pl.releasePlayer()
+	pl.detailGen++
+	pl.dmGen++
+	p.player = nil
+	a.dropPicture(p.mode())
+
+	g := &pluginGallery{card: card}
+	g.applyDetail(pluginIsSocialFeed(p), detail)
+	pg := &pluginPage{
+		kind:    pluginPageGallery,
+		title:   pluginFirstNonEmpty(g.card.Title, g.card.ID),
+		gallery: g,
+	}
+	p.stack[len(p.stack)-1] = pg
+	return true
 }
 
 func pluginMatchEpisodeIndex(eps []plugin.EpisodeItem, wantToken string, wantNum int) int {
@@ -2364,6 +2398,10 @@ func (a *app) pluginPlayerView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		return
 	}
 
+	if pluginIsTimeline(p) {
+		a.pluginTimelinePlayerView(c, p, pl)
+		return
+	}
 	if pluginIsWaterfall(p) { // the site's note page, the video on its left
 		var cm *pluginComments
 		if _, ok := p.commentsCapable(); ok {
@@ -2764,6 +2802,9 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachFooter bool) {
 	prefix := "pl-" + p.id
 	radius := float32(8)
+	if pluginIsTimeline(p) && !a.theater {
+		radius = 16
+	}
 	if a.theater && !pl.drawerOpen {
 		radius = 0
 	}

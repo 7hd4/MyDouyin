@@ -132,6 +132,18 @@ func SeedMarketItems() []MarketItem {
 			}
 		}
 	}
+	var twPNG []byte
+	var twCaps []string
+	twVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/twitter"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			twPNG = m.PNGBytes
+			twCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				twVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
 	return []MarketItem{
 		{
 			ID:            "dongpian",
@@ -240,6 +252,24 @@ func SeedMarketItems() []MarketItem {
 			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/zhihu-" + zhVer + ".mdp",
 			Official:      true,
 			IconPNG:       zhPNG,
+		},
+		{
+			ID:            "twitter",
+			Name:          "MyTwitter",
+			Label:         "推特",
+			LabelEn:       "X (Twitter)",
+			Version:       twVer,
+			Author:        "MyDouyin Official",
+			Description:   "X (Twitter) 推文与视频时间线：免登录浏览热门趋势与话题，支持内置网页登录与 Cookie 导入，含为你推荐/正在关注/书签/个人资料、蓝V认证、Grok 自动翻译、转推与引用、文章卡片及评论互动",
+			DescriptionEn: "X (Twitter) posts and video timeline: guest trending and topics, built-in WebView and Cookie sign-in, For You, Following, Bookmarks, Profile, verified badges, Grok auto-translation, retweets, articles, and replies",
+			Group:         GroupVideoCommunity,
+			AccentColor:   "#1D9BF0",
+			Capabilities:  twCaps,
+			Tags:          []string{"官方精选", "推特", "X", "时间线", "视频推文", "自动翻译"},
+			TagsEn:        []string{"Official", "Twitter", "X", "Timeline", "Video Posts", "Auto-Translate"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/twitter-" + twVer + ".mdp",
+			Official:      true,
+			IconPNG:       twPNG,
 		},
 	}
 }

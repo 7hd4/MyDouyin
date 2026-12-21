@@ -204,7 +204,8 @@ func (a *app) pluginWaterfallLoad(p *pluginApp, ch plugin.ChannelSpec, more bool
 // Pressed again on the channel showing, it is refreshed, as the other modes'
 // docks are.
 func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
-	if len(p.stack) == 0 && p.root == pluginRootWaterfall {
+	root := onOff(pluginIsTimeline(p), pluginRootTimeline, pluginRootWaterfall)
+	if len(p.stack) == 0 && p.root == root {
 		if cur, ok := p.waterfallChannel(); ok && cur.ID == id {
 			a.pluginWaterfallRefresh(p, cur)
 			return
@@ -213,7 +214,7 @@ func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
 	for len(p.stack) > 0 {
 		a.pluginPopFor(p)
 	}
-	p.root = pluginRootWaterfall
+	p.root = root
 	p.wf.chanID = id
 	a.pluginEnsureLoadedFor(p)
 }
@@ -375,7 +376,13 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 	a.coverMenu(btn, p.img, card.PosterURL, p.id, title, card.ID)
 	hovered := btn.Hovered()
 	btn.Children(func() {
-		cover := ui.Box(c.Key(key + ":cover")).Width(w).Height(w / pluginWaterfallAspect(card)).Radius(14).Clip().Background(pal.well)
+		aspect := pluginWaterfallAspect(card)
+		textOnly := card.PosterURL == "" && card.ContentKind == plugin.ContentKindGallery
+		cover := ui.Box(c.Key(key + ":cover")).Width(w).Height(w / aspect).Radius(14).Clip().
+			Background(onOff(textOnly, pal.raised, pal.well))
+		if textOnly {
+			cover.Border(1, pal.cardBorder)
+		}
 		if hovered {
 			cover.Shadow(0, 10, 24, -8, pal.cardShadow)
 		}
@@ -383,6 +390,15 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 			if p.img != nil && card.PosterURL != "" {
 				if bmp := p.img.getSized(card.PosterURL, coverEdge); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				}
+			} else if textOnly {
+				if excerpt := strings.TrimSpace(pluginFirstNonEmpty(card.Description, card.Title)); excerpt != "" {
+					maxLines := onOff(aspect > 1.0, 5, 7)
+					ui.Column(c.Key(key+":text-cover")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+						Padding(16, 16).Gap(10).Justify(ui.Start).PassThrough().Children(func() {
+						ui.Box(c).Width(22).Height(3).Radius(2).Background(pal.accent.Alpha(0.75)).PassThrough()
+						rawText(c, excerpt).FontSize(13.5).LineHeight(1.55).MaxLines(maxLines).TextColor(pal.text).PassThrough()
+					})
 				}
 			}
 			if card.ContentKind != plugin.ContentKindGallery {

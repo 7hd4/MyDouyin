@@ -684,6 +684,11 @@ func (a *app) pluginStartQR(p *pluginApp) {
 func (a *app) pluginSignedIn(p *pluginApp, account string) {
 	a.pluginStopQR(p)
 	p.authOpen = false
+	p.authInfo.SignedIn = true
+	p.authChecked = true
+	if p.authInfo.Nickname == "" && account != "" {
+		p.authInfo.Nickname = account
+	}
 	label := p.displayLabel()
 	if account != "" {
 		a.toast = "已登录" + label + "：" + account
@@ -692,12 +697,7 @@ func (a *app) pluginSignedIn(p *pluginApp, account string) {
 	}
 	p.authLoading = false
 	a.pluginRefreshAuthFor(p)
-	if pluginIsFeed(p) {
-		a.pluginFeedOnAuthChanged(p)
-	} else {
-		a.pluginLoadHomeFor(p, false)
-	}
-	a.pluginReopenFailedBook(p)
+	a.pluginReloadAfterAuth(p)
 }
 
 func (a *app) pluginSetAuthMode(p *pluginApp, mode string) {

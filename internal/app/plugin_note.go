@@ -67,11 +67,15 @@ func (a *app) pluginInteract(p *pluginApp, st *pluginNoteState, workID, action s
 		case plugin.InteractLike:
 			s.Liked = !s.Liked
 			on = s.Liked
-			s.Likes += onOff(on, int64(1), -1)
+			s.Likes = max(0, s.Likes+onOff(on, int64(1), -1))
+		case plugin.InteractRepost:
+			s.Reposted = !s.Reposted
+			on = s.Reposted
+			s.Shares = max(0, s.Shares+onOff(on, int64(1), -1))
 		case plugin.InteractCollect:
 			s.Collected = !s.Collected
 			on = s.Collected
-			s.Collects += onOff(on, int64(1), -1)
+			s.Collects = max(0, s.Collects+onOff(on, int64(1), -1))
 		case plugin.InteractFollow:
 			s.Following = !s.Following
 			on = s.Following
@@ -92,6 +96,7 @@ func (a *app) pluginInteract(p *pluginApp, st *pluginNoteState, workID, action s
 			if err != nil {
 				flip()
 				st.err = err.Error()
+				a.toast = err.Error()
 			}
 		})
 	}()

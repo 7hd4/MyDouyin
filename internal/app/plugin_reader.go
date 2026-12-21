@@ -430,6 +430,10 @@ func (a *app) pluginOpenAuth(p *pluginApp) {
 		a.pluginRefreshAuthFor(p)
 		return
 	}
+	if pluginSupportsCookieWebLogin(p.manifest) {
+		a.pluginOpenCookieWebAuth(p)
+		return
+	}
 	if p.hasCap(plugin.CapCookieAuth) {
 		p.authOpen = true
 		p.authErr = ""

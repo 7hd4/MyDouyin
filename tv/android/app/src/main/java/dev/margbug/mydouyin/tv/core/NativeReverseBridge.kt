@@ -53,6 +53,8 @@ internal enum class WebLoginSite(
     val loginUrl: String,
     private val sessionCookies: Set<String>,
     val cookieUrl: String = "https://www.$domain/",
+    val extraDomains: Set<String> = emptySet(),
+    val requiredCookies: Set<String> = emptySet(),
 ) {
     DOUYIN(Mode.DOUYIN, "douyin.com", "https://www.douyin.com/user/self", setOf("sessionid")),
     TIKTOK(Mode.TIKTOK, "tiktok.com", "https://www.tiktok.com/login", setOf("sessionid", "sessionid_ss", "sid_tt")),
@@ -73,7 +75,16 @@ internal enum class WebLoginSite(
         ),
         cookieUrl = "https://fanqienovel.com/",
     ),
-    XIMALAYA(Mode.XIMALAYA, "ximalaya.com", "https://passport.ximalaya.com/page/web/login", setOf("1&_token", "1%26_token", "_token"));
+    XIMALAYA(Mode.XIMALAYA, "ximalaya.com", "https://passport.ximalaya.com/page/web/login", setOf("1&_token", "1%26_token", "_token")),
+    TWITTER(
+        Mode.of("twitter"),
+        "x.com",
+        "https://x.com/i/flow/login?redirect_after_login=%2F",
+        setOf("auth_token"),
+        cookieUrl = "https://x.com/",
+        extraDomains = setOf("twitter.com"),
+        requiredCookies = setOf("auth_token", "ct0"),
+    );
 
     // Douyin normally requires desktop Chrome 70+ for its volume-balancing AudioWorklet.
     // Advertising 131 on WebView 66 bypasses that check even without media playback (#846).
@@ -86,8 +97,11 @@ internal enum class WebLoginSite(
 
     fun allowsNavigation(url: String): Boolean {
         val target = url.toHttpUrlOrNull() ?: return false
-        return target.isHttps && target.port == 443 && target.username.isEmpty() && target.password.isEmpty() &&
-            (target.host == domain || target.host.endsWith(".$domain"))
+        if (!target.isHttps || target.port != 443 || target.username.isNotEmpty() || target.password.isNotEmpty()) {
+            return false
+        }
+        return target.host == domain || target.host.endsWith(".$domain") ||
+            extraDomains.any { target.host == it || target.host.endsWith(".$it") }
     }
 
     fun cookiesForImport(header: String?): List<WebAuthCookie>? {
@@ -99,15 +113,20 @@ internal enum class WebLoginSite(
             val localWeb = if (this == DOUYIN && name == "sessionid") true else null
             if (name.isEmpty() || value.isEmpty()) null else WebAuthCookie(name, value, localWeb)
         }
-        return cookies.takeIf { it.any { cookie -> cookie.name in sessionCookies } }
+        val hasSession = cookies.any { cookie -> cookie.name in sessionCookies }
+        val hasRequired = requiredCookies.all { req -> cookies.any { it.name == req } }
+        return cookies.takeIf { hasSession && hasRequired }
     }
 
     /**
-     * The signed-in session [header] carries, or null without one: only the session cookies, since the
-     * page rotates the others (msToken, ttwid, s_v_web_id…) on every load and they say nothing about a login.
+     * The signed-in session [header] carries, or null without one: only the session (and required) cookies,
+     * since the page rotates the others (msToken, ttwid, s_v_web_id…) on every load and they say nothing about a login.
      */
     fun sessionKey(header: String?): String? =
-        cookiesForImport(header)?.filter { it.name in sessionCookies }?.sortedBy { it.name }?.joinToString("; ") { "${it.name}=${it.value}" }
+        cookiesForImport(header)
+            ?.filter { it.name in sessionCookies || it.name in requiredCookies }
+            ?.sortedBy { it.name }
+            ?.joinToString("; ") { "${it.name}=${it.value}" }
 
     companion object {
         fun forMode(mode: Mode): WebLoginSite? = entries.firstOrNull { it.mode == mode }
@@ -648,8 +667,14 @@ internal fun collectCookiesForUrl(
     if (cookieManager == null) return emptyList()
     runCatching { cookieManager.flush() }
     val urls = buildList {
-        add(url)
         val site = WebLoginSite.entries.firstOrNull { it.allowsNavigation(url) }
+        if (site != null) {
+            for (extra in site.extraDomains) {
+                val extraUrl = "https://$extra/"
+                if (extraUrl != url && extraUrl != site.cookieUrl) add(extraUrl)
+            }
+        }
+        add(url)
         if (site != null && site.cookieUrl != url) add(site.cookieUrl)
     }
     val merged = LinkedHashMap<String, String>()

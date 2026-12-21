@@ -235,6 +235,8 @@ func (a *app) pluginView(c *ui.Context) {
 					a.pluginWaterfallView(c, p)
 				case pluginRootFeed:
 					a.pluginFeedView(c, p)
+				case pluginRootTimeline:
+					a.pluginTimelineView(c, p)
 				case pluginRootCatalog:
 					a.pluginCatalogView(c, p)
 				case pluginRootShortDrama:
@@ -277,7 +279,7 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 	}
 
 	prefix := "pl-" + p.id + "-dock"
-	if pluginIsWaterfall(p) {
+	if pluginIsSocialFeed(p) {
 		chans := p.waterfallChannels()
 		cur, _ := p.waterfallChannel()
 		dock, look := a.dockFrame(c, prefix, winH, len(chans)+1, 1)
@@ -288,7 +290,11 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 			ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 			for _, ch := range chans {
 				on := len(p.stack) == 0 && ch.ID == cur.ID
-				if dockRow(c, prefix+":ch:"+ch.ID, pluginWaterfallDockIcon(ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), on, pal.accent, look, "") {
+				icon := pluginWaterfallDockIcon(ch.ID)
+				if pluginIsTimeline(p) {
+					icon = pluginTimelineDockIcon(ch.ID)
+				}
+				if dockRow(c, prefix+":ch:"+ch.ID, icon, pluginFirstNonEmpty(ch.Title, ch.ID), on, pal.accent, look, "") {
 					a.pluginWaterfallSelect(p, ch.ID)
 				}
 			}
@@ -318,7 +324,7 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 	prefix := "pl-" + p.id
 	ui.Row(c.Key(prefix+"-topbar")).Height(topBarHeight).Padding(0, 8, 0, brandBarLeft()).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
 		a.topLeft(c, prefix+"-top-left", func() {
-			if top := p.top(); top != nil {
+			if top := p.top(); top != nil && !pluginIsTimeline(p) {
 				if iconButton(c.Key(prefix+"-back"), iconBack, 18, pal.muted, "返回").Clicked() {
 					a.pluginPopFor(p)
 				}
@@ -336,6 +342,13 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 		if pluginReaderHome(p) {
 			return // the home's centered search field takes its place
 		}
+		if pluginIsTimeline(p) {
+			winW, _ := a.roomSize(c)
+			onSearch := p.top() != nil && p.top().kind == pluginPageSearch && p.top().user == nil
+			if onSearch || winW-a.pageLeft() >= timelineWideMin {
+				return // right sidebar or search header hosts the x.com search pill
+			}
+		}
 
 		left, fieldW := a.searchField(c)
 		focused := c.Focused(p.searchBox)
@@ -347,6 +360,8 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 		if pluginIsWaterfall(p) { // the site's long pill, over the notes
 			left, fieldW = a.pluginWaterfallSearchField(c, p)
 			field.Top((topBarHeight-44)/2).Left(left).Width(fieldW).Height(44).Radius(22).Padding(0, 6, 0, 20)
+		} else if pluginIsTimeline(p) {
+			field.Height(36).Radius(18).Padding(0, 6, 0, 14)
 		}
 		p.searchFieldEl = field
 		field.Children(func() {
@@ -423,7 +438,11 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 		AlignItems(ui.Center).FocusRing(false).Label(tl(p.displayLabel() + "会话")).Disabled(p.webSession != nil && (p.authLoading || p.logoutBusy))
 	btn.Background(onOff(on || btn.Hovered(), pal.pillHoverBg, pal.pillBg)).
 		Border(1, onOff(on || signedIn, pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
-		ui.Icon(c, iconUser).Size(14, 14).TextColor(onOff(signedIn, pal.accent, pal.text))
+		if signedIn && strings.TrimSpace(p.authInfo.Avatar) != "" {
+			a.pluginAvatar(c, p, p.authInfo.Avatar, pluginFirstNonEmpty(p.authInfo.Nickname, p.authInfo.UserID, "我"), 20)
+		} else {
+			ui.Icon(c, iconUser).Size(14, 14).TextColor(onOff(signedIn, pal.accent, pal.text))
+		}
 		if p.webSession != nil && p.authLoading {
 			ui.Text(c, tl("正在验证登录…")).FontSize(12.5).TextColor(pal.text).SingleLine()
 		} else if p.webSession != nil && !p.logoutBusy && webLogoutPending(p.webSession) {
@@ -446,9 +465,12 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 		}
 		if p.authOpen {
 			p.authOpen = false
+			p.closeCookieWebLogin()
+			p.cookieWeb.relogin = false
+			p.cookieWeb.initialized = false
 			return
 		}
-		if pluginQRCapable(p) {
+		if pluginQRCapable(p) || pluginSupportsCookieWebLogin(p.manifest) {
 			a.pluginOpenAuth(p)
 			return
 		}
@@ -464,8 +486,15 @@ func (a *app) pluginDialogs(c *ui.Context) {
 		a.pluginWebDialog(c, p)
 		return
 	}
-	if p != nil && !p.authOpen && (p.qr.cancel != nil || p.qr.webCancel != nil || p.qr.webView != nil) {
-		a.pluginStopQR(p) // the QR / web-scan dialog was dismissed
+	if p != nil && !p.authOpen {
+		if p.qr.cancel != nil || p.qr.webCancel != nil || p.qr.webView != nil {
+			a.pluginStopQR(p) // the QR / web-scan dialog was dismissed
+		}
+		if p.cookieWeb.view != nil || p.cookieWeb.cancel != nil || p.cookieWeb.initialized {
+			p.closeCookieWebLogin()
+			p.cookieWeb.relogin = false
+			p.cookieWeb.initialized = false
+		}
 	}
 	if p == nil || !p.authOpen {
 		return
@@ -474,12 +503,17 @@ func (a *app) pluginDialogs(c *ui.Context) {
 		a.pluginQRDialog(c, p)
 		return
 	}
+	if pluginSupportsCookieWebLogin(p.manifest) {
+		a.pluginCookieWebDialog(c, p)
+		return
+	}
 	if !p.hasCap(plugin.CapCookieAuth) {
 		return
 	}
 	prefix := "pl-" + p.id
-	dlgTitle := p.displayLabel() + "会话与额度"
-	if p.hasCap(plugin.CapAISearch) {
+	isAI := p.hasCap(plugin.CapAISearch)
+	dlgTitle := p.displayLabel() + "会话"
+	if isAI {
 		dlgTitle = p.displayLabel() + "会话与 AI 额度"
 	}
 	panelW, _, topPad := dialogSafeSize(c, 520, 420, 32, 48)
@@ -502,7 +536,10 @@ func (a *app) pluginDialogs(c *ui.Context) {
 				})
 
 				ui.Column(c).Padding(12, 14).Gap(6).Radius(10).Background(pal.hover).Border(1, pal.hairline).Children(func() {
-					status := "当前状态：匿名直连（免登录即可浏览全库影视、短剧与多线路播放）"
+					status := "当前状态：访客模式（未登录，可浏览公开内容；导入 Cookie 解锁完整时间线与互动）"
+					if isAI {
+						status = "当前状态：匿名直连（免登录即可浏览全库影视、短剧与多线路播放）"
+					}
 					if p.authInfo.SignedIn {
 						status = "当前状态：已导入会话 Cookie"
 					}
@@ -516,7 +553,11 @@ func (a *app) pluginDialogs(c *ui.Context) {
 					}
 				})
 
-				ui.Text(c, tl("如需更高每日 AI 智能找片与官方高码率解析额度，可在浏览器登录后粘贴会话 Cookie 或 Copy as cURL：")).
+				hint := "请在浏览器登录对应站点后，从开发者工具 Network 面板复制任意请求的 Cookie 值（或直接粘贴 Copy as cURL 命令）导入登录态。"
+				if isAI {
+					hint = "如需更高每日 AI 智能找片与官方高码率解析额度，可在浏览器登录后粘贴会话 Cookie 或 Copy as cURL："
+				}
+				ui.Text(c, tl(hint)).
 					FontSize(12).LineHeight(1.45).TextColor(pal.muted)
 
 				a.pluginCookieFields(c, p, prefix, func() {
@@ -536,26 +577,46 @@ func (a *app) pluginDialogs(c *ui.Context) {
 }
 
 // pluginCookieFields is the paste box of a plugin's session Cookie, its
-// error, and 从剪贴板导入 and 保存会话, with what more adds to their row.
+// clipboard auto-sense banner, error, and 从剪贴板导入 / 从文件导入… / 保存会话,
+// with what more adds to their row.
 func (a *app) pluginCookieFields(c *ui.Context, p *pluginApp, prefix string, more func()) {
+	a.pluginPollClipboardSense(p)
+	if p.cookieWeb.clipDetected && p.cookieWeb.clipCookie != "" {
+		ui.Row(c.Key(prefix+"-clip-banner")).Padding(10, 12).Gap(10).Radius(10).AlignItems(ui.Center).
+			Background(pal.accent.Alpha(0.10)).Border(1, pal.accent.Alpha(0.35)).Children(func() {
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tl("检测到剪贴板中已有可用登录凭证")).FontSize(12.5).FontWeight(600).TextColor(pal.strong)
+				if p.cookieWeb.clipSummary != "" {
+					ui.Text(c, tl(p.cookieWeb.clipSummary)).FontSize(11.5).TextColor(pal.accent)
+				}
+			})
+			if ui.Button(c.Key(prefix+"-clip-oneclick"), tl("一键导入登录")).Disabled(p.importing).Clicked() {
+				a.pluginImportCookieFor(p, p.cookieWeb.clipCookie)
+			}
+		})
+	}
+
 	ui.TextInput(c.Key(prefix+"-cookie-input"), &p.cookieDraft).Bind(&p.cookieBox).Height(34).
 		Placeholder(tl("粘贴会话 Cookie 请求头或 Copy as cURL")).Label(tl(p.displayLabel() + " Cookie 输入框"))
 
 	if p.authErr != "" {
-		if p.authErr == "请先粘贴 Cookie 或 cURL 命令" {
-			ui.Text(c, tl(p.authErr)).FontSize(12).TextColor(pal.accent)
+		if _, ok := enText[p.authErr]; ok {
+			ui.Text(c, tl(p.authErr)).FontSize(12).TextColor(pal.accent).MaxLines(3)
 		} else {
 			rawText(c, p.authErr).FontSize(12).TextColor(pal.accent).MaxLines(3)
 		}
 	}
 
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		if ui.Button(c.Key(prefix+"-cookie-clip"), tl("从剪贴板导入")).Disabled(p.importing).Clicked() {
 			clip := pluginClipboardText()
 			if strings.TrimSpace(clip) != "" {
 				p.cookieDraft = clip
 			}
 			a.pluginImportCookieFor(p, p.cookieDraft)
+		}
+		if ui.Button(c.Key(prefix+"-cookie-file"), tl("从文件导入…")).Disabled(p.importing || p.cookieWeb.fileBusy).Clicked() {
+			a.pluginImportCookieFileFor(p)
 		}
 		if ui.Button(c.Key(prefix+"-cookie-save"), tl("保存会话")).Disabled(p.importing).Clicked() {
 			a.pluginImportCookieFor(p, p.cookieDraft)
@@ -1284,6 +1345,10 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 	}
 	if pg.user != nil {
 		a.pluginUserView(c, p, pg)
+		return
+	}
+	if pluginIsTimeline(p) {
+		a.pluginTimelineSearchView(c, p, pg)
 		return
 	}
 	inset, cols, cardW := a.pluginPosterLayout(c)

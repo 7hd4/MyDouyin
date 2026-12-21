@@ -43,6 +43,18 @@ Return `has_more` and `next_cursor` for pagination. To extend a section, reuse i
 
 ---
 
+## Twitter / X (MyTwitter) plugin
+
+**MyTwitter** (`推特`, plugin ID `twitter`, CLI aliases `twitter` / `x` / `mytwitter` / `myx`) speaks the `x-web` Relay GraphQL and REST 1.1 endpoints in pure TypeScript and renders an `x.com`-aligned 3-column timeline (`layout: "timeline"`) on desktop:
+
+- **Guest browsing without sign-in**: Activates a guest token automatically for trending feeds, Explore topics (AI, Technology, News, Gaming, Sports, Music), video feeds, threaded tweet detail with connector rails, and banner user profiles (`Posts` / `Media` tabs).
+- **Built-in WebView auto-login (with Google / Apple OAuth popups)**: Desktop, iOS, Android Phone, and Android TV open an in-app `x.com` login view by default (supporting direct username/email/phone sign-in and in-app Google / Apple OAuth popups without leaving the app) and capture `auth_token` and `ct0` automatically once sign-in finishes, unlocking composing posts, For You, Following, Bookmarks, full search (Top/Latest/Media), replies, reposts, likes, bookmarks, and follow actions.
+- **One-click clipboard & file smart import**: Desktop, mobile, CLI, and the TV Phone Scan Helper accept all five common credential formats automatically: raw `Cookie:` headers, DevTools **Copy as cURL** (bash and Windows cmd), **Copy as fetch / Node.js fetch**, **Cookie-Editor / EditThisCookie JSON**, and **Netscape `cookies.txt`** (preserving `#HttpOnly_` rows while skipping unrelated domains and expired entries).
+- **Cross-device session sync**: Sync signed-in Twitter / X sessions across Desktop, mobile, and TV via **Desktop Companion** LAN pairing or WebDAV backup.
+- **Inline media, quote cards, native auto-translation, and direct links**: Renders 1-to-4 photo grids opening `?name=orig` lightboxes, inline hardware-decoded multi-bitrate MP4 / HLS video stages inside thread detail, structured Quote-Tweet cards, X native Grok auto-translation across posts, quotes, replies, and profile bios (with instant Show original / Show translation toggles and on-demand `strato` translation fallback), full `note_tweet` prose, clickable `#hashtags`, and `@mentions`. Paste `x.com`, `twitter.com`, `fxtwitter.com`, `vxtwitter.com`, or `fixupx.com` links to open directly.
+
+---
+
 ## CLI plugin management
 
 Manage plugins from the terminal using the desktop CLI:

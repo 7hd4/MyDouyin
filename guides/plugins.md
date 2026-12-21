@@ -59,6 +59,18 @@
 
 ---
 
+## Twitter / X（MyTwitter）插件
+
+**推特**（插件 ID `twitter`，CLI 别名 `twitter` / `x` / `mytwitter` / `myx` / `推特`）基于 `x-web` Relay GraphQL 与 REST 1.1 实现，桌面端采用与 `x.com` 对齐的三栏时间线布局（`layout: "timeline"`）：
+
+- **免登录访客浏览**：通过 `guest/activate` 自动获取访客令牌，可直接浏览全站热门趋势、AI/科技/资讯/游戏/体育/音乐等探索话题、视频流、推文串详情与分层回复线以及带横幅头图的公开用户主页（`帖子` / `媒体` 分栏）。
+- **内置网页自动登录（支持 Google / Apple OAuth）**：桌面端、iOS、Android 手机与 Android TV 默认直开内置 `x.com` 登录页（支持用户名/邮箱/手机登录及应用内 Google / Apple OAuth 授权弹窗，无需跳出外部浏览器），检测到 `auth_token` 与 `ct0` 后即时保存登录态并自动关闭窗口，解锁主页发帖、为你推荐（For You）、正在关注（Following）、书签（Bookmarks）、全量搜索（热门/最新/媒体）、回复、转发、点赞、收藏与关注。
+- **一键剪贴板 / 文件智能导入**：在桌面端、移动端、CLI 及电视「手机扫码助手」中均支持 5 种常见凭据格式自动识别与导入：原始 `Cookie:` 请求头、浏览器开发者工具 **Copy as cURL**（bash / Windows cmd）、**Copy as fetch / Node.js fetch**、**Cookie-Editor / EditThisCookie JSON** 以及 **Netscape `cookies.txt`**（自动保留 `#HttpOnly_` 行并过滤无关域名与已过期条目）。
+- **多端会话同步**：通过「桌面伴侣」局域网配对或 WebDAV 备份，可将电脑或手机上的 Twitter / X 登录态一键同步到电视与其他设备。
+- **媒体、引用卡片、原生自动翻译与直链**：时间线内直接展示 1-4 图拼图（点击直开原图 `?name=orig` 灯箱）、视频/GIF 卡片（详情页内联原生硬解多码率 MP4 / HLS 播放）与结构化引用推文卡片；原生接入 `x.com` 网页版 Grok 自动翻译（覆盖时间线推文、引用推文、详情页正文、分层评论回复与用户简介，默认自动展示译文并支持「显示原文 / 显示翻译后的帖子」一键切换及按需 `strato` 翻译兜底），完整保留长推（`note_tweet`）正文、`#话题` 与 `@提及`。搜索框或地址栏可直接粘贴 `x.com` / `twitter.com` / `fxtwitter.com` / `vxtwitter.com` / `fixupx.com` 推文链接直开。
+
+---
+
 ## 命令行管理插件
 
 除了图形界面外，也可以通过桌面 CLI 管理插件市场与本地插件目录：

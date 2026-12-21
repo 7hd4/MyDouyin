@@ -37,7 +37,7 @@ var (
 	browserTikTokUserRe         = regexp.MustCompile(`(?i)/@([A-Za-z0-9_.\-]+)`)
 	browserFanqieBookRe         = regexp.MustCompile(`(?i)(?:/page/|[?&]book_id=)(\d{4,})`)
 	browserHongguoIDRe          = regexp.MustCompile(`(?i)(?:[?&](?:series_id|book_id)=|/detail/)(\d{4,})`)
-	browserBareURLHostRe        = regexp.MustCompile(`(?i)^(?:www\.|m\.|v\.|vm\.|vt\.|live\.|space\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com|tiktok\.com|fanqienovel\.com|hongguoduanju\.com|xiaohongshu\.com|xhslink\.com)/`)
+	browserBareURLHostRe        = regexp.MustCompile(`(?i)^(?:www\.|m\.|mobile\.|v\.|vm\.|vt\.|live\.|space\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com|tiktok\.com|fanqienovel\.com|hongguoduanju\.com|xiaohongshu\.com|xhslink\.com|x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com)/`)
 	browserOmniboxEmptyPrefixRe = regexp.MustCompile(`(?i)^(?:b|bili|bilibili|yt|youtube|dy|douyin|tt|tiktok|hg|hongguo|fq|fanqie|rr|renren|tv|tvbox|xm|ximalaya|live)\s*[:：]\s*$`)
 )
 
@@ -817,6 +817,39 @@ func browserMatchClipboardURL(raw string) (candidate string, platformLabel strin
 	return "", "", false
 }
 
+func (a *app) matchPluginURL(candidate string) (pluginID, itemID, searchQuery, label string, ok bool) {
+	if a.pluginReg == nil {
+		return "", "", "", "", false
+	}
+	id, itemID, _, sq, matched := a.pluginReg.MatchOpen(candidate)
+	if !matched || id == "" {
+		return "", "", "", "", false
+	}
+	label = id
+	if m, has := a.pluginReg.Manifest(id); has {
+		label = pluginDisplayLabel(m)
+	}
+	return id, itemID, sq, label, true
+}
+
+func (a *app) browserMatchClipboardURLForApp(raw string) (candidate, platformLabel string, ok bool) {
+	if cand, plat, matched := browserMatchClipboardURL(raw); matched {
+		return cand, plat, true
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 2048 {
+		return "", "", false
+	}
+	cand := extractBrowserCandidateURL(s)
+	if cand == "" {
+		return "", "", false
+	}
+	if _, _, _, label, matched := a.matchPluginURL(cand); matched {
+		return cand, label, true
+	}
+	return "", "", false
+}
+
 // --- Smart Omnibox URL & Prefix Router ---
 
 func (a *app) browserTargetTab(mode appMode, customTitle string, background bool) *browserTab {
@@ -1317,6 +1350,17 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 				if id := a.findXHSPluginID(candidate); id != "" {
 					pm := pluginMode(id)
 					t := a.browserTargetTab(pm, "小红书", background)
+					a.browserRunBackgroundSafe(t, background, func() {
+						a.pluginSearch(id, candidate)
+					})
+					return true
+				}
+
+			default:
+				if id, itemID, sq, label, ok := a.matchPluginURL(candidate); ok {
+					pm := pluginMode(id)
+					title := pluginFirstNonEmpty(itemID, sq, label)
+					t := a.browserTargetTab(pm, title, background)
 					a.browserRunBackgroundSafe(t, background, func() {
 						a.pluginSearch(id, candidate)
 					})
