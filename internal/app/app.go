@@ -99,8 +99,11 @@ type slot struct {
 	subTransFailed  bool
 	subLoadedURL    string
 	descTrans       string
+	descTransTarget string
 	descShowTrans   bool
 	descTranslating bool
+	descTransFailed bool
+	descAutoTried   bool
 	descOpen        bool
 	coCreatorsOpen  bool // its 共创 listed over the author's line (#760)
 	descScroll      ui.ScrollState
@@ -944,6 +947,9 @@ type app struct {
 	subtitlesOff         bool
 	subSize              float32 // 字幕大小, a scale of subSizes; 0 for 标准
 	subTranslateOff      bool
+	ttAutoTranslate      bool         // TikTok 标题与评论自动翻译 (#1190)
+	ttAutoTransSet       bool         // whether settings supplied tiktokAutoTranslate
+	ttTrans              ttTransState // TikTok auto-translation cache & batch queue (#1190)
 	subtitleLang         string
 	subtitleOpen         bool
 	aiSub                aiSubState

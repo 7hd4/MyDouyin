@@ -21,7 +21,6 @@ import (
 
 	"douyin/internal/dy"
 	"douyin/internal/media"
-	"douyin/internal/tiktok"
 )
 
 // The window is laid out as Douyin's own, with less in it: a floating dock
@@ -2933,7 +2932,12 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 		return a.localCaption(c, s, stageH, alpha, active)
 	}
 	if a.briefCaption(s, alpha, active) {
-		line, _, _ := strings.Cut(strings.TrimSpace(s.v.Desc), "\n")
+		a.ttEnsureAutoDesc(s)
+		desc := s.v.Desc
+		if a.isTikTok() && s.descShowTrans && s.descTrans != "" {
+			desc = s.descTrans
+		}
+		line, _, _ := strings.Cut(strings.TrimSpace(desc), "\n")
 		text := strings.TrimSpace("@" + s.v.Author + "  " + line)
 		rawText(c.Key("brief-caption"), text).Absolute().Left(18).Right(48).Bottom(7).PassThrough().
 			SingleLine().FontSize(13).TextColor(ui.RGBA(255, 255, 255, 0.85)).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.65))
@@ -3012,26 +3016,28 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				}
 			}
 		})
+		a.ttEnsureAutoDesc(s)
+		bilingualCaption := a.isTikTok() && a.ttAutoTranslate && !compact
 		descText := s.v.Desc
-		if a.isTikTok() && s.descShowTrans && s.descTrans != "" {
+		if a.isTikTok() && !bilingualCaption && s.descShowTrans && s.descTrans != "" {
 			descText = s.descTrans
 		}
-		translate := a.isTikTok() && strings.TrimSpace(s.v.Desc) != "" && !tiktok.IsMostlyChinese(s.v.Desc)
+		translate := a.ttCaptionCanTranslate(s)
 		if translate {
 			stageH -= 24
+		}
+		if bilingualCaption && s.descShowTrans && ttDiffersFromOriginal(s.v.Desc, s.descTrans) {
+			stageH -= 42
 		}
 		if !compact && s.v.Mix.ID != "" {
 			stageH -= 38
 		}
 		a.captionDesc(c, p, s, descText, a.isTikTok(), stageH, &hovered)
+		if bilingualCaption {
+			a.ttCaptionTranslationBlock(c, s, &hovered)
+		}
 		if translate {
-			label := "查看翻译"
-			switch {
-			case s.descTranslating:
-				label = "翻译中…"
-			case s.descShowTrans && s.descTrans != "":
-				label = "查看原文"
-			}
+			label := a.ttDescTranslateLabel(s, compact)
 			tb := ui.ButtonBase(c.Key("translate-desc")).AlignSelf(ui.Start).FocusRing(false).Label(tl(label)).Disabled(s.descTranslating)
 			if tb.Hovered() {
 				hovered = true
@@ -5763,6 +5769,9 @@ func (a *app) sheetTabsRow(c *ui.Context, sh *sheet, panelW float32) {
 // and the composer, which no other tab has.
 func (a *app) commentList(c *ui.Context, sh *sheet) {
 	a.loadCommentSearchPrompt(sh)
+	if a.isTikTok() {
+		a.ttCommentAutoTranslateBar(c, sh)
+	}
 	if sh.findBar == nil && sh.searchPrompt.Word != "" {
 		a.searchPromptBar(c, sh.searchPrompt)
 	}
@@ -5880,6 +5889,9 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 				sh.auto.load(c, foot, len(sh.items), sh.findBar == nil && sh.focus == nil && !sh.fetching && !sh.verifying && !sh.done && sh.msg == "", func() { a.moreComments(sh) })
 			}
 		}).Grow(1)
+		if a.isTikTok() {
+			a.ttFlushCommentQueue()
+		}
 	})
 	a.commentComposer(c, sh)
 }
@@ -5965,26 +5977,25 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 			}
 		})
 	}
+	a.ttEnsureAutoComment(sh, cm)
 	tr := sh.trans[cm.ID]
+	bilingualComment := a.isTikTok() && a.ttAutoTranslate
 	body := cm
-	if tr != nil && tr.show {
+	if !bilingualComment && tr != nil && tr.show && tr.text != "" {
 		body.Text, body.Links = tr.text, nil
 	}
 	a.commentBody(c, sh, body, size)
+	if bilingualComment && tr != nil && tr.show && tr.text != "" {
+		a.ttCommentTranslationBlock(c, cm.ID, cm.Text, tr.text, size)
+	}
 	meta := ago(cm.Time, time.Now())
 	if cm.Place != "" {
 		meta += " · " + cm.Place
 	}
 	ui.Row(c.Key("meta")).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl(meta)).FontSize(cmSmall).TextColor(pal.faint).Grow(1).SingleLine()
-		if a.isTikTok() && strings.TrimSpace(cm.Text) != "" && !tiktok.IsMostlyChinese(cm.Text) {
-			label := "翻译"
-			switch {
-			case tr != nil && tr.busy:
-				label = "翻译中…"
-			case tr != nil && tr.show:
-				label = "原文"
-			}
+		if a.isTikTok() && ytCommentNeedsTranslation(cm.Text, a.ytCommentTarget()) {
+			label := a.ttCommentTranslateLabel(tr)
 			tb := ui.ButtonBase(c.Key("translate:" + cm.ID)).PaddingX(6).Height(26).Radius(6).Center().FocusRing(false).Label(tl(label))
 			tb.Children(func() {
 				ui.Text(c, tl(label)).FontSize(cmSmall).TextColor(onOff(tb.Hovered(), pal.text, pal.faint))
