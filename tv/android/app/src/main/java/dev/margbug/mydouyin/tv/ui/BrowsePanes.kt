@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -173,6 +174,15 @@ internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab, ch
         }
         if (vm.mode == Mode.HONGGUO) HongguoLayoutButton(vm, Modifier.padding(end = 8.dp))
         if (vm.mode == Mode.YOUTUBE) YouTubeLayoutButton(vm, Modifier.padding(end = 8.dp))
+        if (isTv && vm.mode == Mode.FANQIE) {
+            PillButton(
+                text = if (vm.browseRefreshing) "刷新中…" else "刷新",
+                onClick = vm::refreshCurrentBrowseList,
+                modifier = Modifier.padding(end = 8.dp),
+                leading = Glyph.Refresh,
+                onFocus = { if (it) vm.onNonCardContentFocused() },
+            )
+        }
         if (vm.supportsComicSources(vm.mode)) {
             PillButton(
                 text = "漫源管理",
@@ -584,6 +594,14 @@ private fun GridFeed(
             val dense = !isTv && aspect == Aspect.VERTICAL && columns >= 3 && maxWidth < CompactTouchWidth
             val spacing = if (hongguo) 12.dp else if (dense) 8.dp else 16.dp
             val grid = rememberLazyGridState()
+            var handledRefreshGeneration by remember(key) { mutableIntStateOf(vm.browseRefreshGeneration) }
+            LaunchedEffect(vm.browseRefreshGeneration, key) {
+                val generation = vm.browseRefreshGeneration
+                if (generation > handledRefreshGeneration) {
+                    handledRefreshGeneration = generation
+                    grid.scrollToItem(0)
+                }
+            }
             if (!isTv && page.hasMore) {
                 LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
                     snapshotFlow {

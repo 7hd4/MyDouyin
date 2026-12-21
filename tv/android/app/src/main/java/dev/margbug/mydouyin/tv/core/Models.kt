@@ -792,7 +792,16 @@ val MediaCard.isUserCard: Boolean
 
 /** True when this card represents a non-video dynamic post (picture, text, or forwarded post), a photo note included. */
 val MediaCard.isDynamicPostCard: Boolean
-    get() = extra["kind"]?.jsonPrimitive?.contentOrNull == "dynamic" || id.startsWith("dyn:") || isPhotoNote
+    get() {
+        val kind = extra["kind"]?.jsonPrimitive?.contentOrNull
+        val contentKind = extra["contentKind"]?.jsonPrimitive?.contentOrNull
+        return kind.equals("dynamic", ignoreCase = true) ||
+            contentKind.equals("dynamic", ignoreCase = true) ||
+            contentKind.equals("post", ignoreCase = true) ||
+            id.startsWith("dyn:") ||
+            id.startsWith("opus:") ||
+            isPhotoNote
+    }
 
 /** A note community plugin's photo note (小红书图文): its pictures come from the detail, it has no stream (#1100). */
 val MediaCard.isPhotoNote: Boolean
