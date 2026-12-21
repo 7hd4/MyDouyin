@@ -1,4 +1,5 @@
 import {
+  HOME_EMPTY_META_VER,
   IMAGE_REFERER,
   InsApiError,
   K_HOME_EMPTY,
@@ -14,6 +15,7 @@ import {
   clearMediaCache,
   extractMediasFromPayload,
   extractNamedSSRData,
+  extractPreloadedExplorePayload,
   fetchMediaDetail,
   getCachedMedia,
   getCookie,
@@ -1002,6 +1004,25 @@ function nextCursorOf(data: any): { cursor: string; hasMore: boolean } {
 
 const SSR_HOME_CONN_TTL_MS = 90_000;
 const HOME_EMPTY_TTL_MS = 30 * 60 * 1000;
+const DEAD_ENDPOINT_TTL_MS = 30 * 60 * 1000;
+const MAX_EXPLORE_SSR_PAGES = 15;
+
+function isEndpointDead(name: string): boolean {
+  const at = toNum(kvGet("ins_dead_ep:" + name));
+  return at > 0 && Date.now() - at < DEAD_ENDPOINT_TTL_MS;
+}
+
+function markEndpointDeadIfHtmlOrMissing(name: string, err: unknown): void {
+  if (
+    err instanceof InsApiError &&
+    !err.loginRequired &&
+    !err.rateLimited &&
+    !err.challengeRequired &&
+    (err.status === 200 || err.status === 404 || err.status === 410)
+  ) {
+    kvSet("ins_dead_ep:" + name, String(Date.now()));
+  }
+}
 
 function isHomeTimelineKnownEmpty(): boolean {
   const kvAt = toNum(kvGet(K_HOME_EMPTY_AT));
@@ -1009,12 +1030,59 @@ function isHomeTimelineKnownEmpty(): boolean {
     return true;
   }
   const meta = readPersistedMeta();
-  if (meta?.homeEmpty && Date.now() - toNum(meta.homeEmptyAt) < HOME_EMPTY_TTL_MS) {
+  if (
+    meta?.homeEmpty &&
+    meta.homeEmptyVer === HOME_EMPTY_META_VER &&
+    Date.now() - toNum(meta.homeEmptyAt) < HOME_EMPTY_TTL_MS
+  ) {
     kvSet(K_HOME_EMPTY, "1");
     kvSet(K_HOME_EMPTY_AT, String(toNum(meta.homeEmptyAt)));
     return true;
   }
   return false;
+}
+
+function readSeenIdSet(key: string): Set<string> {
+  const out = new Set<string>();
+  const raw = kvGet(key);
+  if (!raw) return out;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const id of parsed) {
+        if (typeof id === "string" && id) out.add(id);
+      }
+    }
+  } catch {
+  }
+  return out;
+}
+
+function writeSeenIdSet(key: string, ids: Set<string>): void {
+  const list = Array.from(ids);
+  const trimmed = list.length > 300 ? list.slice(list.length - 300) : list;
+  kvSet(key, JSON.stringify(trimmed));
+}
+
+async function fetchExploreSSRPage(): Promise<{
+  medias: NormalizedMedia[];
+  nextCursor: string;
+  hasMore: boolean;
+}> {
+  const boot = await igBootstrapPage("/explore/");
+  if (boot.explicitLoggedOut) {
+    throw new InsApiError("ins: 请先登录 Instagram", 401, { loginRequired: true });
+  }
+  const payload = extractPreloadedExplorePayload(boot.html);
+  if (!payload) {
+    return { medias: [], nextCursor: "", hasMore: false };
+  }
+  const medias = extractMediasFromPayload(payload);
+  return {
+    medias,
+    nextCursor: medias.length > 0 ? "ssr" : "",
+    hasMore: medias.length > 0,
+  };
 }
 
 async function fetchTopicalExploreCursorPage(
@@ -1203,6 +1271,7 @@ async function loadTimelineMedias(
       if (variant === "home" && page === 1) {
         kvSet(K_HOME_EMPTY, null);
         kvSet(K_HOME_EMPTY_AT, null);
+        writePersistedMeta({ homeEmpty: false, homeEmptyAt: 0, homeEmptyVer: HOME_EMPTY_META_VER });
       }
       return { medias, hasMore: next.hasMore };
     }
@@ -1218,7 +1287,7 @@ async function loadTimelineMedias(
         const now = Date.now();
         kvSet(K_HOME_EMPTY, "1");
         kvSet(K_HOME_EMPTY_AT, String(now));
-        writePersistedMeta({ homeEmpty: true, homeEmptyAt: now });
+        writePersistedMeta({ homeEmpty: true, homeEmptyAt: now, homeEmptyVer: HOME_EMPTY_META_VER });
       }
       return { medias: [], hasMore: false };
     }
@@ -1254,6 +1323,11 @@ async function loadTimelineMedias(
     return { medias: [], hasMore: false };
   }
 
+  if (isEndpointDead("feed_timeline_rest")) {
+    if (lastErr) throw lastErr;
+    return { medias: [], hasMore: false };
+  }
+
   try {
     const form: Record<string, string> = {
       is_async_ads_rti: "0",
@@ -1279,6 +1353,7 @@ async function loadTimelineMedias(
     return { medias: [], hasMore: false };
   } catch (e) {
     if (e instanceof InsApiError && e.loginRequired) throw e;
+    markEndpointDeadIfHtmlOrMissing("feed_timeline_rest", e);
     throw lastErr || e;
   }
 }
@@ -1309,22 +1384,27 @@ async function loadHomeForYouFallback(
   const cursorKey = (p: number) => `ins_home_fy_cursor:${p}`;
   const refreshKey = "ins_home_fy_refresh_cursor";
   const sourceKey = "ins_home_fy_source";
+  const ssrSeenKey = "ins_home_ssr_seen";
 
-  const encodeCursor = (kind: "topical" | "grid", raw: string): string | null =>
+  const encodeCursor = (kind: "topical" | "grid" | "ssr", raw: string): string | null =>
     raw ? `${kind}:${raw}` : null;
-  const decodeCursor = (raw: string): { kind: "topical" | "grid"; value: string } => {
+  const decodeCursor = (raw: string): { kind: "topical" | "grid" | "ssr"; value: string } => {
+    if (raw.startsWith("ssr:")) return { kind: "ssr", value: raw.slice(4) };
     if (raw.startsWith("grid:")) return { kind: "grid", value: raw.slice(5) };
     if (raw.startsWith("topical:")) return { kind: "topical", value: raw.slice(8) };
     return { kind: "topical", value: raw };
   };
   const finishExplorePage1 = (
-    kind: "topical" | "grid",
+    kind: "topical" | "grid" | "ssr",
     res: { medias: NormalizedMedia[]; nextCursor: string; hasMore: boolean },
   ): { medias: NormalizedMedia[]; hasMore: boolean } => {
     const enc = encodeCursor(kind, res.nextCursor);
     kvSet(sourceKey, "explore");
     kvSet(cursorKey(2), enc);
-    kvSet(refreshKey, res.hasMore && enc ? enc : null);
+    kvSet(refreshKey, kind !== "ssr" && res.hasMore && enc ? enc : null);
+    if (kind === "ssr") {
+      writeSeenIdSet(ssrSeenKey, new Set(res.medias.map((m) => m.canonicalId)));
+    }
     kvSet(K_HOME_FORYOU_IDS, JSON.stringify(res.medias.map((m) => m.canonicalId)));
     return { medias: res.medias, hasMore: res.hasMore };
   };
@@ -1334,54 +1414,65 @@ async function loadHomeForYouFallback(
       const savedRefresh = isRefresh ? kvGet(refreshKey) : "";
       if (savedRefresh) {
         const dec = decodeCursor(savedRefresh);
-        try {
-          const res =
-            dec.kind === "grid"
-              ? await fetchWebExploreGridPage(dec.value)
-              : await fetchTopicalExploreCursorPage(dec.value, false);
-          if (res.medias.length > 0) {
-            return finishExplorePage1(dec.kind, res);
+        if (
+          (dec.kind === "topical" && !isEndpointDead("topical_explore")) ||
+          (dec.kind === "grid" && !isEndpointDead("explore_grid"))
+        ) {
+          try {
+            const res =
+              dec.kind === "grid"
+                ? await fetchWebExploreGridPage(dec.value)
+                : await fetchTopicalExploreCursorPage(dec.value, false);
+            if (res.medias.length > 0) {
+              return finishExplorePage1(dec.kind, res);
+            }
+          } catch (e) {
+            markEndpointDeadIfHtmlOrMissing(
+              dec.kind === "grid" ? "explore_grid" : "topical_explore",
+              e,
+            );
           }
-        } catch {
         }
         kvSet(refreshKey, null);
       }
 
-      try {
-        const res = await fetchTopicalExploreCursorPage("", false);
-        if (res.medias.length > 0) {
-          return finishExplorePage1("topical", res);
+      if (!isEndpointDead("topical_explore")) {
+        const [topicalOutcome, ssrOutcome] = await Promise.all([
+          fetchTopicalExploreCursorPage("", false)
+            .then((res) => ({ ok: true as const, res }))
+            .catch((err) => ({ ok: false as const, err })),
+          fetchExploreSSRPage()
+            .then((res) => ({ ok: true as const, res }))
+            .catch((err) => ({ ok: false as const, err })),
+        ]);
+        if (topicalOutcome.ok && topicalOutcome.res.medias.length > 0) {
+          return finishExplorePage1("topical", topicalOutcome.res);
         }
-      } catch {
-      }
-
-      try {
-        const res = await fetchWebExploreGridPage("");
-        if (res.medias.length > 0) {
-          return finishExplorePage1("grid", res);
+        if (!topicalOutcome.ok) {
+          markEndpointDeadIfHtmlOrMissing("topical_explore", topicalOutcome.err);
         }
-      } catch {
-      }
-
-      try {
-        const boot = await igBootstrapPage("/explore/");
-        if (!boot.explicitLoggedOut) {
-          const conn =
-            extractNamedSSRData(boot.html, "xdt_api__v1__discover__web__explore_grid__connection") ||
-            extractNamedSSRData(boot.html, "xdt_api__v1__explore__grid_connection");
-          if (conn) {
-            const medias = extractMediasFromPayload(conn);
-            if (medias.length > 0) {
-              const next = nextCursorOf(conn);
-              return finishExplorePage1("grid", {
-                medias,
-                nextCursor: next.cursor,
-                hasMore: next.hasMore,
-              });
-            }
+        if (ssrOutcome.ok && ssrOutcome.res.medias.length > 0) {
+          return finishExplorePage1("ssr", ssrOutcome.res);
+        }
+      } else {
+        try {
+          const res = await fetchExploreSSRPage();
+          if (res.medias.length > 0) {
+            return finishExplorePage1("ssr", res);
           }
+        } catch {
         }
-      } catch {
+      }
+
+      if (!isEndpointDead("explore_grid")) {
+        try {
+          const res = await fetchWebExploreGridPage("");
+          if (res.medias.length > 0) {
+            return finishExplorePage1("grid", res);
+          }
+        } catch (e) {
+          markEndpointDeadIfHtmlOrMissing("explore_grid", e);
+        }
       }
     } else if (kvGet(sourceKey) !== "curated") {
       const rawCursor = kvGet(cursorKey(page));
@@ -1389,6 +1480,23 @@ async function loadHomeForYouFallback(
         return { medias: [], hasMore: false };
       }
       const dec = decodeCursor(rawCursor);
+      if (dec.kind === "ssr") {
+        if (page > MAX_EXPLORE_SSR_PAGES) {
+          return { medias: [], hasMore: false };
+        }
+        try {
+          const res = await fetchExploreSSRPage();
+          const seen = readSeenIdSet(ssrSeenKey);
+          const fresh = res.medias.filter((m) => !seen.has(m.canonicalId));
+          for (const m of fresh) seen.add(m.canonicalId);
+          writeSeenIdSet(ssrSeenKey, seen);
+          const hasMore = fresh.length > 0 && page < MAX_EXPLORE_SSR_PAGES;
+          kvSet(cursorKey(page + 1), hasMore ? encodeCursor("ssr", "ssr") : null);
+          return { medias: fresh, hasMore };
+        } catch {
+          return { medias: [], hasMore: false };
+        }
+      }
       try {
         const res =
           dec.kind === "grid"
@@ -1396,7 +1504,11 @@ async function loadHomeForYouFallback(
             : await fetchTopicalExploreCursorPage(dec.value, false);
         kvSet(cursorKey(page + 1), encodeCursor(dec.kind, res.nextCursor));
         return { medias: res.medias, hasMore: res.hasMore };
-      } catch {
+      } catch (e) {
+        markEndpointDeadIfHtmlOrMissing(
+          dec.kind === "grid" ? "explore_grid" : "topical_explore",
+          e,
+        );
         return { medias: [], hasMore: false };
       }
     }
@@ -1547,6 +1659,7 @@ async function loadExploreMedias(
     const cursor = page > 1 ? kvGet(cursorKey(page)) : "";
 
     if (cat === "recommend") {
+      const ssrSeenKey = "ins_explore_ssr_seen";
       const homeIds = new Set<string>();
       const rawHomeIds = kvGet(K_HOME_FORYOU_IDS);
       if (rawHomeIds) {
@@ -1567,10 +1680,18 @@ async function loadExploreMedias(
         return filtered.length >= 4 ? filtered : medias;
       };
 
+      const finishExploreSSRPage1 = (res: { medias: NormalizedMedia[]; hasMore: boolean }) => {
+        const filtered = excludeHomeOverlap(res.medias);
+        writeSeenIdSet(ssrSeenKey, new Set(filtered.map((m) => m.canonicalId)));
+        kvSet(cursorKey(2), filtered.length > 0 ? "ssr" : null);
+        kvSet(refreshKey, null);
+        return { medias: filtered, hasMore: filtered.length > 0 };
+      };
+
       if (page === 1) {
         const nonPers = homeIds.size > 0;
         const savedRefresh = isRefresh ? kvGet(refreshKey) : "";
-        if (savedRefresh) {
+        if (savedRefresh && !isEndpointDead("topical_explore")) {
           try {
             const res = await fetchTopicalExploreCursorPage(savedRefresh, nonPers);
             if (res.medias.length > 0) {
@@ -1578,49 +1699,99 @@ async function loadExploreMedias(
               kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
               return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
             }
-          } catch {
+          } catch (e) {
+            markEndpointDeadIfHtmlOrMissing("topical_explore", e);
           }
           kvSet(refreshKey, null);
         }
 
-        if (homeIds.size > 0) {
+        if (!isEndpointDead("topical_explore")) {
+          const firstTopical = homeIds.size > 0
+            ? fetchTopicalExploreCursorPage("1", true)
+            : fetchTopicalExploreCursorPage("", false);
+          const [topicalOutcome, ssrOutcome] = await Promise.all([
+            firstTopical
+              .then((res) => ({ ok: true as const, res }))
+              .catch((err) => ({ ok: false as const, err })),
+            fetchExploreSSRPage()
+              .then((res) => ({ ok: true as const, res }))
+              .catch((err) => ({ ok: false as const, err })),
+          ]);
+          if (topicalOutcome.ok && topicalOutcome.res.medias.length > 0) {
+            kvSet(cursorKey(2), topicalOutcome.res.nextCursor || null);
+            kvSet(
+              refreshKey,
+              topicalOutcome.res.hasMore && topicalOutcome.res.nextCursor
+                ? topicalOutcome.res.nextCursor
+                : null,
+            );
+            return {
+              medias: excludeHomeOverlap(topicalOutcome.res.medias),
+              hasMore: topicalOutcome.res.hasMore,
+            };
+          }
+          if (!topicalOutcome.ok) {
+            markEndpointDeadIfHtmlOrMissing("topical_explore", topicalOutcome.err);
+          }
+          if (homeIds.size > 0 && !isEndpointDead("topical_explore")) {
+            try {
+              const res = await fetchTopicalExploreCursorPage("", false);
+              if (res.medias.length > 0) {
+                kvSet(cursorKey(2), res.nextCursor || null);
+                kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
+                return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
+              }
+            } catch (e) {
+              markEndpointDeadIfHtmlOrMissing("topical_explore", e);
+            }
+          }
+          if (ssrOutcome.ok && ssrOutcome.res.medias.length > 0) {
+            return finishExploreSSRPage1(ssrOutcome.res);
+          }
+        } else {
           try {
-            const res = await fetchTopicalExploreCursorPage("1", true);
+            const res = await fetchExploreSSRPage();
             if (res.medias.length > 0) {
-              kvSet(cursorKey(2), res.nextCursor || null);
-              kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
-              return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
+              return finishExploreSSRPage1(res);
             }
           } catch {
           }
         }
-
-        try {
-          const res = await fetchTopicalExploreCursorPage("", false);
-          if (res.medias.length > 0) {
-            kvSet(cursorKey(2), res.nextCursor || null);
-            kvSet(refreshKey, res.hasMore && res.nextCursor ? res.nextCursor : null);
-            return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
-          }
-        } catch {
+      } else if (cursor === "ssr") {
+        if (page > MAX_EXPLORE_SSR_PAGES) {
+          return { medias: [], hasMore: false };
         }
-      } else if (cursor) {
+        try {
+          const res = await fetchExploreSSRPage();
+          const seen = readSeenIdSet(ssrSeenKey);
+          const fresh = excludeHomeOverlap(res.medias).filter((m) => !seen.has(m.canonicalId));
+          for (const m of fresh) seen.add(m.canonicalId);
+          writeSeenIdSet(ssrSeenKey, seen);
+          const hasMore = fresh.length > 0 && page < MAX_EXPLORE_SSR_PAGES;
+          kvSet(cursorKey(page + 1), hasMore ? "ssr" : null);
+          return { medias: fresh, hasMore };
+        } catch {
+          return { medias: [], hasMore: false };
+        }
+      } else if (cursor && !isEndpointDead("topical_explore")) {
         try {
           const res = await fetchTopicalExploreCursorPage(cursor, homeIds.size > 0);
           if (res.nextCursor) kvSet(cursorKey(page + 1), res.nextCursor);
           return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
-        } catch {
+        } catch (e) {
+          markEndpointDeadIfHtmlOrMissing("topical_explore", e);
         }
       }
 
-      if (page === 1 || cursor) {
+      if ((page === 1 || (cursor && cursor !== "ssr")) && !isEndpointDead("explore_grid")) {
         try {
           const res = await fetchWebExploreGridPage(cursor);
           if (res.nextCursor) kvSet(cursorKey(page + 1), res.nextCursor);
           if (res.medias.length > 0 || page > 1) {
             return { medias: excludeHomeOverlap(res.medias), hasMore: res.hasMore };
           }
-        } catch {
+        } catch (e) {
+          markEndpointDeadIfHtmlOrMissing("explore_grid", e);
         }
       }
 
@@ -2838,11 +3009,16 @@ function clearRefreshCursors(): void {
   for (const k of [
     "ins_home_fy_refresh_cursor",
     "ins_home_fy_source",
+    "ins_home_ssr_seen",
+    "ins_explore_ssr_seen",
     "ins_explore_rec_refresh_cursor",
     "ins_reels_refresh_cursor",
     "ins_home_foryou_cursor:0:refresh",
     "ins_home_following_cursor:0:refresh",
     "ins_following_cursor:0:refresh",
+    "ins_dead_ep:topical_explore",
+    "ins_dead_ep:explore_grid",
+    "ins_dead_ep:feed_timeline_rest",
   ]) {
     kvSet(k, null);
   }

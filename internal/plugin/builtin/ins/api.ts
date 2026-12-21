@@ -42,6 +42,8 @@ const MEDIA_CACHE_TTL_MS = 5 * 60 * 1000;
 const AUTH_CACHE_TTL_MS = 15 * 60 * 1000;
 const PERSISTED_META_TTL_MS = 6 * 3600 * 1000;
 
+export const HOME_EMPTY_META_VER = 2;
+
 export interface PersistedMeta {
   fp?: string;
   uid?: string;
@@ -49,6 +51,7 @@ export interface PersistedMeta {
   lsd?: string;
   fbDtsg?: string;
   homeEmpty?: boolean;
+  homeEmptyVer?: number;
   authAt?: number;
   tokenAt?: number;
   homeEmptyAt?: number;
@@ -689,11 +692,13 @@ async function igBootstrapPageUncached(path: string): Promise<BootstrapPageResul
         kvSet(K_HOME_EMPTY, "1");
         kvSet(K_HOME_EMPTY_AT, String(now));
         metaPatch.homeEmpty = true;
+        metaPatch.homeEmptyVer = HOME_EMPTY_META_VER;
         metaPatch.homeEmptyAt = now;
       } else if (Array.isArray(conn.edges) && conn.edges.length > 0) {
         kvSet(K_HOME_EMPTY, null);
         kvSet(K_HOME_EMPTY_AT, null);
         metaPatch.homeEmpty = false;
+        metaPatch.homeEmptyVer = HOME_EMPTY_META_VER;
       }
     }
   }
@@ -1259,6 +1264,7 @@ export function extractMediasFromPayload(payload: any): NormalizedMedia[] {
         node.ad_id ||
         node.ad ||
         rawExplore?.ad_id ||
+        rawExplore?.ad ||
         candidate.ad_id ||
         candidate.injected?.ad_id ||
         node.media_or_ad?.ad_id
@@ -1399,6 +1405,48 @@ function findNamedJSONObject(html: string, key: string): any {
 export function extractNamedSSRData(html: string, key: string): any {
   if (!html || !key) return null;
   return findNamedJSONObject(html, key);
+}
+
+export function extractPreloadedExplorePayload(html: string): any {
+  if (!html) return null;
+  const relayConn =
+    findNamedJSONObject(html, "xdt_api__v1__discover__web__explore_grid__connection") ||
+    findNamedJSONObject(html, "xdt_api__v1__explore__grid_connection");
+  if (relayConn) return relayConn;
+
+  let searchFrom = 0;
+  while (searchFrom < html.length) {
+    const hit = html.indexOf('\\"sectional_items\\"', searchFrom);
+    if (hit < 0) break;
+    const respIdx = html.lastIndexOf('"response":"', hit);
+    if (respIdx >= 0 && hit - respIdx < 50000) {
+      const strStart = respIdx + '"response":'.length;
+      let i = strStart + 1;
+      let esc = false;
+      while (i < html.length) {
+        const ch = html[i];
+        if (esc) {
+          esc = false;
+        } else if (ch === "\\") {
+          esc = true;
+        } else if (ch === '"') {
+          break;
+        }
+        i++;
+      }
+      if (i < html.length && html[i] === '"') {
+        const outer = safeJSON(html.slice(strStart, i + 1));
+        if (typeof outer === "string") {
+          const inner = safeJSON(outer);
+          if (inner && typeof inner === "object" && Array.isArray(inner.sectional_items)) {
+            return inner;
+          }
+        }
+      }
+    }
+    searchFrom = hit + 20;
+  }
+  return null;
 }
 
 export function extractEmbedMedia(html: string, fallbackShortcode: string): NormalizedMedia | null {

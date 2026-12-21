@@ -2835,4 +2835,210 @@ func TestInsPluginForYouPersonalizedExploreStoryAndFallbacks(t *testing.T) {
 			t.Fatalf("guest curated page 1 HasMore = false, want true")
 		}
 	})
+
+	t.Run("ignores_stale_legacy_home_empty_and_uses_preloaded_explore_ssr_without_retrying_dead_rest", func(t *testing.T) {
+		var (
+			mu            sync.Mutex
+			topicalHits   int
+			gridHits      int
+			exploreSSRHits int
+			profileHits   int
+		)
+
+		wrapExploreSSR := func(posts ...map[string]any) string {
+			medias := make([]map[string]any, 0, len(posts))
+			for _, p := range posts {
+				medias = append(medias, map[string]any{"media": p})
+			}
+			inner, _ := json.Marshal(map[string]any{
+				"sectional_items": []map[string]any{
+					{
+						"layout_type": "media_grid",
+						"layout_content": map[string]any{
+							"medias": medias,
+						},
+					},
+				},
+				"more_available":       true,
+				"next_max_id":          "0",
+				"session_paging_token": "tok_ssr_1",
+			})
+			outer, _ := json.Marshal(map[string]any{
+				"require": [][]any{
+					{
+						"PolarisExplorePreloader",
+						"init",
+						[]any{},
+						[]any{
+							map[string]any{
+								"result": map[string]any{
+									"response": string(inner),
+								},
+							},
+						},
+					},
+				},
+			})
+			return `<!DOCTYPE html><html><body><script type="application/json">` + string(outer) + `</script></body></html>`
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/accounts/onetap/":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><script>["LSD",[],{"token":"lsd_live"}],["DTSGInitialData",[],{"token":"dtsg_live"}]</script></body></html>`))
+
+			case r.Method == http.MethodPost && r.URL.Path == "/graphql/query":
+				if err := r.ParseForm(); err == nil && r.PostForm.Get("doc_id") == "29449724954648667" {
+					mu.Lock()
+					profileHits++
+					mu.Unlock()
+					http.NotFound(w, r)
+					return
+				}
+				writeRelayJSON(w, map[string]any{
+					"data": map[string]any{
+						"xdt_api__v1__feed__timeline__connection": map[string]any{
+							"pagination_source": "feed_recs",
+							"edges": []map[string]any{
+								{"node": map[string]any{"suggested_users": map[string]any{"id": "1"}}},
+								{"node": map[string]any{"explore_story": map[string]any{"media": makePost("DC9homeRec1", "andrewrafaelkim", "Home rec 1")}}},
+								{"node": map[string]any{"explore_story": map[string]any{"media": makePost("DC9homeRec2", "joelroac", "Home rec 2")}}},
+							},
+							"page_info": map[string]any{"has_next_page": true, "end_cursor": "home_cur_2"},
+						},
+					},
+				})
+
+			case r.Method == http.MethodGet && r.URL.Path == "/api/v1/discover/topical_explore/":
+				mu.Lock()
+				topicalHits++
+				mu.Unlock()
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(`<!DOCTYPE html><html><body>SPA shell</body></html>`))
+
+			case r.Method == http.MethodGet && r.URL.Path == "/api/v1/discover/web/explore_grid/":
+				mu.Lock()
+				gridHits++
+				mu.Unlock()
+				http.NotFound(w, r)
+
+			case r.Method == http.MethodGet && r.URL.Path == "/explore/":
+				mu.Lock()
+				exploreSSRHits++
+				hit := exploreSSRHits
+				mu.Unlock()
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				if hit == 1 {
+					_, _ = w.Write([]byte(wrapExploreSSR(
+						makePost("DC9expSsr1A", "xiexuanff", "Explore SSR 1A"),
+						makePost("DC9expSsr1B", "qqyz9x", "Explore SSR 1B"),
+					)))
+				} else {
+					_, _ = w.Write([]byte(wrapExploreSSR(
+						makePost("DC9expSsr2A", "dabechen", "Explore SSR 2A"),
+						makePost("DC9expSsr2B", "aljvd", "Explore SSR 2B"),
+					)))
+				}
+
+			case r.URL.Path == "/api/v1/users/web_profile_info/":
+				mu.Lock()
+				profileHits++
+				mu.Unlock()
+				http.NotFound(w, r)
+
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		reg, _ := installInsPlugin(t)
+		defer reg.Close()
+
+		profileDir := t.TempDir()
+		inst, err := reg.NewInstance("ins", RuntimeConfig{BaseURL: srv.URL, ProfileDir: profileDir, Direct: true})
+		if err != nil {
+			t.Fatalf("NewInstance: %v", err)
+		}
+		defer inst.Close()
+
+		if err := inst.ImportCookie("sessionid=sess_live_1; csrftoken=csrf_live_1; ds_user_id=91009"); err != nil {
+			t.Fatalf("ImportCookie: %v", err)
+		}
+
+		// Simulate a poisoned legacy v0.1.4 __ins_meta cookie (homeEmpty:true, no homeEmptyVer).
+		if si, ok := inst.(*scriptInstance); ok {
+			fp := func(sid string) string {
+				var h1 uint32 = 0x811c9dc5
+				var h2 uint32 = 0x01000193
+				for i := 0; i < len(sid); i++ {
+					ch := uint32(sid[i])
+					h1 = (h1 ^ ch) * 0x01000193
+					h2 = (h2 ^ (ch + uint32(i))) * 0x85ebca6b
+				}
+				return strings.Join([]string{
+					"11",
+					strings.TrimLeft(strings.ToLower(new(big.Int).SetUint64(uint64(h1)).Text(16)), ""),
+					strings.TrimLeft(strings.ToLower(new(big.Int).SetUint64(uint64(h2)).Text(16)), ""),
+				}, ":")
+			}("sess_live_1")
+			metaRaw, _ := json.Marshal(map[string]any{
+				"fp":          fp,
+				"uid":         "91009",
+				"nick":        "margbug",
+				"homeEmpty":   true,
+				"homeEmptyAt": time.Now().UnixMilli(),
+			})
+			_ = si.net.sessions.importCookie("__ins_meta="+url.QueryEscape(string(metaRaw)), "local-cache.ins.internal", "local-cache.ins.internal")
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		home1, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "home", Filters: map[string]string{"feed": "for_you"}, Page: 1})
+		if err != nil {
+			t.Fatalf("home page 1: %v", err)
+		}
+		if len(home1.Cards) != 2 || home1.Cards[0].AuthorID != "andrewrafaelkim" || home1.Cards[1].AuthorID != "joelroac" {
+			t.Fatalf("home page 1 = %+v, want [andrewrafaelkim joelroac] (ignoring legacy homeEmpty)", home1.Cards)
+		}
+
+		exp1, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "explore", Filters: map[string]string{"category": "recommend"}, Page: 1})
+		if err != nil {
+			t.Fatalf("explore page 1: %v", err)
+		}
+		if len(exp1.Cards) != 2 || exp1.Cards[0].AuthorID != "xiexuanff" || exp1.Cards[1].AuthorID != "qqyz9x" || !exp1.HasMore {
+			t.Fatalf("explore page 1 = %+v, want [xiexuanff qqyz9x] with HasMore=true", exp1)
+		}
+
+		mu.Lock()
+		topicalAfterP1 := topicalHits
+		gridAfterP1 := gridHits
+		mu.Unlock()
+
+		exp2, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "explore", Filters: map[string]string{"category": "recommend"}, Page: 2})
+		if err != nil {
+			t.Fatalf("explore page 2: %v", err)
+		}
+		if len(exp2.Cards) != 2 || exp2.Cards[0].AuthorID != "dabechen" || exp2.Cards[1].AuthorID != "aljvd" {
+			t.Fatalf("explore page 2 = %+v, want [dabechen aljvd]", exp2)
+		}
+
+		mu.Lock()
+		gotTopical := topicalHits
+		gotGrid := gridHits
+		gotProfiles := profileHits
+		mu.Unlock()
+
+		if gotTopical != topicalAfterP1 || gotTopical > 1 {
+			t.Fatalf("topical_explore hits = %d (after p1=%d), want <= 1 and no retries on page 2", gotTopical, topicalAfterP1)
+		}
+		if gotGrid != 0 || gridAfterP1 != 0 {
+			t.Fatalf("explore_grid hits = %d, want 0 when /explore/ SSR already succeeded", gotGrid)
+		}
+		if gotProfiles != 0 {
+			t.Fatalf("curated profile endpoints hit %d times, want 0", gotProfiles)
+		}
+	})
 }
