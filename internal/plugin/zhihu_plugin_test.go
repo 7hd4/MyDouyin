@@ -1301,3 +1301,44 @@ func TestZhihuCommentSortLatestAndCommentLike(t *testing.T) {
 		t.Fatalf("comment like methods = %v, want %v", gotLikeMethods, wantLikes)
 	}
 }
+
+func TestZhihuRecommendPrecachesFullContent(t *testing.T) {
+	const (
+		bigQID = "1987654321098765432"
+		bigAID = "1987654321098765499"
+	)
+	var answerDetailHits int
+	mux := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/feed/topstory/recommend":
+			_, _ = fmt.Fprintf(w, `{"paging":{"is_end":true,"next":""},"data":[{"type":"feed","target":{"id":%s,"type":"answer","voteup_count":42,"comment_count":3,"created_time":1797734469,"excerpt":"摘要","content":"<p>预缓存的完整回答正文。</p>","question":{"id":%s,"title":"预缓存测试问题"},"author":{"id":"u1","url_token":"a1","name":"答主"}}}]}`, bigAID, bigQID)
+		case "/api/v4/answers/" + bigAID:
+			answerDetailHits++
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	inst, _ := compileZhihu(t, mux)
+	ctx := context.Background()
+	if err := inst.ImportCookie(`z_c0="test_zc0"; d_c0="test_dc0|1"`); err != nil {
+		t.Fatalf("ImportCookie: %v", err)
+	}
+
+	cat, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "recommend", Page: 1, Limit: 10})
+	if err != nil || len(cat.Cards) != 1 {
+		t.Fatalf("BrowseCatalog(recommend) = %+v, err=%v", cat, err)
+	}
+	ch, err := inst.ReadChapter(ctx, "answer:"+bigAID, "")
+	if err != nil {
+		t.Fatalf("ReadChapter from precached recommend answer failed: %v", err)
+	}
+	if len(ch.Paragraphs) == 0 || ch.Paragraphs[0] != "预缓存的完整回答正文。" {
+		t.Fatalf("ReadChapter paragraphs = %v, want precached body", ch.Paragraphs)
+	}
+	if answerDetailHits != 0 {
+		t.Fatalf("expected 0 extra /api/v4/answers requests, got %d", answerDetailHits)
+	}
+}

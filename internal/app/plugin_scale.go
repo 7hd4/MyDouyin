@@ -37,11 +37,11 @@ func tlFont(base, scale float32) float32 {
 	return float32(math.Round(float64(base*scale)*2)) / 2
 }
 
-// defaultScalePct is 125% for a feed plugin, styled after www.zhihu.com at
-// 125%, and 120% for the others.
+// defaultScalePct is 100% for the split-pane feed reader (MyZhihu) and 120%
+// for timeline plugins (MyTwitter).
 func (p *pluginApp) defaultScalePct() int {
 	if p != nil && p.manifest.Layout == plugin.LayoutFeed {
-		return 125
+		return 100
 	}
 	return 120
 }

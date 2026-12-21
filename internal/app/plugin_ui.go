@@ -711,6 +711,11 @@ func (a *app) pluginSearchList(c *ui.Context) {
 		return
 	}
 
+	if pluginIsFeed(p) {
+		a.pluginFeedHotSearchPopover(c, p, left, width, top)
+		return
+	}
+
 	history := a.searchHistory(p.hubSource())
 	if len(history.Searches(1)) == 0 {
 		return

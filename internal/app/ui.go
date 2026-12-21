@@ -641,6 +641,9 @@ func (a *app) view(c *ui.Context) {
 	if a.mode == modeLive && !modalOpen && !textFocused {
 		a.liveKeys(c)
 	}
+	if a.mode.isPlugin() && !modalOpen && !textFocused {
+		a.pluginFeedKeys(c)
+	}
 	a.browserWindowKeys(c, modalOpen, textFocused)
 	if !a.browser.on {
 		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {

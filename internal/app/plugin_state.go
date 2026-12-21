@@ -1131,6 +1131,9 @@ func (a *app) pluginEscape() bool {
 	if a.pluginPlayerEscape(p) {
 		return true
 	}
+	if a.pluginFeedEscape(p) {
+		return true
+	}
 	if p != nil && len(p.stack) > 0 {
 		a.pluginPopFor(p)
 		return true
