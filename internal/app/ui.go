@@ -1550,6 +1550,11 @@ func (a *app) mineHeader(c *ui.Context) {
 			}
 		}
 	})
+	if a.mineTab == "收藏" && !a.isTikTok() {
+		if p := a.mine["收藏"]; p != nil {
+			a.savesFoldersBar(c, p)
+		}
+	}
 }
 
 // historyFindField finds in 观看历史 what is typed, on Enter (#61).

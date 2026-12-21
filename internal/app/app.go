@@ -295,7 +295,8 @@ type page struct {
 	verifying  bool
 	verifyHold bool
 
-	query string // a Douyin search's keyword, which its 综合/视频 select searches anew (#358)
+	query        string          // a Douyin search's keyword, which its 综合/视频 select searches anew (#358)
+	savesFolders *dySavesFolders // 收藏's custom folders filter bar (#1097)
 }
 
 // stageHUD tracks auto-hide state for the video stage overlays (controls,
@@ -4734,6 +4735,9 @@ func (a *app) refresh(p *page) {
 		a.pushRefreshSnapshot(p)
 	}
 	a.empty(p)
+	if p.savesFolders != nil {
+		a.loadSavesFolders(p, true)
+	}
 	a.sheet, a.paused = nil, false
 	if p.plays() && a.mode == modeDouyin {
 		a.resetModeSpeedToDefault(modeDouyin)
@@ -4755,6 +4759,9 @@ func (a *app) refreshStale(p *page) {
 		return
 	}
 	a.empty(p)
+	if p.savesFolders != nil {
+		p.savesFolders.dirty = true
+	}
 }
 
 // refreshKey is F5 and ⌘R (Ctrl+R) in 抖音 (#1010): the list showing loads
