@@ -845,7 +845,7 @@ func (a *app) pluginInsNotePanel(c *ui.Context, p *pluginApp, key string, card p
 							})
 						}
 						a.pluginNoteText(c, p, key+"-desc", desc, noteText{size: 14, at: at, links: true}).
-							LineHeight(1.5).TextColor(pal.text)
+							LineHeight(1.5).TextColor(pal.text).Selectable()
 						if timeText != "" {
 							rawText(c, timeText).FontSize(12).TextColor(pal.faint)
 						}

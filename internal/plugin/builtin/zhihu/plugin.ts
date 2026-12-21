@@ -551,6 +551,10 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
       ),
     );
     rememberBareKind(id, "answer");
+    if (str(rawTarget.content)) {
+      const cached = toCachedAnswer(rawTarget, qid, qTitle);
+      if (cached) cacheSet("zh_ans_" + cached.id, JSON.stringify(cached));
+    }
     return {
       id: "answer:" + id,
       work_id: qid ? "question:" + qid : "answer:" + id,
@@ -579,6 +583,9 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
       str(rawTarget.image_url || rawTarget.title_image || rawTarget.thumbnail),
     );
     rememberBareKind(id, "article");
+    if (str(rawTarget.content)) {
+      cacheSet("zh_art_" + id, JSON.stringify(rawTarget));
+    }
     return {
       id: "article:" + id,
       work_id: "article:" + id,
@@ -1127,6 +1134,21 @@ export async function browseCatalog(q: {
     return { cards: mapFeedArray(combined), page, has_more: hasMore };
   }
 
+  // 2b. A question's answers ("question:<id>"), a page of 10 at a time, as feed
+  // cards; their bodies are cached so 阅读全文 opens without another request.
+  if (list.startsWith("question:")) {
+    if (isLiveGuest()) throwNeedLogin();
+    const qid = list.slice(9).trim();
+    if (!qid) return { cards: [], page, has_more: false };
+    const res = await questionAnswersPage(qid, page);
+    for (const item of res.data) {
+      const a = toCachedAnswer(item, qid);
+      if (a) cacheSet("zh_ans_" + a.id, JSON.stringify(a));
+    }
+    const cards = mapFeedArray(res.data);
+    return { cards, page, has_more: !res.isEnd && cards.length > 0 };
+  }
+
   // 3. Specific collection items ("favlist:<collectionId>")
   if (list.startsWith("favlist:")) {
     if (isLiveGuest()) throwNeedLogin();
@@ -1351,12 +1373,34 @@ function toCachedAnswer(raw: any, fallbackQid = "", fallbackTitle = ""): CachedA
   };
 }
 
+// questionNext holds, per question, the paging.next that fetches each page
+// after the first: questionNext[qid][page].
+const questionNext: Record<string, Record<number, string>> = {};
+
+// questionAnswersPage fetches page (from 1) of a question's answers, 10 to a
+// page, walking from the last page whose next it knows.
+async function questionAnswersPage(
+  qid: string,
+  page: number,
+): Promise<{ data: any[]; isEnd: boolean; next: string }> {
+  const nexts = (questionNext[qid] = questionNext[qid] || {});
+  let at = page;
+  while (at > 1 && !nexts[at]) at--;
+  for (;;) {
+    const res = await fetchQuestionAnswers(qid, 10, "default", at > 1 ? nexts[at] : "");
+    if (res.next && !res.isEnd) nexts[at + 1] = res.next;
+    if (at === page || res.isEnd || !res.next) {
+      return at === page ? res : { data: [], isEnd: true, next: "" };
+    }
+    at++;
+  }
+}
+
 async function fetchAndCacheQuestionAnswers(qid: string, questionTitle = ""): Promise<CachedAnswer[]> {
   const out: CachedAnswer[] = [];
   const seen: Record<string, boolean> = {};
-  let offset = 0;
-  for (let page = 0; page < 3; page++) {
-    const res = await fetchQuestionAnswers(qid, offset, 10, "default");
+  for (let page = 1; page <= 3; page++) {
+    const res = await questionAnswersPage(qid, page);
     if (!res.data.length) break;
     for (const item of res.data) {
       const a = toCachedAnswer(item, qid, questionTitle);
@@ -1365,7 +1409,6 @@ async function fetchAndCacheQuestionAnswers(qid: string, questionTitle = ""): Pr
         out.push(a);
       }
     }
-    offset += res.data.length;
     if (res.isEnd || out.length >= 25) break;
   }
   if (out.length > 0) {
@@ -1470,14 +1513,20 @@ export async function detail(variantId: string): Promise<WorkDetail> {
 
   if (p.kind === "question") {
     try {
-      const [metaRes, ansRes] = await Promise.allSettled([
-        fetchQuestionMeta(p.id),
-        fetchAndCacheQuestionAnswers(p.id),
-      ]);
-      const meta = metaRes.status === "fulfilled" ? metaRes.value : null;
-      const answers = ansRes.status === "fulfilled" ? ansRes.value : [];
+      // The answers come by the page (browseCatalog "question:<id>"); only
+      // when the question's own metadata fails do they stand in for it.
+      let meta: any = null;
+      let metaErr: unknown = null;
+      try {
+        meta = await fetchQuestionMeta(p.id);
+      } catch (e) {
+        metaErr = e;
+      }
+      const answers = meta
+        ? loadQuestionAnswers(p.id) || []
+        : await fetchAndCacheQuestionAnswers(p.id).catch(() => [] as CachedAnswer[]);
       if (!meta && answers.length === 0) {
-        throw metaRes.status === "rejected" ? metaRes.reason : new Error(AUTH_REQUIRED_MSG);
+        throw metaErr || new Error(AUTH_REQUIRED_MSG);
       }
       const hot = loadHotItem(p.id);
       const title = stripHtml(str(meta?.title)) || answers[0]?.questionTitle || hot?.title || "知乎问题";
@@ -1510,7 +1559,7 @@ export async function detail(variantId: string): Promise<WorkDetail> {
           playable: false,
         },
         description: desc,
-        current_episode_count: loaded || 1,
+        current_episode_count: loaded || total || 1,
         total_episode_count: total || 1,
         episode_progress_text: progressText,
       };

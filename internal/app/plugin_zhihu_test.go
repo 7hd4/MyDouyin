@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"math"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hub"
 	"douyin/internal/plugin"
@@ -528,6 +531,23 @@ func TestZhihuEgoFeedAlignmentsAndWebQRAuthTabs(t *testing.T) {
 						has_more: false
 					};
 				}
+				if (q?.filters?.list === "question:8801") {
+					return {
+						cards: [{
+							id: "answer:7002",
+							work_id: "question:8801",
+							title: "哈尔滨病猪事件后续将如何调查？",
+							content_kind: "answer",
+							actors: ["点评校尉"],
+							avatar_url: "https://pic1.zhimg.com/v2-dpxw.jpg",
+							description: "问题页回答的摘要。",
+							heat_value: 3711,
+							score: "12"
+						}],
+						page: 1,
+						has_more: false
+					};
+				}
 				if (kind === "pin") {
 					return {
 						cards: [{
@@ -578,10 +598,10 @@ func TestZhihuEgoFeedAlignmentsAndWebQRAuthTabs(t *testing.T) {
 					episode_progress_text: "关注者 1,025 · 被浏览 1,754,302"
 				};
 			}
-			export function allEpisodes() {
-				return [{ id: "answer:7001", number: 1, title: "点评校尉 · 3711 赞同", token: "answer:7001" }];
-			}
 			export function readChapter(bookId: string, itemId: string) {
+				if (bookId === "answer:7002") {
+					return { book_id: bookId, item_id: bookId, paragraphs: ["问题页里的完整回答正文。", "第二段接着说完。"], index: 0, total: 1 };
+				}
 				return {
 					book_id: bookId,
 					item_id: itemId || "answer:7001",
@@ -679,6 +699,34 @@ func TestZhihuEgoFeedAlignmentsAndWebQRAuthTabs(t *testing.T) {
 			env.tt.HasText("436 个回答") &&
 			env.tt.HasText("默认排序")
 	})
+
+	// 7b. Its answers are the feed's cards: headed by the author, collapsed to
+	// the excerpt with 阅读全文 ∨ and the comment count; 收起 ∧ folds the body back.
+	env.wait(t, "question answers collapsed like the feed", func() bool {
+		return env.tt.HasText("点评校尉") && env.tt.HasText("阅读全文 ∨") && env.tt.HasText("12 条评论") &&
+			!env.tt.HasText("问题页里的完整回答正文。")
+	})
+	if err := env.tt.Click("阅读全文 ∨"); err != nil {
+		t.Fatalf("click question answer 阅读全文: %v", err)
+	}
+	env.wait(t, "question answer expanded", func() bool {
+		return env.tt.HasText("问题页里的完整回答正文。") && env.tt.HasText("收起 ∧")
+	})
+	// A drag from the first paragraph into the second selects across them.
+	dragSelect(t, env.tt, "问题页里的完整回答正文。", "第二段接着说完。")
+	if got := env.tt.Clipboard(); !strings.Contains(got, "回答正文。\n第二段") {
+		t.Fatalf("drag across answer paragraphs copied %q, want text of both", got)
+	}
+	if err := env.tt.Click("收起 ∧"); err != nil {
+		t.Fatalf("click question answer 收起: %v", err)
+	}
+	env.wait(t, "question answer collapsed again", func() bool {
+		return !env.tt.HasText("问题页里的完整回答正文。") && env.tt.HasText("阅读全文 ∨")
+	})
+	if err := env.tt.Click("12 条评论"); err != nil {
+		t.Fatalf("click question answer comments: %v", err)
+	}
+	env.wait(t, "question answer comments shown", func() bool { return env.tt.HasText("非常认同！") })
 
 	// 8. Embedded 网页扫码 auth tabs: LayoutFeed shows only 网页扫码 + 导入 Cookie (omitting raw-HTTP 扫码登录),
 	// non-feed plugins still allow all 3 modes, zhihu warms up via /explore, and logout preserves device-trust cookies.
@@ -918,6 +966,24 @@ func TestZhihuUXPolishWordmarkEmojisReplyCollapseAnd125Scale(t *testing.T) {
 		t.Fatalf("scaled two-column canvas width = %.1f, want ~1255", canvasSpan)
 	}
 
+	// 2b. The rail's 显示大小 card picks 100%: the canvas lays out at 1004px and
+	// the choice is saved for the next launch; 125% brings it back.
+	if err := env.tt.Click("100%"); err != nil {
+		t.Fatalf("click 100%%: %v", err)
+	}
+	env.wait(t, "feed laid out at 100%", func() bool {
+		r, ok := env.tt.Find("测试 125% 缩放与表情评论卡片")
+		h, okH := env.tt.Find("Go 热搜")
+		return ok && okH && p.uiScalePct() == 100 && math.Abs(float64((h.X+h.W+16)-(r.X-20))-1004) < 10
+	})
+	if raw, err := os.ReadFile(env.a.pluginUIPrefsPath(p)); err != nil || !strings.Contains(string(raw), `"scalePct":100`) {
+		t.Fatalf("feed scale not saved: %q, %v", raw, err)
+	}
+	if err := env.tt.Click("125%"); err != nil {
+		t.Fatalf("click 125%%: %v", err)
+	}
+	env.wait(t, "feed back at 125%", func() bool { return p.uiScalePct() == 125 })
+
 	// 3. Inline comments render emojis() and offer emoji picker popover.
 	if err := env.tt.Click("12 条评论"); err != nil {
 		t.Fatalf("click comments: %v", err)
@@ -964,6 +1030,14 @@ func TestZhihuUXPolishWordmarkEmojisReplyCollapseAnd125Scale(t *testing.T) {
 	env.tt.SetSize(820, 800)
 	env.wait(t, "narrow hides right rail", func() bool {
 		return !env.tt.HasText("大家都在搜") && env.tt.HasText("测试 125% 缩放与表情评论卡片")
+	})
+
+	// 6. Without the rail, the top bar's scale pill steps to the next preset.
+	if err := env.tt.Click("125%"); err != nil {
+		t.Fatalf("click top bar 125%% pill: %v", err)
+	}
+	env.wait(t, "top bar pill steps to 100%", func() bool {
+		return p.uiScalePct() == 100 && env.tt.HasText("100%")
 	})
 }
 
@@ -1219,4 +1293,19 @@ func TestZhihuInlineTailAndWebAlignedComments(t *testing.T) {
 	env.wait(t, "question description expanded", func() bool {
 		return !env.tt.HasText("显示全部 ∨") && env.tt.HasText("不会影响下方回答与评论区的正常排版展示效果。")
 	})
+}
+
+// dragSelect drags from the start of the text from to the end of the text to
+// and copies the selection.
+func dragSelect(t *testing.T, tt *ui.Tester, from, to string) {
+	t.Helper()
+	a, okA := tt.Find(from)
+	b, okB := tt.Find(to)
+	if !okA || !okB {
+		t.Fatalf("dragSelect: %q found=%v, %q found=%v", from, okA, to, okB)
+	}
+	tt.Press(a.X+2, a.Y+a.H/2)
+	tt.Move(b.X+b.W-2, b.Y+b.H/2)
+	tt.Release(b.X+b.W-2, b.Y+b.H/2)
+	tt.Key(ui.Cmd, ui.KeyC)
 }

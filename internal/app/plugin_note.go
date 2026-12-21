@@ -322,10 +322,13 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 			if st != nil {
 				at = st.social.AtUsers
 			}
-			a.pluginNoteText(c, p, key+"-title", title, noteText{size: 18, weight: 600, at: at, links: true}).LineHeight(1.4).TextColor(pal.strong)
-			if desc != "" && desc != title {
-				a.pluginNoteText(c, p, key+"-desc", desc, noteText{size: 15.5, at: at, links: true}).LineHeight(1.6).TextColor(pal.text)
-			}
+			// One selection over the title and the text, so a drag selects across them.
+			ui.Column(c.Key(key + "-body")).FillWidth().Gap(10).Selectable().Children(func() {
+				a.pluginNoteText(c, p, key+"-title", title, noteText{size: 18, weight: 600, at: at, links: true}).LineHeight(1.4).TextColor(pal.strong)
+				if desc != "" && desc != title {
+					a.pluginNoteText(c, p, key+"-desc", desc, noteText{size: 15.5, at: at, links: true}).LineHeight(1.6).TextColor(pal.text)
+				}
+			})
 			if st != nil {
 				if meta := strings.TrimSpace(st.social.TimeText + " " + st.social.Location); meta != "" {
 					rawText(c, meta).FontSize(13.5).TextColor(pal.faint)
@@ -481,7 +484,7 @@ func (a *app) pluginNoteCommentBody(c *ui.Context, p *pluginApp, cm *pluginComme
 	if replyTo != "" {
 		text = tl("回复") + " " + replyTo + "：" + text
 	}
-	a.pluginNoteText(c, p, key+"-text", text, noteText{size: size, at: it.AtUsers, links: true}).LineHeight(1.5).TextColor(pal.strong)
+	a.pluginNoteText(c, p, key+"-text", text, noteText{size: size, at: it.AtUsers, links: true}).LineHeight(1.5).TextColor(pal.strong).Selectable()
 	a.pluginNoteCommentPics(c, p, key, it)
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 		if meta := strings.TrimSpace(it.TimeText + " " + it.Location); meta != "" {
