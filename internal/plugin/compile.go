@@ -46,6 +46,8 @@ type pluginHooks struct {
 	comments          resolvedHook
 	postComment       resolvedHook
 	interact          resolvedHook
+	collectionBoards  resolvedHook
+	collectToBoard    resolvedHook
 	emojis            resolvedHook
 	userProfile       resolvedHook
 	translate         resolvedHook
@@ -137,6 +139,8 @@ func resolveAllHooks(mod *moejs.Module) pluginHooks {
 		comments:          resolveOneHook(mod, "comments"),
 		postComment:       resolveOneHook(mod, "postComment"),
 		interact:          resolveOneHook(mod, "interact"),
+		collectionBoards:  resolveOneHook(mod, "collectionBoards"),
+		collectToBoard:    resolveOneHook(mod, "collectToBoard"),
 		emojis:            resolveOneHook(mod, "emojis"),
 		userProfile:       resolveOneHook(mod, "userProfile"),
 		translate:         resolveOneHook(mod, "translate"),

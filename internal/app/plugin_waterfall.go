@@ -59,6 +59,12 @@ type pluginWaterfall struct {
 	seq             *pluginCardList
 	emojis          map[string]string
 	emojisAsked     bool
+	boards          []plugin.CollectionBoard
+	boardsAuth      int8
+	boardsBusy      bool
+	boardsLoaded    bool
+	boardsErr       string
+	boardPickWork   string
 	wheelAcc        float32
 	wheelAt         time.Time
 	insMeProf       *pluginUserPage

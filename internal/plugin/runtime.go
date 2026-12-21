@@ -1131,6 +1131,36 @@ func (s *scriptInstance) Interact(ctx context.Context, workID, action string, on
 	}, nil)
 }
 
+// HasCollectionBoards reports whether this plugin script exports both
+// collectionBoards and collectToBoard hooks.
+func (s *scriptInstance) HasCollectionBoards() bool {
+	return s.compiled.hooks.collectionBoards.ok && s.compiled.hooks.collectToBoard.ok
+}
+
+// CollectionBoards implements CollectionBoarder when the plugin exports a
+// collectionBoards hook.
+func (s *scriptInstance) CollectionBoards(ctx context.Context) ([]CollectionBoard, error) {
+	if !s.compiled.hooks.collectionBoards.ok {
+		return nil, ErrUnsupported
+	}
+	var out []CollectionBoard
+	if err := s.callHook(ctx, s.compiled.hooks.collectionBoards, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CollectToBoard implements CollectionBoarder when the plugin exports a
+// collectToBoard hook.
+func (s *scriptInstance) CollectToBoard(ctx context.Context, workID, boardID string) error {
+	if !s.compiled.hooks.collectToBoard.ok {
+		return ErrUnsupported
+	}
+	return s.callHook(ctx, s.compiled.hooks.collectToBoard, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(workID), moejs.String(boardID)}, nil
+	}, nil)
+}
+
 // QRSessionStart implements QRAuthenticator when the plugin exports qrStart.
 func (s *scriptInstance) QRSessionStart(ctx context.Context) (QRSessionStart, error) {
 	if !s.compiled.hooks.qrStart.ok {

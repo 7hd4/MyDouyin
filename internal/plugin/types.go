@@ -631,6 +631,23 @@ type Interactor interface {
 	Interact(ctx context.Context, workID, action string, on bool) error
 }
 
+// CollectionBoard is a user's named collection folder (e.g. a Xiaohongshu
+// 收藏夹) that a work can be saved into when collecting (#1270).
+type CollectionBoard struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Count   int    `json:"count,omitempty"`
+	Private bool   `json:"private,omitempty"`
+}
+
+// CollectionBoarder is optionally implemented by plugin runtimes whose
+// signed-in account has custom collection boards (plugin hooks
+// collectionBoards and collectToBoard).
+type CollectionBoarder interface {
+	CollectionBoards(ctx context.Context) ([]CollectionBoard, error)
+	CollectToBoard(ctx context.Context, workID, boardID string) error
+}
+
 type EpisodeItem struct {
 	ID            string `json:"id"`
 	Number        int    `json:"number"`
