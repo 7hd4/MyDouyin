@@ -1,32 +1,25 @@
 package app
 
-import (
-	"encoding/json"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-)
+import "testing"
 
-// #1206: standard tabs stop at 124 and scroll; compact ones narrow to an
-// icon, the active one staying wide enough for its icon and close button,
-// and scroll only once even icons no longer fit.
+// #1206: top tabs narrow to an icon, as in Chrome, the active one staying
+// wide enough for its icon and close button, and scroll only once even
+// icons no longer fit.
 func TestBrowserTopTabWidths1206(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		availW          float32
 		n               int
-		compact, active bool
+		active          bool
 		wantTab, wantAc float32
 	}{
-		{"few tabs keep the widest", 900, 3, true, true, browserTabMaxW, browserTabMaxW},
-		{"standard stops at 124", 900, 20, false, true, 124, 124},
-		{"compact shares the room", 900, 20, true, true, (900 - browserTabActiveMinW) / 19, browserTabActiveMinW},
-		{"compact without the active tab among them", 900, 20, true, false, 45, 56},
-		{"compact past its least scrolls", 900, 40, true, true, browserTabCompactMinW, browserTabActiveMinW},
+		{"few tabs keep the widest", 900, 3, true, browserTabMaxW, browserTabMaxW},
+		{"many share the room", 900, 20, true, (900 - browserTabActiveMinW) / 19, browserTabActiveMinW},
+		{"without the active tab among them", 900, 20, false, 45, 56},
+		{"past their least they scroll", 900, 40, true, browserTabMinW, browserTabActiveMinW},
 	} {
-		tab, ac := browserTopTabWidths(tc.availW, tc.n, tc.compact, tc.active)
+		tab, ac := browserTopTabWidths(tc.availW, tc.n, tc.active)
 		if tab != tc.wantTab || ac != tc.wantAc {
 			t.Errorf("%s: widths = %v, %v; want %v, %v", tc.name, tab, ac, tc.wantTab, tc.wantAc)
 		}
@@ -57,11 +50,10 @@ func TestBrowserTopTabShows1206(t *testing.T) {
 	}
 }
 
-// browserManyTabs is the window 1100 wide with n new tabs, the last active.
-func browserManyTabs(t *testing.T, n int, standard bool) (*app, []*browserTab) {
+// browserManyTabs is browser mode with n new tabs, the last active.
+func browserManyTabs(t *testing.T, n int) (*app, []*browserTab) {
 	t.Helper()
 	a := newBrowserChromeTestApp()
-	a.browser.standardTabs = standard
 	a.setBrowserMode(true)
 	for len(a.browser.tabs) < n {
 		a.openNewBrowserTab()
@@ -73,15 +65,15 @@ func browserManyTabs(t *testing.T, n int, standard bool) (*app, []*browserTab) {
 	return a, tabs
 }
 
-func TestBrowserTopTabsCompactFitIconsOnly1206(t *testing.T) {
-	a, tabs := browserManyTabs(t, 16, false)
+func TestBrowserTopTabsFitIconsOnly1206(t *testing.T) {
+	a, tabs := browserManyTabs(t, 16)
 	tt := newTester(a)
 	tt.Frame()
 	tt.Frame()
 
 	first := a.browser.dragBounds[tabs[0].id]
 	last := a.browser.dragBounds[tabs[len(tabs)-1].id]
-	if title, _ := browserTopTabShows(first.W, false, false, false); title || first.W < browserTabCompactMinW {
+	if title, _ := browserTopTabShows(first.W, false, false, false); title || first.W < browserTabMinW {
 		t.Fatalf("inactive tab %v wide, want an icon's width", first.W)
 	}
 	if last.W < browserTabActiveMinW {
@@ -89,7 +81,7 @@ func TestBrowserTopTabsCompactFitIconsOnly1206(t *testing.T) {
 	}
 	plus, ok := tt.Find("新建标签页")
 	if !ok || last.X+last.W > plus.X || plus.X+plus.W > 1100 {
-		t.Fatalf("16 compact tabs overflow: last tab %+v, + at %+v", last, plus)
+		t.Fatalf("16 tabs overflow: last tab %+v, + at %+v", last, plus)
 	}
 	cb, ok := tt.Find("关闭标签页")
 	if !ok || cb.X < last.X || cb.X+cb.W > last.X+last.W {
@@ -108,64 +100,33 @@ func TestBrowserTopTabsCompactFitIconsOnly1206(t *testing.T) {
 	}
 }
 
-func TestBrowserTopTabsStandardKeeps124AndScrolls1206(t *testing.T) {
-	a, tabs := browserManyTabs(t, 16, true)
-	tt := newTester(a)
-	tt.Frame()
-	tt.Frame()
-
-	first := a.browser.dragBounds[tabs[0].id]
-	if first.W != browserTabStandardMinW {
-		t.Fatalf("standard tab %v wide, want %v", first.W, browserTabStandardMinW)
-	}
-	if last := a.browser.dragBounds[tabs[len(tabs)-1].id]; last.X+last.W <= 1100 {
-		t.Fatalf("16 standard tabs fit in 1100: last at %+v, want them to scroll", last)
-	}
-	cb, ok := tt.Find("关闭标签页")
-	if !ok || cb.X > first.X+first.W {
-		t.Fatalf("standard inactive tab lost its close button: %+v, tab %+v", cb, first)
-	}
-}
-
-func TestBrowserTabsCompactPersists1206(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "settings.json")
-	a := newBrowserOpenTestApp(t)
-	a.loadSettings(file)
-	t.Cleanup(a.settingsSave.cancel)
-	if a.browser.standardTabs {
-		t.Fatal("compact mode should be on by default")
-	}
-	if err := a.flushSettings(); err != nil {
-		t.Fatal(err)
-	}
-	if raw, _ := os.ReadFile(file); strings.Contains(string(raw), "browserTabsCompact") {
-		t.Fatalf("default compact mode written out: %s", raw)
-	}
-
-	setter := newBrowserChromeTestApp()
-	setter.openSettings(settingsLook)
-	tt := newTester(setter)
-	tt.Frame()
-	clickScrolled(t, tt, "顶部标签栏压缩模式开关")
-	tt.Frame()
-	if !setter.browser.standardTabs {
-		t.Fatal("the switch did not turn compact mode off")
-	}
-
-	a.browser.standardTabs = true
-	a.saveSettings()
-	if err := a.flushSettings(); err != nil {
-		t.Fatal(err)
-	}
-	var saved settings
-	raw, _ := os.ReadFile(file)
-	if err := json.Unmarshal(raw, &saved); err != nil || saved.BrowserTabsCompact == nil || *saved.BrowserTabsCompact {
-		t.Fatalf("browserTabsCompact not saved off: %s", raw)
-	}
-	next := newBrowserOpenTestApp(t)
-	next.loadSettings(file)
-	t.Cleanup(next.settingsSave.cancel)
-	if !next.browser.standardTabs {
-		t.Fatal("standard tabs did not survive a restart")
+// However many tabs are open, even in the narrowest window, an empty strip
+// of browserTopDragGapW stays between the tabs, scrolled to their end, and
+// the bar's buttons, where the window is dragged.
+func TestBrowserTopBarKeepsDragGap1206(t *testing.T) {
+	for _, tc := range []struct {
+		winW, n    int
+		wantScroll bool
+	}{
+		{960, 4, false},
+		{960, 12, false},
+		{960, 16, true},
+		{960, 40, true},
+		{1280, 40, true},
+	} {
+		a, _ := browserManyTabs(t, tc.n)
+		tt := newTesterSized(a, tc.winW, 620)
+		tt.Frame()
+		tt.Frame()
+		if scrolls := a.browser.topScroll.MaxX > 0; scrolls != tc.wantScroll {
+			t.Fatalf("%d tabs in %d: scrolls %v (MaxX %v), want %v", tc.n, tc.winW, scrolls, a.browser.topScroll.MaxX, tc.wantScroll)
+		}
+		a.browser.topScroll.X = a.browser.topScroll.MaxX
+		tt.Frame()
+		plus, _ := tt.Find("新建标签页")
+		side, _ := tt.Find("切换左侧竖向标签栏")
+		if gap := side.X - (plus.X + plus.W); gap < browserTopDragGapW {
+			t.Fatalf("%d tabs in %d: %v between + and the buttons, want at least %v", tc.n, tc.winW, gap, browserTopDragGapW)
+		}
 	}
 }

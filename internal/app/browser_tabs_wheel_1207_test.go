@@ -11,13 +11,13 @@ import (
 // down to the right and up back; a touchpad's sideways swipe and Shift +
 // wheel still do, and Ctrl + wheel still zooms the window.
 func TestBrowserTopStripWheelScrollsSideways1207(t *testing.T) {
-	a, tabs := browserManyTabs(t, 16, true)
+	a, tabs := browserManyTabs(t, 40)
 	tt := newTester(a)
 	tt.Frame()
 	tt.Frame()
 	st := &a.browser.topScroll
 	if st.MaxX <= 0 {
-		t.Fatalf("16 standard tabs do not overflow: MaxX %v", st.MaxX)
+		t.Fatalf("40 tabs do not overflow: MaxX %v", st.MaxX)
 	}
 	first := a.browser.dragBounds[tabs[0].id]
 	x, y := first.X+first.W/2, first.Y+first.H/2
@@ -70,7 +70,7 @@ func TestBrowserTopStripWheelScrollsSideways1207(t *testing.T) {
 }
 
 func TestBrowserTopStripWheelWithoutOverflow1207(t *testing.T) {
-	a, tabs := browserManyTabs(t, 3, true)
+	a, tabs := browserManyTabs(t, 3)
 	tt := newTester(a)
 	tt.Frame()
 	tt.Frame()

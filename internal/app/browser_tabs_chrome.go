@@ -1044,39 +1044,39 @@ func drawChromeActiveTab(p *ui.Painter, r ui.Rect, fill ui.Color) {
 	p.FillPath(&path, fill)
 }
 
-// Top tab widths (#1206). Standard tabs keep a readable title down to
-// browserTabStandardMinW and scroll past it. Compact tabs, the default, go
-// on narrowing to an icon, as Chrome's do, and scroll only past
-// browserTabCompactMinW; the active one stays wide enough for its close
-// button beside its icon.
+// Top tab widths (#1206). As in Chrome, tabs narrow as more open, down to
+// their icon at browserTabMinW, and scroll only past that; the active one
+// stays wide enough for its close button beside its icon. From
+// browserTabFullW up every tab shows its title and close button.
 const (
-	browserTabMaxW         float32 = 216
-	browserTabStandardMinW float32 = 124
-	browserTabCompactMinW  float32 = 40
-	browserTabActiveMinW   float32 = 56
+	browserTabMaxW       float32 = 216
+	browserTabFullW      float32 = 124
+	browserTabMinW       float32 = 40
+	browserTabActiveMinW float32 = 56
 )
+
+// browserTopDragGapW is the empty strip kept between the tabs and the
+// bar's buttons, where the window is dragged however many tabs are open:
+// the tabs' own strip is no handle once it scrolls.
+const browserTopDragGapW float32 = 48
 
 // browserTopTabWidths shares availW among n unpinned tabs, the active one
 // among them if hasActive.
-func browserTopTabWidths(availW float32, n int, compact, hasActive bool) (tabW, activeW float32) {
+func browserTopTabWidths(availW float32, n int, hasActive bool) (tabW, activeW float32) {
 	if n <= 0 {
 		return 204, 204
-	}
-	if !compact {
-		w := max(browserTabStandardMinW, min(browserTabMaxW, availW/float32(n)))
-		return w, w
 	}
 	w := availW / float32(n)
 	if w < browserTabActiveMinW && hasActive && n > 1 {
 		w = (availW - browserTabActiveMinW) / float32(n-1)
 	}
-	w = max(browserTabCompactMinW, min(browserTabMaxW, w))
+	w = max(browserTabMinW, min(browserTabMaxW, w))
 	return w, max(w, browserTabActiveMinW)
 }
 
 // browserTopTabShows is what an unpinned top tab w wide shows besides its
 // icon and, with audio, its mute button: its close button on the active
-// tab and on any of standard width, and its title where that leaves room
+// tab and on any browserTabFullW wide, and its title where that leaves room
 // for a few characters rather than an ellipsis. A narrower tab with a title
 // shows its close button while hovered if the title keeps that room; an
 // icon alone never grows one under the pointer, which would take the click
@@ -1087,11 +1087,11 @@ func browserTopTabShows(w float32, active, hovered, audio bool) (title, closeBtn
 	if audio {
 		room -= button
 	}
-	closeBtn = active || w >= browserTabStandardMinW
+	closeBtn = active || w >= browserTabFullW
 	if closeBtn {
 		room -= button
 	}
-	title = w >= browserTabStandardMinW || room >= text
+	title = w >= browserTabFullW || room >= text
 	return title, closeBtn || hovered && room-button >= text
 }
 
@@ -1198,8 +1198,9 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 	if len(pinnedTabs) > 0 && len(unpinnedTabs) > 0 {
 		pinnedW += 10
 	}
-	availW := winW - leftPad - rightPad - leadingDropW - pinnedW - plusBtnW - trailingW - 2*flarePad - 12 - float32(groupCount)*76
-	tabW, activeW := browserTopTabWidths(availW, visibleUnpinned, !a.browser.standardTabs, activeUnpinned)
+	availW := winW - leftPad - rightPad - leadingDropW - pinnedW - plusBtnW - trailingW - 2*flarePad - 12 -
+		browserTopDragGapW - 4 - float32(groupCount)*76
+	tabW, activeW := browserTopTabWidths(availW, visibleUnpinned, activeUnpinned)
 
 	prevHover := a.browser.hoveredTabID
 	var nextHover uint64
@@ -1509,6 +1510,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 				a.openNewBrowserTab()
 			}
 		})
+		ui.Box(c.Key("browser-top-drag")).Width(browserTopDragGapW).FillHeight().Shrink(0)
 
 		// 4. Quiet right-edge layout & mode controls
 		ui.Row(c.Key("browser-top-actions")).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {

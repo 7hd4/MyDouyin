@@ -266,7 +266,6 @@ type settings struct {
 	BrowserMode            bool                `json:"browserMode,omitempty"`
 	BrowserTabLayout       string              `json:"browserTabLayout,omitempty"`
 	BrowserTabOpenPosition string              `json:"browserTabOpenPosition,omitempty"`
-	BrowserTabsCompact     *bool               `json:"browserTabsCompact,omitempty"`    // nil is on (#1206)
 	BrowserWheelSwitchKey  string              `json:"browserWheelSwitchKey,omitempty"` // ctrl, alt or shift; empty is off (#1208)
 	BrowserWheelReverse    bool                `json:"browserWheelSwitchReverse,omitempty"`
 	BrowserSideCollapsed   bool                `json:"browserSideCollapsed,omitempty"`
@@ -507,7 +506,6 @@ func (s settings) equal(other settings) bool {
 		s.BrowserMode == other.BrowserMode &&
 		normalizeBrowserTabLayout(s.BrowserTabLayout) == normalizeBrowserTabLayout(other.BrowserTabLayout) &&
 		normalizeBrowserTabOpenPosition(s.BrowserTabOpenPosition) == normalizeBrowserTabOpenPosition(other.BrowserTabOpenPosition) &&
-		eqBoolPtr(s.BrowserTabsCompact, other.BrowserTabsCompact, true) &&
 		normalizeBrowserWheelKey(s.BrowserWheelSwitchKey) == normalizeBrowserWheelKey(other.BrowserWheelSwitchKey) &&
 		s.BrowserWheelReverse == other.BrowserWheelReverse &&
 		s.BrowserSideCollapsed == other.BrowserSideCollapsed &&
@@ -785,7 +783,6 @@ func (a *app) loadSettings(file string) {
 	a.pluginAutoUpdate = s.PluginAutoUpdate
 	a.browser.layout = normalizeBrowserTabLayout(s.BrowserTabLayout)
 	a.browser.openPosition = normalizeBrowserTabOpenPosition(s.BrowserTabOpenPosition)
-	a.browser.standardTabs = s.BrowserTabsCompact != nil && !*s.BrowserTabsCompact
 	a.browser.wheelKey = normalizeBrowserWheelKey(s.BrowserWheelSwitchKey)
 	a.browser.wheelReverse = s.BrowserWheelReverse
 	a.browser.sideCollapsed = s.BrowserSideCollapsed
@@ -1343,7 +1340,6 @@ func (a *app) current() settings {
 		BrowserMode:            a.browser.on,
 		BrowserTabLayout:       onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
 		BrowserTabOpenPosition: onOff(a.browserTabOpenPosition() == browserTabsAfterActive, "", string(a.browserTabOpenPosition())),
-		BrowserTabsCompact:     onOff(a.browser.standardTabs, new(false), (*bool)(nil)),
 		BrowserWheelSwitchKey:  string(a.browser.wheelKey),
 		BrowserWheelReverse:    a.browser.wheelReverse,
 		BrowserSideCollapsed:   a.browser.sideCollapsed,
@@ -3371,14 +3367,6 @@ func (a *app) settingsLookBody(s *settingsUI) {
 			s.seg("browserTabLayout", "标签栏布局选择", cur, []string{"顶部水平标签栏", "左侧竖向标签栏"}, func(v string) {
 				a.setBrowserTabLayout(onOff(v == "左侧竖向标签栏", browserTabsSide, browserTabsTop))
 			})
-		})
-		s.row("顶部标签栏压缩模式", "标签较多时继续收窄到只显示图标，一屏放下全部标签；关闭后标签最窄 124px，放不下时横向滚动", func() {
-			compact := !a.browser.standardTabs
-			if ui.Switch(c.Key("browserTabsCompact"), &compact).Label(tl("顶部标签栏压缩模式开关")).Changed() {
-				a.browser.standardTabs = !compact
-				a.saveSettings()
-				a.redraw()
-			}
 		})
 		s.row("新标签页打开位置", "选择中键、Ctrl + 左键、Ctrl + T 与快速打开模式快捷键创建新标签页的位置", func() {
 			cur := onOff(a.browserTabOpenPosition() == browserTabsEnd, "标签栏末尾", "当前标签右侧")

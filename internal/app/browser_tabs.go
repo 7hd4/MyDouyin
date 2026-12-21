@@ -205,7 +205,6 @@ type browserWorkspace struct {
 	layout          browserTabLayout
 	openPosition    browserTabOpenPosition
 	sideCollapsed   bool
-	standardTabs    bool            // top tabs stop at browserTabStandardMinW, compact mode off (#1206)
 	wheelKey        browserWheelKey // held, has the wheel switch tabs (#1208)
 	wheelReverse    bool
 	wheelAcc        float32 // a touchpad's moves toward a tab switch
