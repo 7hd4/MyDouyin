@@ -209,8 +209,13 @@ type browserWorkspace struct {
 	sleepMinutes    int
 	dyDirectPreview bool // right-click preview for supported Douyin cards in Browser Mode
 
-	topPeek    bool
-	topPeekAt  time.Time
+	topPeek   bool
+	topPeekAt time.Time
+
+	// The top tab strip's scroll, and where the wheel's notches take it (#1207).
+	topScroll   ui.ScrollState
+	topScrollTo float32
+
 	sidePeek   bool
 	sidePeekAt time.Time
 

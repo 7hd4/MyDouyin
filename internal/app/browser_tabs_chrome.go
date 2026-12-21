@@ -1127,6 +1127,28 @@ func (a *app) browserTabMuteBadge(c *ui.Context, key string, t *browserTab, cs c
 	}
 }
 
+// browserTopStripWheel scrolls the top tab strip sideways when the plain
+// wheel turns over it while its tabs overflow (#1207), down to the right,
+// so a mouse with only a vertical wheel needs no Shift. Sideways
+// touchpad swipes, Shift and the other modifiers keep what they did.
+func (a *app) browserTopStripWheel(ev ui.InputEvent) bool {
+	st := &a.browser.topScroll
+	if ev.Kind != ui.InputScroll || ev.Mods != 0 || ev.DY == 0 || math.Abs(float64(ev.DX)) >= math.Abs(float64(ev.DY)) || st.MaxX <= 0 {
+		return false
+	}
+	if ev.Precise {
+		st.X = max(0, min(st.MaxX, st.X+ev.DY))
+		return true
+	}
+	from := st.X
+	if st.Scrolling() {
+		from = a.browser.topScrollTo // the notches before it are on their way
+	}
+	a.browser.topScrollTo = max(0, min(st.MaxX, from+ev.DY))
+	st.ScrollTo(a.browser.topScrollTo, 0, ui.Smooth)
+	return true
+}
+
 func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 	rightPad := windowTitleBarRight(c) + 10
 	leftPad := brandBarLeft()
@@ -1299,6 +1321,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 
 		// 3. Unpinned Chrome Tab Strip + Tab Group Pills + immediate '+' New Tab button
 		ui.ScrollHorizontal(c.Key("browser-top-scroll")).Grow(1).Shrink(1).MinWidth(0).Height(tabRowH).AlignSelf(ui.End).
+			TrackScroll(&a.browser.topScroll).HandleInput(a.browserTopStripWheel).
 			Padding(0, flarePad, 0, flarePad).Gap(0).AlignItems(ui.Center).Children(func() {
 			seenGroups := map[uint64]bool{}
 			var prevVisibleTab *browserTab
