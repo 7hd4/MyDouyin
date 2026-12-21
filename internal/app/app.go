@@ -444,9 +444,10 @@ type app struct {
 	searchSingle bool        // Douyin search layout for this session
 	searchInline *slot       // the one result playing inside the list
 
-	gridPreview gridPreview    // whether 精选's covers preview at rest, on hover or never (#913)
-	dyPreview   dyCoverPreview // the cover a right click opens large (#917)
-	feedRatio   string         // 推荐网格卡片比例, a value of feedCardRatios (#964)
+	gridPreview  gridPreview    // whether 精选's covers preview at rest, on hover or never (#913)
+	dyPreview    dyCoverPreview // the cover a right click opens large (#917)
+	feedGridPref bool           // 推荐页视图: whether 推荐 shows videos as covers (#907, #1256)
+	feedRatio    string         // 推荐网格卡片比例, a value of feedCardRatios (#964)
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
@@ -673,11 +674,11 @@ type app struct {
 	zoomBadgeNew                              bool
 	zoomBadgeAt                               time.Time
 
-	uiFont       string          // 界面字体, "" for default, preset value, or custom family list (#498)
-	uiFontDraft  string          // draft text in 设置 → 外观与窗口's 自定义字体 input
-	uiFontCustom bool            // whether the 自定义字体 input row is open in Settings
-	uiFontBox    ui.Handle       // focus handle for 自定义字体 input
-	uiFontListFn func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
+	uiFont        string          // 界面字体, "" for default, preset value, or custom family list (#498)
+	uiFontDraft   string          // draft text in 设置 → 外观与窗口's 自定义字体 input
+	uiFontCustom  bool            // whether the 自定义字体 input row is open in Settings
+	uiFontBox     ui.Handle       // focus handle for 自定义字体 input
+	uiFontListFn  func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
 	tray          trayHandle
 	trayVisTimer  *time.Timer
 	newTray       func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
