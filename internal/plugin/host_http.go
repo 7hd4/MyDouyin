@@ -1,10 +1,13 @@
 package plugin
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
@@ -449,30 +452,45 @@ func (b *brotliReadCloser) Close() error {
 	return b.body.Close()
 }
 
-type pluginNetHost struct {
-	webLogin    bool
-	manifest    Manifest
-	sessions    *sessionStore
-	tr          *http.Transport
-	h1          *http.Transport // offers only http/1.1 in ALPN
-	h1Hosts     sync.Map        // host -> struct{}: spoke HTTP/2 without announcing it
-	client      *http.Client
-	mediaClient *http.Client
+const (
+	defaultDeadProxyTTL    = 10 * time.Second
+	maxReplayableBodyBytes = 2 << 20
+)
 
-	mu       sync.RWMutex
-	web      *webBinding
-	cfg      RuntimeConfig
-	baseURL  string
-	baseHost string
-	proxyURL *url.URL
-	allowFn  func(*http.Request) error
+type bypassProxyKey struct{}
+
+func withBypassProxy(req *http.Request) *http.Request {
+	return req.WithContext(context.WithValue(req.Context(), bypassProxyKey{}, struct{}{}))
+}
+
+type pluginNetHost struct {
+	webLogin     bool
+	manifest     Manifest
+	sessions     *sessionStore
+	tr           *http.Transport
+	h1           *http.Transport // offers only http/1.1 in ALPN
+	h1Hosts      sync.Map        // host -> struct{}: spoke HTTP/2 without announcing it
+	client       *http.Client
+	mediaClient  *http.Client
+	deadProxyTTL time.Duration
+
+	mu             sync.RWMutex
+	web            *webBinding
+	cfg            RuntimeConfig
+	baseURL        string
+	baseHost       string
+	proxyURL       *url.URL
+	allowFn        func(*http.Request) error
+	deadProxy      string
+	deadProxyUntil time.Time
 }
 
 func newPluginNetHost(m Manifest, cfg RuntimeConfig, onAuthState func(bool)) (*pluginNetHost, error) {
 	h := &pluginNetHost{
-		webLogin: m.HasCapability(CapWebLogin),
-		manifest: m,
-		sessions: newSessionStore(m, cfg.ProfileDir, onAuthState),
+		webLogin:     m.HasCapability(CapWebLogin),
+		manifest:     m,
+		sessions:     newSessionStore(m, cfg.ProfileDir, onAuthState),
+		deadProxyTTL: defaultDeadProxyTTL,
 	}
 	if err := h.applyConfig(cfg); err != nil {
 		return nil, err
@@ -487,7 +505,7 @@ func newPluginNetHost(m Manifest, cfg RuntimeConfig, onAuthState func(bool)) (*p
 		Timeout:   2 * time.Minute,
 	}
 	h.mediaClient = &http.Client{
-		Transport: h.tr,
+		Transport: pluginMediaRoundTripper{host: h},
 	}
 	return h, nil
 }
@@ -538,33 +556,129 @@ func (h *pluginNetHost) applyConfig(cfg RuntimeConfig) error {
 	h.baseHost = baseHost
 	h.proxyURL = parsedProxy
 	h.allowFn = allowFn
+	h.deadProxy = ""
+	h.deadProxyUntil = time.Time{}
 	h.mu.Unlock()
 
+	h.closeIdleConnections()
+	return nil
+}
+
+func (h *pluginNetHost) closeIdleConnections() {
 	if h.tr != nil {
 		h.tr.CloseIdleConnections()
+	}
+	if h.h1 != nil {
 		h.h1.CloseIdleConnections()
 	}
-	return nil
 }
 
 func (h *pluginNetHost) close() {
 	h.mu.Lock()
 	h.detachWebLocked()
 	h.mu.Unlock()
-	if h.tr != nil {
-		h.tr.CloseIdleConnections()
-		h.h1.CloseIdleConnections()
-	}
+	h.closeIdleConnections()
 }
 
-// roundTrip sends req over HTTP/1.1 only to a host whose TLS endpoint
+func (h *pluginNetHost) allowsDirectFallback() bool {
+	policy := strings.ToLower(strings.TrimSpace(h.manifest.Network.ProxyPolicy))
+	return policy == "system" || policy == ""
+}
+
+func (h *pluginNetHost) isProxyDead(proxyKey string) bool {
+	if proxyKey == "" {
+		return false
+	}
+	h.mu.RLock()
+	dead := h.deadProxy == proxyKey && time.Now().Before(h.deadProxyUntil)
+	h.mu.RUnlock()
+	return dead
+}
+
+func (h *pluginNetHost) markProxyDead(proxyKey string) {
+	if proxyKey == "" {
+		return
+	}
+	ttl := h.deadProxyTTL
+	if ttl <= 0 {
+		ttl = defaultDeadProxyTTL
+	}
+	h.mu.Lock()
+	h.deadProxy = proxyKey
+	h.deadProxyUntil = time.Now().Add(ttl)
+	h.mu.Unlock()
+	h.closeIdleConnections()
+}
+
+func (h *pluginNetHost) clearDeadProxy(proxyKey string) {
+	h.mu.Lock()
+	if h.deadProxy == proxyKey {
+		h.deadProxy = ""
+		h.deadProxyUntil = time.Time{}
+	}
+	h.mu.Unlock()
+}
+
+// roundTrip sends req through the configured/system proxy when applicable.
+// For "system" policy plugins (e.g. 懂片帝), if the proxy becomes unreachable
+// after startup (proxy software quit, stale macOS/Windows system proxy cache,
+// or saved overseas ProxyURL while proxy is off), it falls back cleanly to a
+// direct connection without requiring an app restart (#1305).
+func (h *pluginNetHost) roundTrip(req *http.Request) (*http.Response, error) {
+	if !h.allowsDirectFallback() {
+		return h.roundTripOnce(req)
+	}
+	px, err := h.proxyFor(req)
+	if err != nil || px == nil {
+		return h.roundTripOnce(req)
+	}
+	pxKey := px.String()
+	if h.isProxyDead(pxKey) {
+		return h.roundTripOnce(withBypassProxy(req))
+	}
+	replayable, err := ensureReplayableBody(req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := h.roundTripOnce(replayable)
+	if err == nil {
+		h.clearDeadProxy(pxKey)
+		return resp, nil
+	}
+	if req.Context().Err() != nil {
+		return nil, err
+	}
+	proxyDown := isProxyConnectError(err, px)
+	if proxyDown {
+		h.markProxyDead(pxKey)
+	} else {
+		if req.Method != http.MethodGet && req.Method != http.MethodHead {
+			return nil, err
+		}
+		h.closeIdleConnections()
+	}
+	retryReq, rerr := cloneRequestForRetry(replayable)
+	if rerr != nil {
+		return nil, err
+	}
+	dresp, derr := h.roundTripOnce(withBypassProxy(retryReq))
+	if derr != nil {
+		if proxyDown {
+			return nil, derr
+		}
+		return nil, err
+	}
+	return dresp, nil
+}
+
+// roundTripOnce sends req over HTTP/1.1 only to a host whose TLS endpoint
 // switched to HTTP/2 when offered h2 in ALPN but never said so (#1109): Go
 // then reads the server's SETTINGS frame as a status line ("malformed HTTP
 // response \x00\x00…"), or the server's reset wipes it first and the read
 // ends in EOF. A failure on a connection with no ALPN answer is the only sign
 // left in the second case; such a connection was HTTP/1.1 already, so
 // dropping h2 from the offer costs nothing.
-func (h *pluginNetHost) roundTrip(req *http.Request) (*http.Response, error) {
+func (h *pluginNetHost) roundTripOnce(req *http.Request) (*http.Response, error) {
 	if _, ok := h.h1Hosts.Load(req.URL.Host); ok {
 		return h.h1.RoundTrip(req)
 	}
@@ -586,18 +700,98 @@ func (h *pluginNetHost) roundTrip(req *http.Request) (*http.Response, error) {
 		!strings.Contains(err.Error(), `malformed HTTP response "\x00\x00`) {
 		return nil, err
 	}
-	if req.Body != nil && req.Body != http.NoBody {
-		if req.GetBody == nil {
-			return nil, err
-		}
-		body, berr := req.GetBody()
-		if berr != nil {
-			return nil, err
-		}
-		req = req.Clone(req.Context())
-		req.Body = body
+	retryReq, rerr := cloneRequestForRetry(req)
+	if rerr != nil {
+		return nil, err
 	}
-	return h.h1.RoundTrip(req)
+	return h.h1.RoundTrip(retryReq)
+}
+
+func ensureReplayableBody(req *http.Request) (*http.Request, error) {
+	if req.Body == nil || req.Body == http.NoBody || req.GetBody != nil {
+		return req, nil
+	}
+	if req.ContentLength < 0 || req.ContentLength > maxReplayableBodyBytes {
+		return req, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(req.Body, maxReplayableBodyBytes+1))
+	if err != nil {
+		_ = req.Body.Close()
+		return nil, err
+	}
+	cloned := req.Clone(req.Context())
+	if len(raw) > maxReplayableBodyBytes {
+		cloned.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(raw), req.Body), req.Body}
+		return cloned, nil
+	}
+	_ = req.Body.Close()
+	cloned.Body = io.NopCloser(bytes.NewReader(raw))
+	cloned.ContentLength = int64(len(raw))
+	cloned.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
+	return cloned, nil
+}
+
+func cloneRequestForRetry(req *http.Request) (*http.Request, error) {
+	cloned := req.Clone(req.Context())
+	if req.Body == nil || req.Body == http.NoBody {
+		return cloned, nil
+	}
+	if req.GetBody == nil {
+		return nil, errors.New("plugin: request body is not replayable")
+	}
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	cloned.Body = body
+	return cloned, nil
+}
+
+func isProxyConnectError(err error, px *url.URL) bool {
+	if err == nil || px == nil {
+		return false
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		if opErr.Op == "proxyconnect" {
+			return true
+		}
+		if opErr.Op == "dial" && opErr.Addr != nil && proxyAddrMatches(opErr.Addr.String(), px) {
+			return true
+		}
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "proxyconnect") ||
+		strings.Contains(msg, "socks connect") ||
+		(px.Host != "" && strings.Contains(msg, "dial tcp "+px.Host))
+}
+
+func proxyAddrMatches(addr string, px *url.URL) bool {
+	if px == nil || px.Host == "" {
+		return false
+	}
+	if strings.EqualFold(addr, px.Host) {
+		return true
+	}
+	ah, ap, err1 := net.SplitHostPort(addr)
+	ph, pp, err2 := net.SplitHostPort(px.Host)
+	if err1 != nil || err2 != nil || ap != pp {
+		return false
+	}
+	return strings.EqualFold(ah, ph) || (isLoopbackHost(ah) && isLoopbackHost(ph))
+}
+
+type pluginMediaRoundTripper struct {
+	host *pluginNetHost
+}
+
+func (rt pluginMediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return rt.host.roundTrip(req)
 }
 
 func (h *pluginNetHost) snapshotConfig() (baseURL, proxyURL, baseHost string, direct bool) {
@@ -618,6 +812,9 @@ func (h *pluginNetHost) allowRequest(req *http.Request) error {
 
 func (h *pluginNetHost) proxyFor(req *http.Request) (*url.URL, error) {
 	if req == nil || req.URL == nil {
+		return nil, nil
+	}
+	if _, bypass := req.Context().Value(bypassProxyKey{}).(struct{}); bypass {
 		return nil, nil
 	}
 	h.mu.RLock()
