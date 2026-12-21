@@ -380,6 +380,7 @@ func (a *app) playFromOrbit(src *page, idx int) {
 		return
 	}
 	a.open(&page{title: src.title, list: slices.Clone(src.list), idx: idx, from: src, fromGen: src.gen})
+	a.pickLiveRoom(src.list[idx])
 }
 
 const (
