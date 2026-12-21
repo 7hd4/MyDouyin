@@ -146,7 +146,7 @@ func SeedMarketItems() []MarketItem {
 	}
 	var insPNG []byte
 	var insCaps []string
-	insVer := "0.1.0"
+	insVer := "0.1.4"
 	if sub, err := fs.Sub(builtinFS, "builtin/ins"); err == nil {
 		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
 			insPNG = m.PNGBytes
@@ -290,13 +290,13 @@ func SeedMarketItems() []MarketItem {
 			LabelEn:       "Instagram",
 			Version:       insVer,
 			Author:        "MyDouyin Official",
-			Description:   "Instagram 图文、多图轮播与 Reels 短视频：推荐与分类发现流、博主主页、关键词与话题搜索、无损原图浏览、多码率视频播放、评论互动与 Cookie 登录",
-			DescriptionEn: "Instagram photos, carousels, and Reels: discovery channels, creator profiles, search, full-resolution gallery viewer, multi-bitrate video playback, comments, interactions, and cookie sign-in",
+			Description:   "Instagram 图文、多图轮播与 Reels 短视频：推荐与分类瀑布流、博主主页、关键词与话题搜索、无损原图浏览、多码率视频播放、评论互动与网页/Cookie 登录",
+			DescriptionEn: "Instagram photos, carousels, and Reels: masonry waterfall feeds, discovery channels, creator profiles, search, full-resolution gallery viewer, multi-bitrate video playback, comments, interactions, and Web/Cookie sign-in",
 			Group:         GroupVideoCommunity,
 			AccentColor:   "#E1306C",
 			Capabilities:  insCaps,
-			Tags:          []string{"官方精选", "Instagram", "图文轮播", "Reels", "博主主页"},
-			TagsEn:        []string{"Official", "Instagram", "Carousels", "Reels", "Profiles"},
+			Tags:          []string{"官方精选", "Instagram", "图文轮播", "Reels", "博主主页", "瀑布流"},
+			TagsEn:        []string{"Official", "Instagram", "Carousels", "Reels", "Profiles", "Waterfall"},
 			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/ins-" + insVer + ".mdp",
 			Official:      true,
 			IconPNG:       insPNG,
