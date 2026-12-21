@@ -1214,3 +1214,42 @@ func (s *scriptInstance) QRSessionPoll(ctx context.Context, sessionID string) (Q
 	}
 	return out, nil
 }
+
+// SettingsSchema implements Configurable when the plugin exports settingsSchema.
+func (s *scriptInstance) SettingsSchema(ctx context.Context) (SettingsSchema, error) {
+	if !s.compiled.hooks.settingsSchema.ok {
+		return SettingsSchema{}, ErrUnsupported
+	}
+	var out SettingsSchema
+	if err := s.callHook(ctx, s.compiled.hooks.settingsSchema, nil, &out); err != nil {
+		return SettingsSchema{}, err
+	}
+	return cloneSettingsSchema(out), nil
+}
+
+// CallAction implements Configurable when the plugin exports callAction.
+func (s *scriptInstance) CallAction(ctx context.Context, actionID string, payload map[string]string) (ActionResult, error) {
+	if !s.compiled.hooks.callAction.ok {
+		return ActionResult{}, ErrUnsupported
+	}
+	var out ActionResult
+	err := s.callHook(ctx, s.compiled.hooks.callAction, func(rt *moejs.Runtime) ([]moejs.Value, error) {
+		p := payload
+		if p == nil {
+			p = map[string]string{}
+		}
+		arg, err := rt.FromGo(p)
+		if err != nil {
+			return nil, err
+		}
+		return []moejs.Value{moejs.String(actionID), arg}, nil
+	}, &out)
+	if err != nil {
+		return ActionResult{}, err
+	}
+	if out.Reload {
+		empty := ""
+		s.cached("", &empty)
+	}
+	return cloneActionResult(out), nil
+}

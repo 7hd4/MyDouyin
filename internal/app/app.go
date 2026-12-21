@@ -922,6 +922,9 @@ type app struct {
 	pluginReg           *plugin.Registry
 	plugins             map[string]*pluginApp
 	pluginLogos         map[string]cachedPluginLogo
+	pluginDevDirs       []string
+	pluginDevCancel     context.CancelFunc
+	pluginDevInterval   time.Duration
 	pluginMarketURLs    []string
 	pluginAutoUpdate    bool
 	pluginInputPrefs    map[string]pluginInputPrefs
@@ -6908,6 +6911,11 @@ func Run() error {
 	a.ttWeb.a = a
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
+	if cliDevDirs, _, derr := extractPluginDevArgs(filterSystemArgs(os.Args[1:])); derr == nil {
+		a.pluginDevDirs = collectPluginDevDirs(cliDevDirs)
+	} else {
+		a.pluginDevDirs = envPluginDevDirs()
+	}
 	a.loadSettings(settingsFile())
 	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {

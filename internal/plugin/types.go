@@ -57,6 +57,9 @@ const (
 	// CapComicSources declares the plugin hosts user-managed third-party comic
 	// source subscriptions such as Venera JS sources.
 	CapComicSources = "comic_sources"
+	// CapSettings declares the plugin exposes a declarative settings schema
+	// and action handler (settingsSchema / callAction hooks).
+	CapSettings = "settings"
 )
 
 // RuntimeConfig configures network and persistence paths for one plugin instance.
@@ -1012,4 +1015,5 @@ type RegistryOptions struct {
 	ProfileDir     string
 	ProxyURL       string
 	DisableBuiltin bool
+	DevDirs        []string
 }
