@@ -71,10 +71,12 @@ func cloneChannelSpecs(in []ChannelSpec) []ChannelSpec {
 	out := make([]ChannelSpec, len(in))
 	for i, ch := range in {
 		out[i] = ChannelSpec{
-			ID:      strings.Clone(ch.ID),
-			Title:   strings.Clone(ch.Title),
-			Kind:    strings.Clone(ch.Kind),
-			Filters: cloneFilterGroups(ch.Filters),
+			ID:         strings.Clone(ch.ID),
+			Title:      strings.Clone(ch.Title),
+			Kind:       strings.Clone(ch.Kind),
+			Icon:       strings.Clone(ch.Icon),
+			ActiveIcon: strings.Clone(ch.ActiveIcon),
+			Filters:    cloneFilterGroups(ch.Filters),
 		}
 	}
 	return out

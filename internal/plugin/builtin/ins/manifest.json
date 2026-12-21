@@ -28,6 +28,20 @@
     ],
     "imageReferer": "https://www.instagram.com/"
   },
+  "auth": {
+    "webSign": true,
+    "volatileCookies": [
+      "wd",
+      "dpr",
+      "rur"
+    ],
+    "popupHosts": [
+      "facebook.com",
+      "google.com",
+      "googleusercontent.com",
+      "apple.com"
+    ]
+  },
   "capabilities": [
     "home",
     "catalog",
@@ -44,6 +58,7 @@
       "id": "home",
       "title": "首页",
       "kind": "grid",
+      "icon": "icons/home.svg",
       "filters": [
         {
           "key": "feed",
@@ -109,7 +124,8 @@
     {
       "id": "video",
       "title": "Reels",
-      "kind": "short_feed"
+      "kind": "short_feed",
+      "icon": "icons/reels.svg"
     }
   ],
   "catalogFilters": [

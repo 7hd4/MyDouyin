@@ -29,6 +29,16 @@
       "*.vzuu.com"
     ]
   },
+  "auth": {
+    "preferWebQR": true,
+    "warmupUrl": "https://www.zhihu.com/explore",
+    "clearCookies": [
+      "z_c0",
+      "q_c1",
+      "unlock_ticket",
+      "gt_captcha_session"
+    ]
+  },
   "capabilities": [
     "home",
     "catalog",

@@ -208,6 +208,27 @@ func readManifestFromFS(fsys fs.FS, builtin bool, sourceDir string) (Manifest, e
 			m.PNGBytes, _ = fs.ReadFile(fsys, clean)
 		}
 	}
+	for _, ch := range m.Channels {
+		for _, rawPath := range []string{ch.Icon, ch.ActiveIcon} {
+			rawPath = strings.TrimSpace(rawPath)
+			if rawPath == "" {
+				continue
+			}
+			clean, err := cleanPluginRelPath(rawPath)
+			if err != nil || !strings.HasSuffix(strings.ToLower(clean), ".svg") {
+				continue
+			}
+			if _, exists := m.Icons[clean]; exists {
+				continue
+			}
+			if data, err := fs.ReadFile(fsys, clean); err == nil && len(data) > 0 {
+				if m.Icons == nil {
+					m.Icons = map[string][]byte{}
+				}
+				m.Icons[clean] = data
+			}
+		}
+	}
 	return m, nil
 }
 
