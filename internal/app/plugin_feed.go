@@ -33,7 +33,7 @@ const (
 	pluginFeedNarrowMaxW         = 860
 	pluginFeedListW              = 388
 	pluginFeedListMedW           = 338
-	pluginFeedCmW                = 352
+	pluginFeedCmW                = 368
 	pluginFeedSheetMaxW          = 710
 	pluginFeedHotPerPage         = 10
 	pluginFeedPageLimit          = 15
@@ -1728,14 +1728,14 @@ func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix strin
 				}
 			}
 
-			// 2. RIGHT PANE: Full Reading Canvas + Minimal Sticky Bottom Bar
+			// 2. RIGHT PANE: Full Reading Canvas (+ Minimal Sticky Bottom Bar when comments are not docked)
 			if showReader {
 				ui.Column(c.Key(prefix + "-right")).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Background(feedBackdropColor()).Children(func() {
 					if !hasSel {
 						a.pluginFeedReaderPlaceholder(c, p, prefix+":empty", src)
 						return
 					}
-					a.pluginFeedReaderPane(c, p, prefix+":rd", src, selCard, readCard, qState, ansIdx, ansTotal)
+					a.pluginFeedReaderPane(c, p, prefix+":rd", src, selCard, readCard, qState, ansIdx, ansTotal, dockedComments)
 				})
 			}
 
@@ -1750,7 +1750,7 @@ func (a *app) pluginFeedSplitWorkspace(c *ui.Context, p *pluginApp, prefix strin
 
 		// 4. DRAWER COMMENTS OVERLAY (medium / narrow / focus screens)
 		if drawerComments && hasSel {
-			drawerW := min(tlPx(368, s), max(float32(300), availW-24))
+			drawerW := min(tlPx(pluginFeedCmW, s), max(float32(300), availW-24))
 			backdrop := ui.ButtonBase(c.Key(prefix + "-cm-backdrop")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 				Background(ui.RGBA(0, 0, 0, onOff(pal.dark, float32(0.45), 0.22))).FocusRing(false).ZIndex(40).Label(tl("关闭评论"))
 			if backdrop.Clicked() {
@@ -2052,6 +2052,7 @@ func (a *app) pluginFeedReaderPane(
 	selCard, readCard plugin.CatalogCard,
 	qState *pluginFeedQState,
 	ansIdx, ansTotal int,
+	dockedComments bool,
 ) {
 	s := p.uiScale()
 	availW := a.pluginFeedAvailW(c)
@@ -2119,6 +2120,10 @@ func (a *app) pluginFeedReaderPane(
 		}
 
 		ui.Box(c).Grow(1)
+
+		if ansTotal > 1 {
+			a.pluginFeedAnswerStepper(c, p, key+":stepper", ansIdx, ansTotal)
+		}
 
 		if pluginReaderOf(p) != nil && !isVideo && !isGallery && !isList {
 			rdBtn := ui.ButtonBase(c.Key(key + ":ebook")).Row().Height(26).PaddingX(9).Gap(4).Radius(6).
@@ -2274,12 +2279,11 @@ func (a *app) pluginFeedReaderPane(
 					}
 				}
 
-				// Quiet bottom metadata footer
+				// Quiet bottom metadata caption (no extra nested divider line)
 				v := p.feedVote(readCard.ID)
 				votes := max(int64(0), int64(readCard.HeatValue)+v.delta)
 				if votes > 0 && !isList {
-					ui.Box(c).Height(1).FillWidth().Background(pal.hairline)
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Row(c).FillWidth().Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 						rawText(c, fmt.Sprintf(tl("%s 人赞同"), feedFormatVoteCount(votes))).FontSize(12).TextColor(pal.faint)
 					})
 				}
@@ -2287,10 +2291,11 @@ func (a *app) pluginFeedReaderPane(
 		})
 	})
 
-	// 2. Minimal Sticky Bottom Action Bar (hidden for column/favlist containers)
-	if !isList {
+	// 2. Minimal Sticky Bottom Action Bar (omitted for list containers and when
+	// docked 3rd-column comments house the actions in the comments footer).
+	if !isList && !dockedComments {
 		ui.Box(c).Height(1).FillWidth().Background(pal.hairline)
-		a.pluginFeedBottomBar(c, p, key+":bar", src, selCard, readCard, qState, ansIdx, ansTotal)
+		a.pluginFeedBottomBar(c, p, key+":bar", readCard)
 	}
 }
 
@@ -2675,137 +2680,157 @@ func (a *app) pluginFeedChapterContent(c *ui.Context, p *pluginApp, key string, 
 	}
 }
 
-// ---------- Minimal Sticky Bottom Action Bar ----------
+// ---------- Answer Stepper & Post Action Controls ----------
+
+func (a *app) pluginFeedAnswerStepper(c *ui.Context, p *pluginApp, key string, ansIdx, ansTotal int) {
+	ui.Row(c.Key(key)).Height(26).Padding(2).Gap(2).Radius(6).AlignItems(ui.Center).Shrink(0).
+		Background(feedBackdropColor()).Border(1, pal.hairline).Children(func() {
+		prevDisabled := ansIdx <= 0
+		prevBtn := ui.ButtonBase(c.Key(key+":prev")).Size(22, 22).Radius(4).Center().
+			Disabled(prevDisabled).FocusRing(false).Label(tl("上一条回答")).Tooltip(tl("上一条回答 (←)"))
+		if !prevDisabled && prevBtn.Hovered() {
+			prevBtn.Background(pal.hover)
+		}
+		prevBtn.Children(func() {
+			ui.Icon(c, iconBack).Size(13, 13).TextColor(onOff(prevDisabled, pal.faint, pal.text))
+		})
+		if prevBtn.Clicked() {
+			a.pluginFeedStepAnswer(p, -1)
+		}
+
+		rawText(c, fmt.Sprintf("%d / %d", ansIdx+1, ansTotal)).FontSize(12).FontWeight(500).
+			TextColor(pal.muted).Padding(0, 5).SingleLine()
+
+		nextDisabled := ansIdx >= ansTotal-1
+		nextBtn := ui.ButtonBase(c.Key(key+":next")).Size(22, 22).Radius(4).Center().
+			Disabled(nextDisabled).FocusRing(false).Label(tl("下一条回答")).Tooltip(tl("下一条回答 (→)"))
+		if !nextDisabled && nextBtn.Hovered() {
+			nextBtn.Background(pal.hover)
+		}
+		nextBtn.Children(func() {
+			ui.Icon(c, iconFeedNext).Size(13, 13).TextColor(onOff(nextDisabled, pal.faint, pal.text))
+		})
+		if nextBtn.Clicked() {
+			a.pluginFeedStepAnswer(p, 1)
+		}
+	})
+}
+
+func (a *app) pluginFeedActionButtons(
+	c *ui.Context,
+	p *pluginApp,
+	key string,
+	card plugin.CatalogCard,
+	cm *pluginComments,
+	inCommentsPane bool,
+) {
+	v := p.feedVote(card.ID)
+	voteCount := max(int64(0), int64(card.HeatValue)+v.delta)
+	commentN, _ := strconv.Atoi(strings.TrimSpace(card.Score))
+	if inCommentsPane && cm != nil {
+		commentN = max(commentN, len(cm.items))
+	}
+
+	btnH := onOff(inCommentsPane, float32(30), float32(32))
+	fontSize := onOff(inCommentsPane, float32(12.5), float32(13))
+	upTint := onOff(pal.dark, float32(0.16), 0.10)
+	upHover := onOff(pal.dark, float32(0.24), 0.16)
+	voteBorder := pal.accent.Alpha(onOff(pal.dark, float32(0.28), 0.20))
+
+	ui.Row(c.Key(key+":vote")).Height(btnH).Radius(7).Clip().AlignItems(ui.Center).Shrink(0).
+		Border(1, voteBorder).Children(func() {
+		upLbl := tl("赞同")
+		if v.voted {
+			upLbl = tl("已赞同")
+		}
+		if voteCount > 0 {
+			upLbl += " " + feedFormatVoteCount(voteCount)
+		}
+		upBtn := ui.ButtonBase(c.Key(key + ":up")).FillHeight().PaddingX(onOff(inCommentsPane, float32(9), float32(11))).Gap(4).
+			AlignItems(ui.Center).FocusRing(false).Label(rawStr(upLbl))
+		upBg := onOff(v.voted, pal.accent, onOff(upBtn.Hovered(), pal.accent.Alpha(upHover), pal.accent.Alpha(upTint)))
+		upFg := onOff(v.voted, white, feedBlueTextColor())
+		upBtn.Background(upBg).Children(func() {
+			ui.Icon(c, iconVoteUp).Size(10, 10).TextColor(upFg)
+			rawText(c, upLbl).FontSize(fontSize).FontWeight(600).TextColor(upFg).SingleLine()
+		})
+		if upBtn.Clicked() {
+			a.pluginFeedToggleVote(p, card.ID, true)
+		}
+
+		ui.Box(c).Width(1).FillHeight().Background(voteBorder)
+
+		downBtn := ui.ButtonBase(c.Key(key + ":down")).Width(onOff(inCommentsPane, float32(28), float32(30))).FillHeight().Center().
+			FocusRing(false).Label(tl("反对"))
+		downBg := onOff(v.downvoted, pal.accent, onOff(downBtn.Hovered(), pal.accent.Alpha(upHover), pal.accent.Alpha(upTint)))
+		downFg := onOff(v.downvoted, white, feedBlueTextColor())
+		downBtn.Background(downBg).Children(func() {
+			ui.Icon(c, iconVoteDown).Size(10, 10).TextColor(downFg)
+		})
+		if downBtn.Clicked() {
+			a.pluginFeedToggleVote(p, card.ID, false)
+		}
+	})
+
+	colLbl := onOff(v.collected, "已收藏", "收藏")
+	colBtn := ui.ButtonBase(c.Key(key + ":col")).Height(btnH).PaddingX(onOff(inCommentsPane, float32(8), float32(10))).Gap(4).Radius(7).
+		AlignItems(ui.Center).FocusRing(false).Shrink(0).Label(tl(colLbl))
+	if v.collected {
+		colBtn.Background(pal.accent.Alpha(onOff(pal.dark, float32(0.16), 0.10)))
+	} else if colBtn.Hovered() {
+		colBtn.Background(pal.hover)
+	}
+	colFg := onOff(v.collected, feedBlueTextColor(), onOff(colBtn.Hovered(), pal.strong, feedMutedColor()))
+	colBtn.Children(func() {
+		ui.Icon(c, iconStar).Size(13.5, 13.5).TextColor(colFg)
+		ui.Text(c, tl(colLbl)).FontSize(fontSize).FontWeight(onOff(v.collected, 600, 500)).TextColor(colFg).SingleLine()
+	})
+	if colBtn.Clicked() {
+		a.pluginFeedToggleCollect(p, card.ID)
+	}
+
+	if p.hasCap(plugin.CapComments) {
+		cmLbl := tl("评论")
+		if commentN > 0 {
+			cmLbl = fmt.Sprintf(tl("评论 %d"), commentN)
+		}
+		cmBtn := ui.ButtonBase(c.Key(key + ":cm")).Height(btnH).PaddingX(onOff(inCommentsPane, float32(8), float32(10))).Gap(4).Radius(7).
+			AlignItems(ui.Center).FocusRing(false).Shrink(0).Label(rawStr(cmLbl))
+		activeCm := !inCommentsPane && p.feed.commentsOpen
+		if activeCm {
+			cmBtn.Background(pal.accent.Alpha(onOff(pal.dark, float32(0.16), 0.10)))
+		} else if cmBtn.Hovered() {
+			cmBtn.Background(pal.hover)
+		}
+		cmFg := onOff(activeCm, feedBlueTextColor(), onOff(cmBtn.Hovered(), pal.strong, feedMutedColor()))
+		cmBtn.Children(func() {
+			ui.Icon(c, iconComment).Size(13.5, 13.5).TextColor(cmFg)
+			rawText(c, cmLbl).FontSize(fontSize).FontWeight(onOff(activeCm, 600, 500)).TextColor(cmFg).SingleLine()
+		})
+		if cmBtn.Clicked() {
+			if inCommentsPane {
+				if _, ok := p.commentsPoster(); ok && cm != nil {
+					cm.wantFocus = true
+				}
+			} else {
+				p.feed.commentsOpen = !p.feed.commentsOpen
+			}
+		}
+	}
+}
+
+// ---------- Minimal Sticky Bottom Action Bar (when comments are not docked) ----------
 
 func (a *app) pluginFeedBottomBar(
 	c *ui.Context,
 	p *pluginApp,
 	key string,
-	src feedWorkspaceSource,
-	selCard, readCard plugin.CatalogCard,
-	qState *pluginFeedQState,
-	ansIdx, ansTotal int,
+	readCard plugin.CatalogCard,
 ) {
-	v := p.feedVote(readCard.ID)
-	voteCount := max(int64(0), int64(readCard.HeatValue)+v.delta)
-	commentN, _ := strconv.Atoi(strings.TrimSpace(readCard.Score))
-
 	ui.Row(c.Key(key)).FillWidth().Height(pluginFeedFooterH).PaddingX(20).Gap(8).
 		AlignItems(ui.Center).Background(pal.raised).Label(tl("阅读底栏")).Children(func() {
-		// Left side: Paired vote pill + Collect + Comments toggle
-		upTint := onOff(pal.dark, float32(0.16), 0.10)
-		upHover := onOff(pal.dark, float32(0.24), 0.16)
-		voteBorder := pal.accent.Alpha(onOff(pal.dark, float32(0.28), 0.20))
-		ui.Row(c.Key(key+":vote")).Height(32).Radius(7).Clip().AlignItems(ui.Center).Shrink(0).
-			Border(1, voteBorder).Children(func() {
-			upLbl := tl("赞同")
-			if v.voted {
-				upLbl = tl("已赞同")
-			}
-			if voteCount > 0 {
-				upLbl += " " + feedFormatVoteCount(voteCount)
-			}
-			upBtn := ui.ButtonBase(c.Key(key + ":up")).FillHeight().PaddingX(11).Gap(5).
-				AlignItems(ui.Center).FocusRing(false).Label(rawStr(upLbl))
-			upBg := onOff(v.voted, pal.accent, onOff(upBtn.Hovered(), pal.accent.Alpha(upHover), pal.accent.Alpha(upTint)))
-			upFg := onOff(v.voted, white, feedBlueTextColor())
-			upBtn.Background(upBg).Children(func() {
-				ui.Icon(c, iconVoteUp).Size(10.5, 10.5).TextColor(upFg)
-				rawText(c, upLbl).FontSize(13).FontWeight(600).TextColor(upFg).SingleLine()
-			})
-			if upBtn.Clicked() {
-				a.pluginFeedToggleVote(p, readCard.ID, true)
-			}
-
-			ui.Box(c).Width(1).FillHeight().Background(voteBorder)
-
-			downBtn := ui.ButtonBase(c.Key(key + ":down")).Width(30).FillHeight().Center().
-				FocusRing(false).Label(tl("反对"))
-			downBg := onOff(v.downvoted, pal.accent, onOff(downBtn.Hovered(), pal.accent.Alpha(upHover), pal.accent.Alpha(upTint)))
-			downFg := onOff(v.downvoted, white, feedBlueTextColor())
-			downBtn.Background(downBg).Children(func() {
-				ui.Icon(c, iconVoteDown).Size(10.5, 10.5).TextColor(downFg)
-			})
-			if downBtn.Clicked() {
-				a.pluginFeedToggleVote(p, readCard.ID, false)
-			}
-		})
-
-		colLbl := onOff(v.collected, "已收藏", "收藏")
-		colBtn := ui.ButtonBase(c.Key(key + ":col")).Height(32).PaddingX(10).Gap(5).Radius(7).
-			AlignItems(ui.Center).FocusRing(false).Shrink(0).Label(tl(colLbl))
-		if v.collected {
-			colBtn.Background(pal.accent.Alpha(onOff(pal.dark, float32(0.16), 0.10)))
-		} else if colBtn.Hovered() {
-			colBtn.Background(pal.hover)
-		}
-		colFg := onOff(v.collected, feedBlueTextColor(), onOff(colBtn.Hovered(), pal.strong, feedMutedColor()))
-		colBtn.Children(func() {
-			ui.Icon(c, iconStar).Size(14, 14).TextColor(colFg)
-			ui.Text(c, tl(colLbl)).FontSize(13).FontWeight(onOff(v.collected, 600, 500)).TextColor(colFg).SingleLine()
-		})
-		if colBtn.Clicked() {
-			a.pluginFeedToggleCollect(p, readCard.ID)
-		}
-
-		if p.hasCap(plugin.CapComments) {
-			cmLbl := tl("评论")
-			if commentN > 0 {
-				cmLbl = fmt.Sprintf(tl("评论 %d"), commentN)
-			}
-			cmBtn := ui.ButtonBase(c.Key(key + ":cm")).Height(32).PaddingX(10).Gap(5).Radius(7).
-				AlignItems(ui.Center).FocusRing(false).Shrink(0).Label(rawStr(cmLbl))
-			if p.feed.commentsOpen {
-				cmBtn.Background(pal.accent.Alpha(onOff(pal.dark, float32(0.16), 0.10)))
-			} else if cmBtn.Hovered() {
-				cmBtn.Background(pal.hover)
-			}
-			cmFg := onOff(p.feed.commentsOpen, feedBlueTextColor(), onOff(cmBtn.Hovered(), pal.strong, feedMutedColor()))
-			cmBtn.Children(func() {
-				ui.Icon(c, iconComment).Size(14, 14).TextColor(cmFg)
-				rawText(c, cmLbl).FontSize(13).FontWeight(onOff(p.feed.commentsOpen, 600, 500)).TextColor(cmFg).SingleLine()
-			})
-			if cmBtn.Clicked() {
-				p.feed.commentsOpen = !p.feed.commentsOpen
-			}
-		}
-
+		a.pluginFeedActionButtons(c, p, key, readCard, nil, false)
 		ui.Box(c).Grow(1)
-
-		// Right side: compact ‹ 1 / N › answer stepper when multiple answers exist
-		if ansTotal > 1 {
-			ui.Row(c.Key(key+":stepper")).Height(32).Padding(2).Gap(2).Radius(7).AlignItems(ui.Center).Shrink(0).
-				Background(feedBackdropColor()).Border(1, pal.hairline).Children(func() {
-				prevDisabled := ansIdx <= 0
-				prevBtn := ui.ButtonBase(c.Key(key+":prev")).Size(26, 26).Radius(5).Center().
-					Disabled(prevDisabled).FocusRing(false).Label(tl("上一条回答")).Tooltip(tl("上一条回答 (←)"))
-				if !prevDisabled && prevBtn.Hovered() {
-					prevBtn.Background(pal.hover)
-				}
-				prevBtn.Children(func() {
-					ui.Icon(c, iconBack).Size(14, 14).TextColor(onOff(prevDisabled, pal.faint, pal.text))
-				})
-				if prevBtn.Clicked() {
-					a.pluginFeedStepAnswer(p, -1)
-				}
-
-				rawText(c, fmt.Sprintf("%d / %d", ansIdx+1, ansTotal)).FontSize(12.5).FontWeight(500).
-					TextColor(pal.muted).Padding(0, 6).SingleLine()
-
-				nextDisabled := ansIdx >= ansTotal-1
-				nextBtn := ui.ButtonBase(c.Key(key+":next")).Size(26, 26).Radius(5).Center().
-					Disabled(nextDisabled).FocusRing(false).Label(tl("下一条回答")).Tooltip(tl("下一条回答 (→)"))
-				if !nextDisabled && nextBtn.Hovered() {
-					nextBtn.Background(pal.hover)
-				}
-				nextBtn.Children(func() {
-					ui.Icon(c, iconFeedNext).Size(14, 14).TextColor(onOff(nextDisabled, pal.faint, pal.text))
-				})
-				if nextBtn.Clicked() {
-					a.pluginFeedStepAnswer(p, 1)
-				}
-			})
-		}
 	})
 }
 
@@ -2911,9 +2936,11 @@ func (a *app) pluginFeedCommentsPane(c *ui.Context, p *pluginApp, key string, ca
 		})
 	})
 
-	// Sticky bottom composer
-	if _, ok := p.commentsPoster(); ok {
-		if cm.replyTo != "" || cm.postErr != "" {
+	// Sticky bottom footer: post actions (vote / collect / comment) + composer
+	isList := card.ContentKind == plugin.ContentKindList
+	_, canPost := p.commentsPoster()
+	if !isList || canPost {
+		if canPost && (cm.replyTo != "" || cm.postErr != "") {
 			ui.Box(c).Height(1).FillWidth().Background(pal.hairline)
 			ui.Column(c.Key(key+":comp-status")).FillWidth().Padding(6, 12).Gap(4).Background(feedBackdropColor()).Children(func() {
 				if cm.replyTo != "" {
@@ -2931,9 +2958,18 @@ func (a *app) pluginFeedCommentsPane(c *ui.Context, p *pluginApp, key string, ca
 			})
 		}
 		ui.Box(c).Height(1).FillWidth().Background(pal.hairline)
-		ui.Row(c.Key(key + ":comp-wrap")).FillWidth().Height(pluginFeedFooterH).PaddingX(12).
-			AlignItems(ui.Center).Background(pal.raised).Label(tl("评论底栏")).Children(func() {
-			a.pluginFeedCommentComposer(c, p, key+":post", cm)
+		ui.Column(c.Key(key+":comp-wrap")).FillWidth().Padding(8, 12, 10, 12).Gap(8).
+			Background(pal.raised).Label(tl("评论底栏")).Children(func() {
+			if !isList {
+				ui.Row(c.Key(key+":actions")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					a.pluginFeedActionButtons(c, p, key+":act", card, cm, true)
+				})
+			}
+			if canPost {
+				ui.Row(c.Key(key+":composer-row")).FillWidth().AlignItems(ui.Center).Children(func() {
+					a.pluginFeedCommentComposer(c, p, key+":post", cm)
+				})
+			}
 		})
 	}
 }
@@ -3053,7 +3089,7 @@ func (a *app) pluginFeedCommentItem(c *ui.Context, p *pluginApp, key string, cm 
 				rs := cm.expanded[it.ID]
 				if rs != nil {
 					a.pluginReplyBlock(c, p, cm, it, rs)
-				} else if len(it.Replies) > 0 || it.ReplyCount > 0 {
+				} else if len(it.Replies) > 0 {
 					ui.Column(c.Key(key+":pre-reps")).FillWidth().Gap(8).Margin(4, 0, 0, 0).
 						Padding(8, 10).Radius(8).Background(feedBackdropColor()).Children(func() {
 						for _, rep := range it.Replies {
@@ -3062,6 +3098,11 @@ func (a *app) pluginFeedCommentItem(c *ui.Context, p *pluginApp, key string, cm 
 						if it.ReplyCount > int64(len(it.Replies)) || it.ReplyHasMore {
 							a.pluginReplyBlock(c, p, cm, it, nil)
 						}
+					})
+				} else if it.ReplyCount > 0 {
+					ui.Row(c.Key(key+":pre-exp")).FillWidth().Margin(2, 0, 0, 0).
+						AlignItems(ui.Center).Justify(ui.Start).Children(func() {
+						a.pluginReplyBlock(c, p, cm, it, nil)
 					})
 				}
 			})

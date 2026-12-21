@@ -1,0 +1,336 @@
+package app
+
+import (
+	"testing"
+
+	"douyin/internal/hub"
+	"douyin/internal/plugin"
+)
+
+func installZhihuFooterTestPlugin(t *testing.T, id string) *pluginTestEnv {
+	t.Helper()
+	env := newPluginTestEnv(t)
+	t.Cleanup(func() { hub.UnregisterSource(hub.Source(id)) })
+
+	_, err := env.a.applyInstalledBundle(plugin.Bundle{
+		ID: id,
+		ManifestJSON: []byte(`{
+			"id":"` + id + `",
+			"version":"0.1.0",
+			"name":"MyZhihu",
+			"label":"知乎",
+			"group":"read_listen",
+			"accentColor":"#1772F6",
+			"layout":"feed",
+			"entry":"plugin.ts",
+			"capabilities":["home","catalog","detail","search","reader","comments","comment_post","interact","cookie_auth"],
+			"channels":[{"id":"recommend","title":"推荐","kind":"grid"}]
+		}`),
+		Files: map[string][]byte{"plugin.ts": []byte(`
+			export function authStatus() {
+				return { signed_in: true, user_id: "u1", nickname: "知乎测试员" };
+			}
+			export function channels() {
+				return [{ id: "recommend", title: "推荐", kind: "grid" }];
+			}
+			export function emojis() {
+				return { "[赞]": "https://example.org/zan.png" };
+			}
+			export function browseCatalog(q: any) {
+				const list = q?.filters?.list || "";
+				if (list === "hot_search") {
+					return { cards: [], page: 1, has_more: false };
+				}
+				if (list === "question:6101") {
+					return {
+						cards: [
+							{
+								id: "answer:6101",
+								work_id: "question:6101",
+								title: "底栏迁移与回复缩放回归测试问题",
+								content_kind: "answer",
+								actors: ["答主甲"],
+								description: "第一条回答摘要。",
+								heat_value: 193,
+								score: "63"
+							},
+							{
+								id: "answer:6102",
+								work_id: "question:6101",
+								title: "底栏迁移与回复缩放回归测试问题",
+								content_kind: "answer",
+								actors: ["答主乙"],
+								description: "第二条回答摘要。",
+								heat_value: 88,
+								score: "12"
+							}
+						],
+						page: 1,
+						has_more: false
+					};
+				}
+				return {
+					cards: [{
+						id: "question:6101",
+						work_id: "question:6101",
+						title: "底栏迁移与回复缩放回归测试问题",
+						content_kind: "question",
+						remarks: "200 万热度 · 2 回答",
+						description: "问题摘要。",
+						score: "2"
+					}],
+					page: 1,
+					has_more: false
+				};
+			}
+			export function detail(id: string) {
+				return {
+					card: { id, work_id: id, title: "底栏迁移与回复缩放回归测试问题", content_kind: "question" },
+					description: "问题背景说明。",
+					total_episode_count: 2
+				};
+			}
+			export function readChapter(bookId: string) {
+				if (bookId === "answer:6102") {
+					return { book_id: bookId, item_id: bookId, paragraphs: ["第二条回答完整正文。"], index: 0, total: 1 };
+				}
+				return { book_id: bookId, item_id: bookId, paragraphs: ["第一条回答完整正文。"], index: 0, total: 1 };
+			}
+			export function comments(workId: string, cursor: string, rootId: string) {
+				if (rootId === "cm_noprev") {
+					return {
+						comments: [],
+						root_id: rootId,
+						replies: [
+							{ id: "r_np1", author: "回复者一", reply_to: "FALL", text: "展开后的第一条子回复", time_text: "12:30" }
+						],
+						reply_cursor: "next",
+						reply_has_more: true
+					};
+				}
+				return {
+					comments: [
+						{
+							id: "cm_noprev",
+							author: "FALL",
+							text: "无预览回复的根评论正文",
+							time_text: "12:25",
+							location: "陕西",
+							like_count: 7,
+							reply_count: 5,
+							reply_has_more: true,
+							replies: []
+						},
+						{
+							id: "cm_withprev",
+							author: "2567",
+							text: "带预览回复的根评论正文",
+							time_text: "10:39",
+							location: "江苏",
+							like_count: 3,
+							reply_count: 4,
+							reply_has_more: true,
+							replies: [
+								{ id: "r_pre1", author: "lerrorgk", text: "预览子回复内容", time_text: "10:59" }
+							]
+						}
+					],
+					has_more: false
+				};
+			}
+			export function postComment(inObj: any) {
+				return { id: "cm_new", author: "知乎测试员", text: inObj.text, time_text: "刚刚" };
+			}
+			export function interact() { return { ok: true }; }
+		`)},
+	})
+	if err != nil {
+		t.Fatalf("applyInstalledBundle: %v", err)
+	}
+	return env
+}
+
+func TestZhihuDockedCommentsFooterMovesActionsAndStepperToHeader(t *testing.T) {
+	env := installZhihuFooterTestPlugin(t, "zhihu_footer_move")
+	env.tt.SetSize(1440, 960)
+	env.a.switchMode(pluginMode("zhihu_footer_move"))
+	t.Cleanup(env.a.pluginsClose)
+
+	env.wait(t, "question answers loaded", func() bool {
+		return env.tt.HasText("第一条回答完整正文。") &&
+			env.tt.HasText("赞同 193") &&
+			env.tt.HasText("评论 63") &&
+			env.tt.HasText("1 / 2")
+	})
+	clearToasts(env.tt)
+
+	// Before opening docked comments, 阅读底栏 is shown on Col 2, while the answer stepper
+	// already lives in 阅读顶栏 (not the bottom bar).
+	rdHead, ok := env.tt.Access("阅读顶栏")
+	if !ok {
+		t.Fatalf("missing 阅读顶栏")
+	}
+	nextBtn, ok := env.tt.Access("下一条回答")
+	if !ok {
+		t.Fatalf("missing 下一条回答 stepper in reader header")
+	}
+	if nextBtn.Bounds.Y < rdHead.Bounds.Y || nextBtn.Bounds.Y+nextBtn.Bounds.H > rdHead.Bounds.Y+rdHead.Bounds.H+1 {
+		t.Fatalf("answer stepper (%+v) expected inside 阅读顶栏 (%+v)", nextBtn.Bounds, rdHead.Bounds)
+	}
+	if _, ok := env.tt.Access("阅读底栏"); !ok {
+		t.Fatalf("expected 阅读底栏 when comments are closed")
+	}
+
+	// Open docked 3rd-column comments.
+	if err := env.tt.Click("评论 63"); err != nil {
+		t.Fatalf("click 评论 63: %v", err)
+	}
+	p := env.a.activePlugin()
+	env.wait(t, "docked comments opened", func() bool {
+		return p.feed.commentsOpen && env.tt.HasText("无预览回复的根评论正文")
+	})
+
+	// Col 2's bottom action bar is completely gone; all actions + composer live inside Col 3's 评论底栏.
+	if _, ok := env.tt.Access("阅读底栏"); ok {
+		t.Fatal("阅读底栏 must not render when docked comments column is active")
+	}
+	cmFooter, ok := env.tt.Access("评论底栏")
+	if !ok {
+		t.Fatal("missing 评论底栏 in docked comments column")
+	}
+	for _, label := range []string{"赞同 193", "反对", "收藏", "评论 63", "评论输入框", "选择表情", "发布"} {
+		info, ok := env.tt.Access(label)
+		if !ok {
+			t.Fatalf("missing %q inside docked 评论底栏; texts=%q", label, env.tt.Texts())
+		}
+		r := info.Bounds
+		fb := cmFooter.Bounds
+		if r.X < fb.X || r.X+r.W > fb.X+fb.W+1 || r.Y < fb.Y || r.Y+r.H > fb.Y+fb.H+1 {
+			t.Fatalf("%q (%+v) overflows 评论底栏 (%+v)", label, r, fb)
+		}
+	}
+
+	// Vote and collect work directly from Col 3's 评论底栏.
+	if err := env.tt.Click("赞同 193"); err != nil {
+		t.Fatalf("click 赞同 193 in comments footer: %v", err)
+	}
+	env.wait(t, "upvote updated in comments footer", func() bool {
+		return env.tt.HasText("已赞同 194")
+	})
+	if err := env.tt.Click("收藏"); err != nil {
+		t.Fatalf("click 收藏 in comments footer: %v", err)
+	}
+	env.wait(t, "collect updated in comments footer", func() bool {
+		return env.tt.HasText("已收藏")
+	})
+
+	// Multi-answer stepper in 阅读顶栏 still steps answers while comments are docked.
+	if err := env.tt.Click("下一条回答"); err != nil {
+		t.Fatalf("click 下一条回答: %v", err)
+	}
+	env.wait(t, "stepped to second answer with docked comments open", func() bool {
+		return env.tt.HasText("第二条回答完整正文。") && env.tt.HasText("2 / 2") && env.tt.HasText("赞同 88")
+	})
+	if err := env.tt.Click("上一条回答"); err != nil {
+		t.Fatalf("click 上一条回答: %v", err)
+	}
+	env.wait(t, "stepped back to first answer", func() bool {
+		return env.tt.HasText("第一条回答完整正文。") && env.tt.HasText("已赞同 194") && env.tt.HasText("已收藏")
+	})
+
+	// Closing comments restores 阅读底栏 in Col 2 with the updated vote & collect states.
+	if err := env.tt.Click("关闭评论"); err != nil {
+		t.Fatalf("click 关闭评论: %v", err)
+	}
+	env.wait(t, "comments closed and 阅读底栏 restored", func() bool {
+		_, hasFooter := env.tt.Access("阅读底栏")
+		return !p.feed.commentsOpen && hasFooter && env.tt.HasText("已赞同 194") && env.tt.HasText("已收藏")
+	})
+}
+
+func TestZhihuReplyToggleScaledAndLeftAligned(t *testing.T) {
+	env := installZhihuFooterTestPlugin(t, "zhihu_reply_scale")
+	env.tt.SetSize(1440, 960)
+	env.a.switchMode(pluginMode("zhihu_reply_scale"))
+	t.Cleanup(env.a.pluginsClose)
+
+	env.wait(t, "answer loaded", func() bool {
+		return env.tt.HasText("评论 63")
+	})
+	clearToasts(env.tt)
+
+	if err := env.tt.Click("评论 63"); err != nil {
+		t.Fatalf("click 评论 63: %v", err)
+	}
+	env.wait(t, "comments with reply toggles loaded", func() bool {
+		return env.tt.HasText("无预览回复的根评论正文") &&
+			env.tt.HasText("展开 5 条回复") &&
+			env.tt.HasText("展开 4 条回复")
+	})
+
+	cmHead, ok := env.tt.Access("评论顶栏")
+	if !ok {
+		t.Fatal("missing 评论顶栏")
+	}
+	bodyRect, ok := env.tt.Find("无预览回复的根评论正文")
+	if !ok {
+		t.Fatal("missing comment body text")
+	}
+	exp5Info, ok := env.tt.Access("展开 5 条回复")
+	if !ok {
+		t.Fatal("missing accessible 展开 5 条回复")
+	}
+	exp5Text100, ok := env.tt.Find("展开 5 条回复")
+	if !ok {
+		t.Fatal("missing 展开 5 条回复 text rect")
+	}
+
+	// Must NOT be a giant full-width centered banner; must stay compact and left-aligned with the comment column.
+	if exp5Info.Bounds.W >= cmHead.Bounds.W*0.60 {
+		t.Fatalf("展开 5 条回复 button too wide (%v vs comments col %v); expected compact left-aligned trigger", exp5Info.Bounds.W, cmHead.Bounds.W)
+	}
+	if dx := exp5Info.Bounds.X - bodyRect.X; dx < -2 || dx > 20 {
+		t.Fatalf("展开 5 条回复 not left-aligned with comment body: btn=%+v body=%+v", exp5Info.Bounds, bodyRect)
+	}
+	if exp5Text100.H > bodyRect.H {
+		t.Fatalf("展开 5 条回复 text height (%v) must not exceed comment body height (%v)", exp5Text100.H, bodyRect.H)
+	}
+
+	// Scaling UI up to 120% must scale 展开 5 条回复 text size accordingly (no hardcoded 16.5px).
+	p := env.a.activePlugin()
+	env.a.setPluginUIScalePct(p, 120)
+	env.tt.Frame()
+	exp5Text120, ok := env.tt.Find("展开 5 条回复")
+	if !ok {
+		t.Fatal("missing 展开 5 条回复 at 120% scale")
+	}
+	if exp5Text120.W <= exp5Text100.W || exp5Text120.H <= exp5Text100.H {
+		t.Fatalf("展开 5 条回复 did not scale with uiScale: 100%%=%+v 120%%=%+v", exp5Text100, exp5Text120)
+	}
+	env.a.setPluginUIScalePct(p, 100)
+	env.tt.Frame()
+
+	// Expanding replies keeps 继续展开回复 and 收起回复 ∧ left-aligned, compact, and smaller than comment body.
+	if err := env.tt.Click("展开 5 条回复"); err != nil {
+		t.Fatalf("click 展开 5 条回复: %v", err)
+	}
+	env.wait(t, "replies expanded", func() bool {
+		return env.tt.HasText("展开后的第一条子回复") &&
+			env.tt.HasText("继续展开回复") &&
+			env.tt.HasText("收起回复 ∧")
+	})
+	moreInfo, ok := env.tt.Access("继续展开回复")
+	if !ok {
+		t.Fatal("missing 继续展开回复")
+	}
+	colInfo, ok := env.tt.Access("收起回复 ∧")
+	if !ok {
+		t.Fatal("missing 收起回复 ∧")
+	}
+	if moreInfo.Bounds.W >= cmHead.Bounds.W*0.50 || colInfo.Bounds.W >= cmHead.Bounds.W*0.50 {
+		t.Fatalf("expanded reply actions too wide: more=%+v collapse=%+v colW=%v", moreInfo.Bounds, colInfo.Bounds, cmHead.Bounds.W)
+	}
+	if d := (moreInfo.Bounds.Y + moreInfo.Bounds.H/2) - (colInfo.Bounds.Y + colInfo.Bounds.H/2); d < -1 || d > 1 {
+		t.Fatalf("继续展开回复 and 收起回复 ∧ not vertically aligned: more=%+v collapse=%+v", moreInfo.Bounds, colInfo.Bounds)
+	}
+}
