@@ -542,10 +542,7 @@ func (a *app) pluginComicDetailView(c *ui.Context, p *pluginApp, pg *pluginPage)
 		if len(authors) == 0 {
 			authors = st.card.Actors
 		}
-		tags := st.detail.Card.Genres
-		if len(tags) == 0 {
-			tags = st.card.Genres
-		}
+		tags := comicDetailTags(st)
 		updateText := pluginFirstNonEmpty(st.detail.EpisodeProgressText, st.detail.Card.Remarks, st.card.Remarks)
 		synopsis := pluginFirstNonEmpty(st.detail.Description, st.detail.Card.Description, st.card.Description)
 
@@ -585,16 +582,22 @@ func (a *app) pluginComicDetailView(c *ui.Context, p *pluginApp, pg *pluginPage)
 				})
 
 				if len(tags) > 0 {
-					ui.Row(c).Gap(6).Wrap().Children(func() {
-						for i, tag := range tags[:min(12, len(tags))] {
-							t := strings.TrimSpace(tag)
-							if t == "" {
-								continue
+					ui.Row(c.Key(prefix + "-tags")).Gap(6).Wrap().Children(func() {
+						for i, tag := range tags[:min(16, len(tags))] {
+							tlItem := tag
+							btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-tag:%d:%s", prefix, i, tlItem.Label))).
+								Height(26).PaddingX(10).Radius(13).AlignItems(ui.Center).
+								Cursor(ui.CursorPointer).FocusRing(false).Label(rawStr(tlItem.Label))
+							hovered := btn.Hovered()
+							btn.Background(onOff(hovered, pal.accent.Alpha(0.14), pal.pillBg)).
+								Border(1, onOff(hovered, pal.accent.Alpha(0.45), pal.pillBorder)).
+								Children(func() {
+									rawText(c, tlItem.Label).FontSize(11.5).FontWeight(onOff(hovered, 600, 500)).
+										TextColor(onOff(hovered, pal.accent, pal.text)).SingleLine()
+								})
+							if btn.Clicked() {
+								a.pluginComicOpenTag(p, st, tlItem)
 							}
-							ui.Row(c.Key(fmt.Sprintf("%s-tag:%d", prefix, i))).Height(24).PaddingX(9).Radius(12).
-								AlignItems(ui.Center).Background(pal.pillBg).Border(1, pal.pillBorder).Children(func() {
-								rawText(c, t).FontSize(11.5).TextColor(pal.muted).SingleLine()
-							})
 						}
 					})
 				}
@@ -792,6 +795,169 @@ func (a *app) pluginComicDetailView(c *ui.Context, p *pluginApp, pg *pluginPage)
 			}
 		}
 	})
+}
+
+func comicDetailTags(st *pluginComicDetailState) []plugin.TagLink {
+	if st == nil {
+		return nil
+	}
+	var out []plugin.TagLink
+	seen := map[string]bool{}
+	add := func(item plugin.TagLink) {
+		lbl := strings.TrimSpace(item.Label)
+		if lbl == "" || seen[lbl] {
+			return
+		}
+		seen[lbl] = true
+		item.Label = lbl
+		if item.SourceKey == "" {
+			item.SourceKey = st.sourceKey
+		}
+		out = append(out, item)
+	}
+	for _, t := range st.detail.Tags {
+		add(t)
+	}
+	if len(out) == 0 {
+		raw := st.detail.Card.Genres
+		if len(raw) == 0 {
+			raw = st.card.Genres
+		}
+		for _, g := range raw {
+			add(plugin.TagLink{Label: g, SourceKey: st.sourceKey})
+		}
+	}
+	return out
+}
+
+func comicSourceHasSearch(p *pluginApp, sourceKey string) bool {
+	sourceKey = strings.TrimSpace(sourceKey)
+	if p == nil || sourceKey == "" {
+		return false
+	}
+	mgr := pluginComicManager(p)
+	if mgr == nil {
+		return false
+	}
+	for _, s := range mgr.EnabledSources() {
+		if s.Key == sourceKey {
+			return s.HasSearch
+		}
+	}
+	return false
+}
+
+func (a *app) pluginComicOpenTag(p *pluginApp, st *pluginComicDetailState, tag plugin.TagLink) {
+	if p == nil {
+		return
+	}
+	label := strings.TrimSpace(tag.Label)
+	if label == "" {
+		return
+	}
+	srcKey := strings.TrimSpace(tag.SourceKey)
+	if srcKey == "" && st != nil {
+		srcKey = strings.TrimSpace(st.sourceKey)
+	}
+	action := strings.ToLower(strings.TrimSpace(tag.Action))
+
+	// Explicit list target: BrowseCatalog with Filters["list"].
+	if action == "list" || strings.TrimSpace(tag.List) != "" {
+		listID := pluginFirstNonEmpty(tag.List, tag.Param, label)
+		pg := &pluginPage{
+			kind:   pluginPageSearch,
+			title:  label,
+			list:   listID,
+			search: newPluginCardList(),
+		}
+		p.push(pg)
+		a.pluginLoadSearchPage(p, pg, false)
+		return
+	}
+
+	// Explicit category target: BrowseCatalog with Kind="category", category/param/source.
+	if action == "category" || strings.TrimSpace(tag.Category) != "" {
+		cat := pluginFirstNonEmpty(tag.Category, tag.Query, label)
+		filters := map[string]string{"category": cat}
+		if param := strings.TrimSpace(tag.Param); param != "" {
+			filters["param"] = param
+		}
+		if srcKey != "" {
+			filters["source"] = srcKey
+		}
+		pg := &pluginPage{
+			kind:  pluginPageSearch,
+			title: label,
+			list:  "category:" + cat,
+			browse: &plugin.BrowseQuery{
+				Kind:    "category",
+				Genre:   cat,
+				Filters: filters,
+			},
+			search: newPluginCardList(),
+		}
+		p.push(pg)
+		a.pluginLoadSearchPage(p, pg, false)
+		return
+	}
+
+	// Explicit URL target when no search/category/list action was declared.
+	if action == "" && strings.TrimSpace(tag.URL) != "" {
+		if itemID, _, searchQ, ok := p.manifest.MatchOpen(tag.URL); ok {
+			if itemID != "" {
+				a.pluginOpenCardFor(p, plugin.CatalogCard{ID: itemID, Title: label, ContentKind: "comic"})
+				return
+			}
+			if searchQ != "" {
+				pg := &pluginPage{
+					kind:   pluginPageSearch,
+					title:  label,
+					query:  searchQ,
+					search: newPluginCardList(),
+				}
+				p.push(pg)
+				a.pluginLoadSearchPage(p, pg, false)
+				return
+			}
+		}
+		filters := map[string]string{"tag": label, "url": strings.TrimSpace(tag.URL)}
+		if srcKey != "" && comicSourceHasSearch(p, srcKey) {
+			filters["source"] = srcKey
+		}
+		pg := &pluginPage{
+			kind:  pluginPageSearch,
+			title: label,
+			list:  "tag:" + label,
+			browse: &plugin.BrowseQuery{
+				Query:   label,
+				Filters: filters,
+			},
+			search: newPluginCardList(),
+		}
+		p.push(pg)
+		a.pluginLoadSearchPage(p, pg, false)
+		return
+	}
+
+	// Default fallback: navigate to tag search in this comic plugin (scoping to the
+	// comic's source when that source supports search).
+	query := pluginFirstNonEmpty(tag.Query, label)
+	var bq *plugin.BrowseQuery
+	if srcKey != "" && comicSourceHasSearch(p, srcKey) {
+		bq = &plugin.BrowseQuery{
+			Query:   query,
+			Filters: map[string]string{"source": srcKey},
+		}
+	}
+	pg := &pluginPage{
+		kind:   pluginPageSearch,
+		title:  label,
+		query:  query,
+		browse: bq,
+		search: newPluginCardList(),
+	}
+	p.push(pg)
+	a.pluginLoadSearchPage(p, pg, false)
 }
 
 func (a *app) pluginOpenComicReader(p *pluginApp, detail *pluginComicDetailState, chapterID string, startPage int) {

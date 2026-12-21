@@ -420,6 +420,27 @@ func cloneCalendarDays(in []CalendarDay) []CalendarDay {
 	return out
 }
 
+func cloneTagLinks(in []TagLink) []TagLink {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]TagLink, len(in))
+	for i, t := range in {
+		out[i] = TagLink{
+			Label:     strings.Clone(t.Label),
+			Namespace: strings.Clone(t.Namespace),
+			Action:    strings.Clone(t.Action),
+			Query:     strings.Clone(t.Query),
+			Category:  strings.Clone(t.Category),
+			Param:     strings.Clone(t.Param),
+			SourceKey: strings.Clone(t.SourceKey),
+			List:      strings.Clone(t.List),
+			URL:       strings.Clone(t.URL),
+		}
+	}
+	return out
+}
+
 func cloneWorkDetail(wd WorkDetail) WorkDetail {
 	images := cloneGalleryImages(wd.Images)
 	var vars []SeasonVariant
@@ -444,6 +465,7 @@ func cloneWorkDetail(wd WorkDetail) WorkDetail {
 		TotalEpisodeCount:   wd.TotalEpisodeCount,
 		EpisodeProgressText: strings.Clone(wd.EpisodeProgressText),
 		Variants:            vars,
+		Tags:                cloneTagLinks(wd.Tags),
 		Social:              cloneNoteSocial(wd.Social),
 	}
 }

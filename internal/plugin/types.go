@@ -540,6 +540,20 @@ type GalleryImage struct {
 	Height int    `json:"height,omitempty"`
 }
 
+// TagLink describes an interactive tag on a work/comic detail page.
+// Action selects how clicking navigates: "search" (default), "category", or "list".
+type TagLink struct {
+	Label     string `json:"label"`
+	Namespace string `json:"namespace,omitempty"`
+	Action    string `json:"action,omitempty"`
+	Query     string `json:"query,omitempty"`
+	Category  string `json:"category,omitempty"`
+	Param     string `json:"param,omitempty"`
+	SourceKey string `json:"source_key,omitempty"`
+	List      string `json:"list,omitempty"`
+	URL       string `json:"url,omitempty"`
+}
+
 type WorkDetail struct {
 	Card                CatalogCard      `json:"card"`
 	Images              []GalleryImage   `json:"images,omitempty"` // reading order, for content_kind "gallery"
@@ -549,6 +563,7 @@ type WorkDetail struct {
 	TotalEpisodeCount   int              `json:"total_episode_count,omitempty"`
 	EpisodeProgressText string           `json:"episode_progress_text,omitempty"`
 	Variants            []SeasonVariant  `json:"variants,omitempty"`
+	Tags                []TagLink        `json:"tags,omitempty"`
 	// Social is a social note's author, counts and the viewer's own likes,
 	// for a detail laid out as the site's note page (MyXHS).
 	Social *NoteSocial `json:"social,omitempty"`

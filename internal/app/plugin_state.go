@@ -557,8 +557,9 @@ type pluginPage struct {
 	kind        pluginPageKind
 	title       string
 	query       string
-	sort        string // search sort mode (e.g. Top / Latest / Media for timeline search)
-	list        string // a full list (查看全部, a category) instead of a search
+	sort        string              // search sort mode (e.g. Top / Latest / Media for timeline search)
+	list        string              // a full list (查看全部, a category) instead of a search
+	browse      *plugin.BrowseQuery // optional explicit query for tag/category navigation
 	search      *pluginCardList
 	player      *pluginPlayer
 	gallery     *pluginGallery
@@ -1767,11 +1768,28 @@ func (a *app) pluginLoadSearchPage(p *pluginApp, pg *pluginPage, more bool) {
 	l.err = ""
 	gen := l.gen
 	query, sort, list := pg.query, pg.sort, pg.list
+	var explicitBrowse *plugin.BrowseQuery
+	if pg.browse != nil {
+		cp := *pg.browse
+		if len(pg.browse.Filters) > 0 {
+			cp.Filters = make(map[string]string, len(pg.browse.Filters))
+			for k, v := range pg.browse.Filters {
+				cp.Filters[k] = v
+			}
+		}
+		explicitBrowse = &cp
+	}
 	inst := p.inst
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
 		bq := plugin.BrowseQuery{Query: query, Sort: sort, Page: reqPage, Limit: pluginCatalogPageLimit}
-		if list != "" {
+		if explicitBrowse != nil {
+			bq = *explicitBrowse
+			bq.Page = reqPage
+			if bq.Limit <= 0 {
+				bq.Limit = pluginCatalogPageLimit
+			}
+		} else if list != "" {
 			bq = plugin.BrowseQuery{Page: reqPage, Limit: pluginCatalogPageLimit, Filters: map[string]string{"list": list}}
 		}
 		res, err := inst.BrowseCatalog(ctx, bq)
