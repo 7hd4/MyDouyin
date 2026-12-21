@@ -1030,6 +1030,14 @@ internal fun <T> toggleHiddenChannel(hidden: List<T>, all: List<T>, id: T): List
     else -> hidden + id
 }
 
+/**
+ * A live room met in a feed of short videos (抖音推荐) is one item of that feed: it plays in the short feed,
+ * where ↑↓ go on to the feed's next video. Ringing through the feed's live rooms alone left ↓ bouncing
+ * between two rooms of a PK (#1239); only a list of nothing but live rooms is a channel ring.
+ */
+internal fun liveJoinsShortFeed(card: MediaCard, list: List<MediaCard>): Boolean =
+    card.isLive && list.any { !it.isLive && openActionFor(it) == OpenAction.SHORT_FEED }
+
 /** Builds a D-pad channel switcher list, grouping Mode.LIVE rooms by their subscription group when >1 group exists. */
 internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
     val lives = list.filter { it.isLive || it.source == Mode.LIVE }
@@ -2417,7 +2425,7 @@ class AppViewModel internal constructor(
             return
         }
         restoreFocusKey = lastFocusKey
-        when (openActionFor(card)) {
+        when (if (liveJoinsShortFeed(card, list)) OpenAction.SHORT_FEED else openActionFor(card)) {
             OpenAction.DYNAMIC_POST -> openDynamicPost(card)
             OpenAction.CREATOR -> openCreator(card)
             OpenAction.DETAIL -> openDetail(card)
@@ -2517,7 +2525,7 @@ class AppViewModel internal constructor(
             return
         }
         restoreFocusKey = lastFocusKey
-        val route = phoneCardRouteFor(card)
+        val route = if (liveJoinsShortFeed(card, list)) PhoneCardRoute.SHORT_FEED else phoneCardRouteFor(card)
         if (route == PhoneCardRoute.SHORT_FEED || route == PhoneCardRoute.LONG_PLAYER || route == PhoneCardRoute.LIVE_PLAYER) {
             parkBackgroundAudio(card.source)
         }
