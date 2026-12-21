@@ -380,7 +380,11 @@ func (a *app) pluginDeclarativeMasonry(c *ui.Context, p *pluginApp, key string, 
 		if pluginCardMetaSubline(p, card) != "" {
 			estFooterH += 14
 		}
-		heights[shortest] += colW/ch.ClampAspect(card.PosterAspect) + estFooterH + gap
+		pageAspect := ""
+		if seq != nil {
+			pageAspect = seq.cardAspect
+		}
+		heights[shortest] += colW/ch.ClampCardAspect(card, p.manifest, pageAspect) + estFooterH + gap
 	}
 	ui.Row(c.Key(key)).Width(innerW).Gap(gap).AlignItems(ui.Start).Children(func() {
 		for j, idx := range columns {
@@ -613,7 +617,11 @@ func (a *app) pluginDeclarativeSocialCard(c *ui.Context, p *pluginApp, key strin
 		Likes:        int64(card.HeatValue),
 		Comments:     insParseCount(card.Score),
 	})
-	aspect := ch.ClampAspect(card.PosterAspect)
+	pageAspect := ""
+	if seq != nil {
+		pageAspect = seq.cardAspect
+	}
+	aspect := ch.ClampCardAspect(card, p.manifest, pageAspect)
 	title := pluginFirstNonEmpty(card.Title, card.Description, card.ID)
 	caption := strings.TrimSpace(pluginFirstNonEmpty(card.Description, card.Title))
 	ringFrom, ringTo, showRing := pluginCardRingColors(p, card)

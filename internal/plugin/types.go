@@ -85,8 +85,9 @@ type RouteSpec struct {
 }
 
 type FilterOption struct {
-	Value string `json:"value"`
-	Label string `json:"label"`
+	Value      string `json:"value"`
+	Label      string `json:"label"`
+	CardAspect string `json:"cardAspect,omitempty"`
 }
 
 type FilterGroup struct {
@@ -102,6 +103,7 @@ type ChannelSpec struct {
 	Icon        string              `json:"icon,omitempty"`
 	ActiveIcon  string              `json:"activeIcon,omitempty"`
 	View        string              `json:"view,omitempty"`
+	CardAspect  string              `json:"cardAspect,omitempty"`
 	ViewOptions *ChannelViewOptions `json:"viewOptions,omitempty"`
 	Filters     []FilterGroup       `json:"filters,omitempty"`
 }
@@ -128,6 +130,7 @@ type Manifest struct {
 	// xiaohongshu.com does. Layout "timeline" (LayoutTimeline): 3-column
 	// microblog stream, as x.com does.
 	Layout           string         `json:"layout,omitempty"`
+	CardAspect       string         `json:"cardAspect,omitempty"`
 	Entry            string         `json:"entry,omitempty"`
 	Icon             string         `json:"icon,omitempty"`
 	IconPNG          string         `json:"iconPng,omitempty"`
@@ -412,8 +415,14 @@ type CatalogCard struct {
 	Score       string   `json:"score,omitempty"`
 	Playable    bool     `json:"playable,omitempty"`
 	// PosterAspect is the poster's width over its height, for a waterfall
-	// that keeps each cover's shape; AvatarURL is the author's picture.
+	// that keeps each cover's shape; CoverAspect / Aspect accept ratio strings
+	// such as "4:3", "16:9", "portrait", "landscape"; Width / Height provide
+	// pixel dimensions when known. AvatarURL is the author's picture.
 	PosterAspect float64 `json:"poster_aspect,omitempty"`
+	CoverAspect  string  `json:"cover_aspect,omitempty"`
+	Aspect       string  `json:"aspect,omitempty"`
+	Width        int     `json:"width,omitempty"`
+	Height       int     `json:"height,omitempty"`
 	AvatarURL    string  `json:"avatar_url,omitempty"`
 	// AuthorID and AuthorToken open the author's page (Profiler, and the
 	// list UserList).
@@ -448,8 +457,10 @@ type FeedSection struct {
 	// More names the full list behind the section's 查看全部, opened through
 	// BrowseCatalog with Filters["list"]; cards of ContentKind "list" open the
 	// list named by their ID the same way.
-	More  string        `json:"more,omitempty"`
-	Cards []CatalogCard `json:"cards"`
+	More       string        `json:"more,omitempty"`
+	CardAspect string        `json:"card_aspect,omitempty"`
+	Aspect     string        `json:"aspect,omitempty"`
+	Cards      []CatalogCard `json:"cards"`
 }
 
 // ContentKindList marks a card that opens a list of works (a category), not a work.
@@ -474,9 +485,11 @@ type BrowseQuery struct {
 }
 
 type BrowsePage struct {
-	Cards   []CatalogCard `json:"cards"`
-	Page    int           `json:"page"`
-	HasMore bool          `json:"has_more"`
+	Cards      []CatalogCard `json:"cards"`
+	Page       int           `json:"page"`
+	HasMore    bool          `json:"has_more"`
+	CardAspect string        `json:"card_aspect,omitempty"`
+	Aspect     string        `json:"aspect,omitempty"`
 }
 
 type Suggestion struct {

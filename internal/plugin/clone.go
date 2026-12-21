@@ -42,8 +42,9 @@ func cloneFilterOptions(in []FilterOption) []FilterOption {
 	out := make([]FilterOption, len(in))
 	for i, o := range in {
 		out[i] = FilterOption{
-			Value: strings.Clone(o.Value),
-			Label: strings.Clone(o.Label),
+			Value:      strings.Clone(o.Value),
+			Label:      strings.Clone(o.Label),
+			CardAspect: strings.Clone(o.CardAspect),
 		}
 	}
 	return out
@@ -89,6 +90,7 @@ func cloneChannelViewOptions(in *ChannelViewOptions) *ChannelViewOptions {
 		return nil
 	}
 	out := *in
+	out.CardAspect = strings.Clone(in.CardAspect)
 	out.CardStyle = strings.Clone(in.CardStyle)
 	return &out
 }
@@ -121,6 +123,7 @@ func cloneChannelSpecs(in []ChannelSpec) []ChannelSpec {
 			Icon:        strings.Clone(ch.Icon),
 			ActiveIcon:  strings.Clone(ch.ActiveIcon),
 			View:        strings.Clone(ch.View),
+			CardAspect:  strings.Clone(ch.CardAspect),
 			ViewOptions: cloneChannelViewOptions(ch.ViewOptions),
 			Filters:     cloneFilterGroups(ch.Filters),
 		}
@@ -147,7 +150,7 @@ func cloneManifest(m Manifest) Manifest {
 	out := m
 	for _, s := range []*string{
 		&out.ID, &out.Version, &out.Name, &out.Label, &out.Group,
-		&out.AccentColor, &out.Layout, &out.Entry, &out.Icon, &out.IconPNG,
+		&out.AccentColor, &out.Layout, &out.CardAspect, &out.Entry, &out.Icon, &out.IconPNG,
 		&out.SearchHint, &out.SourceDir,
 		&out.Network.LoginURL, &out.Network.BaseURL, &out.Network.ProxyPolicy, &out.Network.ImageReferer,
 		&out.Open.IDPattern,
@@ -292,7 +295,7 @@ func cloneUserProfile(in UserProfile) UserProfile {
 func cloneCatalogCard(c CatalogCard) CatalogCard {
 	out := c
 	for _, s := range []*string{&out.ID, &out.WorkID, &out.Title, &out.ContentKind, &out.Area, &out.Language,
-		&out.PosterURL, &out.BackdropURL, &out.Remarks, &out.Description, &out.Score, &out.AvatarURL,
+		&out.PosterURL, &out.BackdropURL, &out.Remarks, &out.Description, &out.Score, &out.CoverAspect, &out.Aspect, &out.AvatarURL,
 		&out.AuthorID, &out.AuthorToken, &out.AuthorHandle, &out.AuthorVerified, &out.RepostedBy, &out.TimeText} {
 		*s = strings.Clone(*s)
 	}
@@ -328,12 +331,14 @@ func cloneHomeFeed(hf HomeFeed) HomeFeed {
 		secs = make([]FeedSection, len(hf.Sections))
 		for i, s := range hf.Sections {
 			secs[i] = FeedSection{
-				ID:       strings.Clone(s.ID),
-				Type:     strings.Clone(s.Type),
-				Title:    strings.Clone(s.Title),
-				Subtitle: strings.Clone(s.Subtitle),
-				More:     strings.Clone(s.More),
-				Cards:    cloneCatalogCards(s.Cards),
+				ID:         strings.Clone(s.ID),
+				Type:       strings.Clone(s.Type),
+				Title:      strings.Clone(s.Title),
+				Subtitle:   strings.Clone(s.Subtitle),
+				More:       strings.Clone(s.More),
+				CardAspect: strings.Clone(s.CardAspect),
+				Aspect:     strings.Clone(s.Aspect),
+				Cards:      cloneCatalogCards(s.Cards),
 			}
 		}
 	}
@@ -346,9 +351,11 @@ func cloneHomeFeed(hf HomeFeed) HomeFeed {
 
 func cloneBrowsePage(bp BrowsePage) BrowsePage {
 	return BrowsePage{
-		Cards:   cloneCatalogCards(bp.Cards),
-		Page:    bp.Page,
-		HasMore: bp.HasMore,
+		Cards:      cloneCatalogCards(bp.Cards),
+		Page:       bp.Page,
+		HasMore:    bp.HasMore,
+		CardAspect: strings.Clone(bp.CardAspect),
+		Aspect:     strings.Clone(bp.Aspect),
 	}
 }
 

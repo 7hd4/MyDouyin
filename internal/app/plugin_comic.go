@@ -2563,7 +2563,7 @@ func (a *app) pluginComicCatalogView(c *ui.Context, p *pluginApp) {
 			return
 		}
 
-		a.pluginCardGrid(c, p, prefix+"-cat-grid", p.catalog.items, cols, cardW)
+		a.pluginCardGridWithAspect(c, p, prefix+"-cat-grid", p.catalog.items, cols, cardW, p.catalogScopeAspects()...)
 		a.pluginLoadMoreBtn(c, prefix+":catalog", &p.catalog.auto, len(p.catalog.items), p.catalog.loading, p.catalog.hasMore, p.catalog.err, func() {
 			a.pluginLoadCatalogFor(p, true)
 		})

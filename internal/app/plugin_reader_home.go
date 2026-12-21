@@ -472,7 +472,7 @@ func (a *app) pluginBatch(c *ui.Context, p *pluginApp, key string, sec plugin.Fe
 		for i := 0; i < min(cols, n); i++ {
 			cards = append(cards, sec.Cards[(start+i)%n])
 		}
-		a.pluginCardGrid(c, p, fmt.Sprintf("%s:grid:%d", key, start), cards, cols, cardW)
+		a.pluginCardGridWithAspect(c, p, fmt.Sprintf("%s:grid:%d", key, start), cards, cols, cardW, p.homeScopeAspects(sec)...)
 	})
 }
 

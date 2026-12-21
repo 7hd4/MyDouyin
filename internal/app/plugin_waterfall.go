@@ -231,6 +231,9 @@ func (a *app) pluginWaterfallLoadWith(p *pluginApp, ch plugin.ChannelSpec, more,
 				return
 			}
 			l.loaded = true
+			if aspect := pluginFirstNonEmpty(res.CardAspect, res.Aspect); aspect != "" {
+				l.cardAspect = aspect
+			}
 			added := l.appendUnique(res.Cards)
 			l.page = reqPage + 1
 			l.hasMore = res.HasMore && added > 0
@@ -587,6 +590,31 @@ func pluginWaterfallAspect(card plugin.CatalogCard) float32 {
 	return max(0.75, min(4.0/3, r))
 }
 
+func pluginWaterfallCardAspect(p *pluginApp, pageAspect string, card plugin.CatalogCard) float32 {
+	if strings.TrimSpace(card.CoverAspect) != "" || strings.TrimSpace(card.Aspect) != "" || (card.Width > 0 && card.Height > 0) {
+		if r, ok := card.EffectiveAspect(); ok {
+			return float32(r)
+		}
+	}
+	if card.PosterAspect > 0 {
+		return pluginWaterfallAspect(card)
+	}
+	var m plugin.Manifest
+	var chAspect string
+	if p != nil {
+		m = p.manifest
+		if ch, ok := p.waterfallChannel(); ok {
+			if a, ok := ch.EffectiveCardAspect(); ok {
+				chAspect = fmt.Sprintf("%g", a)
+			}
+		}
+	}
+	if r, ok := plugin.ResolveCardAspect(card, m, pageAspect, chAspect); ok {
+		return float32(r)
+	}
+	return 0.75
+}
+
 // pluginWaterfall lays cards out in columns, each card going to the column
 // that is shortest so far, so the columns end about level.
 func (a *app) pluginWaterfall(c *ui.Context, p *pluginApp, key string, l *pluginCardList, innerW float32) {
@@ -604,7 +632,7 @@ func (a *app) pluginWaterfall(c *ui.Context, p *pluginApp, key string, l *plugin
 			}
 		}
 		columns[shortest] = append(columns[shortest], i)
-		heights[shortest] += colW/pluginWaterfallAspect(card) + pluginWaterfallFooter + gap
+		heights[shortest] += colW/pluginWaterfallCardAspect(p, l.cardAspect, card) + pluginWaterfallFooter + gap
 	}
 	ui.Row(c.Key(key)).Gap(gap).AlignItems(ui.Start).Children(func() {
 		for j, idx := range columns {
@@ -625,7 +653,11 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 	a.coverMenu(btn, p.img, card.PosterURL, p.id, title, card.ID)
 	hovered := btn.Hovered()
 	btn.Children(func() {
-		aspect := pluginWaterfallAspect(card)
+		pageAspect := ""
+		if from != nil {
+			pageAspect = from.cardAspect
+		}
+		aspect := pluginWaterfallCardAspect(p, pageAspect, card)
 		textOnly := card.PosterURL == "" && card.ContentKind == plugin.ContentKindGallery
 		cover := ui.Box(c.Key(key + ":cover")).Width(w).Height(w / aspect).Radius(14).Clip().
 			Background(onOff(textOnly, pal.raised, pal.well))

@@ -839,7 +839,25 @@ func (a *app) pluginLoadMoreBtn(c *ui.Context, key string, auto *autoPager, rows
 	}
 }
 
+func pluginPosterHeight(p *pluginApp, card plugin.CatalogCard, cardW float32, scopeAspects ...string) float32 {
+	var m plugin.Manifest
+	if p != nil {
+		m = p.manifest
+	}
+	if aspect, ok := plugin.ResolveCardAspect(card, m, scopeAspects...); ok {
+		return cardW / float32(aspect)
+	}
+	if isRadioCard(p, card) {
+		return cardW
+	}
+	return cardW * 1.42
+}
+
 func (a *app) pluginCardGrid(c *ui.Context, p *pluginApp, keyPrefix string, cards []plugin.CatalogCard, cols int, cardW float32) {
+	a.pluginCardGridWithAspect(c, p, keyPrefix, cards, cols, cardW)
+}
+
+func (a *app) pluginCardGridWithAspect(c *ui.Context, p *pluginApp, keyPrefix string, cards []plugin.CatalogCard, cols int, cardW float32, scopeAspects ...string) {
 	if cols <= 0 {
 		cols = 4
 	}
@@ -849,13 +867,13 @@ func (a *app) pluginCardGrid(c *ui.Context, p *pluginApp, keyPrefix string, card
 		ui.Row(c.Key(fmt.Sprintf("%s:row:%d", keyPrefix, i))).Gap(pluginPosterGap).AlignItems(ui.Start).Children(func() {
 			for j, card := range rowCards {
 				pickedCard := card
-				a.pluginPosterCard(c, p, fmt.Sprintf("%s:%d:%s", keyPrefix, i+j, card.ID), pickedCard, cardW, "", func(picked plugin.CatalogCard) {
+				a.pluginPosterCardWithAspect(c, p, fmt.Sprintf("%s:%d:%s", keyPrefix, i+j, card.ID), pickedCard, cardW, "", func(picked plugin.CatalogCard) {
 					a.pluginOpenCardFor(p, picked)
 				}, func(bg bool) {
 					if p != nil {
 						a.browserOpenPluginCardTab(p.id, pickedCard, bg)
 					}
-				})
+				}, scopeAspects...)
 			}
 		})
 	}
@@ -871,12 +889,23 @@ func (a *app) pluginPosterCard(
 	onPick func(plugin.CatalogCard),
 	openInTab func(background bool),
 ) {
+	a.pluginPosterCardWithAspect(c, p, key, card, cardW, badgeOverride, onPick, openInTab)
+}
+
+func (a *app) pluginPosterCardWithAspect(
+	c *ui.Context,
+	p *pluginApp,
+	key string,
+	card plugin.CatalogCard,
+	cardW float32,
+	badgeOverride string,
+	onPick func(plugin.CatalogCard),
+	openInTab func(background bool),
+	scopeAspects ...string,
+) {
 	title := pluginFirstNonEmpty(card.Title, card.ID)
 	isRadio := isRadioCard(p, card)
-	posterH := cardW * 1.42
-	if isRadio {
-		posterH = cardW
-	}
+	posterH := pluginPosterHeight(p, card, cardW, scopeAspects...)
 	btn := ui.ButtonBase(c.Key(key)).Column().Width(cardW).Gap(7).AlignItems(ui.Stretch).
 		FocusRing(false).Label(rawStr(title))
 	var tabOpener func(bool)
@@ -1040,7 +1069,7 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 							rawText(c, sec.Subtitle).FontSize(12).TextColor(pal.muted)
 						}
 					})
-					a.pluginCardGrid(c, p, key+":grid", sec.Cards, cols, cardW)
+					a.pluginCardGridWithAspect(c, p, key+":grid", sec.Cards, cols, cardW, p.homeScopeAspects(sec)...)
 				})
 			}
 		}
@@ -1192,7 +1221,7 @@ func (a *app) pluginCatalogView(c *ui.Context, p *pluginApp) {
 			return
 		}
 
-		a.pluginCardGrid(c, p, prefix+"-cat-grid", p.catalog.items, cols, cardW)
+		a.pluginCardGridWithAspect(c, p, prefix+"-cat-grid", p.catalog.items, cols, cardW, p.catalogScopeAspects()...)
 		a.pluginLoadMoreBtn(c, prefix+":catalog", &p.catalog.auto, len(p.catalog.items), p.catalog.loading, p.catalog.hasMore, p.catalog.err, func() { a.pluginLoadCatalogFor(p, true) })
 	})
 }
@@ -1510,7 +1539,7 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 			a.pluginWaterfallFoot(c, p, prefix+":search", l, func() { a.pluginLoadSearchPage(p, pg, true) })
 			return
 		}
-		a.pluginCardGrid(c, p, prefix+"-search-grid", l.items, cols, cardW)
+		a.pluginCardGridWithAspect(c, p, prefix+"-search-grid", l.items, cols, cardW, l.cardAspect)
 		a.pluginLoadMoreBtn(c, prefix+":search", &l.auto, len(l.items), l.loading, l.hasMore, l.err, func() { a.pluginLoadSearchPage(p, pg, true) })
 	})
 }

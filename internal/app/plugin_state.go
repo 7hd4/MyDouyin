@@ -489,16 +489,17 @@ var defaultPluginAIExamplePrompts = []string{
 }
 
 type pluginCardList struct {
-	items   []plugin.CatalogCard
-	seen    map[string]bool
-	page    int
-	hasMore bool
-	loaded  bool
-	loading bool
-	err     string
-	scroll  ui.ScrollState
-	auto    autoPager
-	gen     int
+	items      []plugin.CatalogCard
+	seen       map[string]bool
+	cardAspect string
+	page       int
+	hasMore    bool
+	loaded     bool
+	loading    bool
+	err        string
+	scroll     ui.ScrollState
+	auto       autoPager
+	gen        int
 }
 
 func newPluginCardList() *pluginCardList {
@@ -509,6 +510,7 @@ func (l *pluginCardList) reset() {
 	l.gen++
 	l.items = nil
 	l.seen = map[string]bool{}
+	l.cardAspect = ""
 	l.page = 1
 	l.hasMore = false
 	l.loaded = false
@@ -812,6 +814,64 @@ func (p *pluginApp) catalogFilterGroups() []plugin.FilterGroup {
 		return p.manifest.CatalogFilters
 	}
 	return defaultPluginCatalogFilters
+}
+
+func (p *pluginApp) channelAspectFor(ids ...string) string {
+	if p == nil {
+		return ""
+	}
+	for _, want := range ids {
+		for _, ch := range p.manifest.Channels {
+			if !strings.EqualFold(ch.ID, want) && !strings.EqualFold(ch.Kind, want) {
+				continue
+			}
+			if a := pluginFirstNonEmpty(ch.CardAspect, func() string {
+				if ch.ViewOptions != nil {
+					return ch.ViewOptions.CardAspect
+				}
+				return ""
+			}()); a != "" {
+				return a
+			}
+		}
+	}
+	return ""
+}
+
+func (p *pluginApp) catalogScopeAspects() []string {
+	if p == nil {
+		return nil
+	}
+	var out []string
+	if p.catalog != nil && strings.TrimSpace(p.catalog.cardAspect) != "" {
+		out = append(out, p.catalog.cardAspect)
+	}
+	for _, fg := range p.catalogFilterGroups() {
+		curVal := p.catFilters[fg.Key]
+		for _, opt := range fg.Options {
+			if opt.Value == curVal && strings.TrimSpace(opt.CardAspect) != "" {
+				out = append(out, opt.CardAspect)
+				break
+			}
+		}
+	}
+	if chAspect := p.channelAspectFor("catalog", "grid"); chAspect != "" {
+		out = append(out, chAspect)
+	}
+	return out
+}
+
+func (p *pluginApp) homeScopeAspects(sec plugin.FeedSection) []string {
+	var out []string
+	if a := pluginFirstNonEmpty(sec.CardAspect, sec.Aspect); a != "" {
+		out = append(out, a)
+	}
+	if p != nil {
+		if chAspect := p.channelAspectFor("home", "shelves"); chAspect != "" {
+			out = append(out, chAspect)
+		}
+	}
+	return out
 }
 
 func (p *pluginApp) shortSortOptions() []plugin.FilterOption {
@@ -1533,6 +1593,9 @@ func (a *app) pluginLoadCatalogFor(p *pluginApp, more bool) {
 			}
 			l.loaded = true
 			l.err = ""
+			if aspect := pluginFirstNonEmpty(res.CardAspect, res.Aspect); aspect != "" {
+				l.cardAspect = aspect
+			}
 			added := l.appendUnique(res.Cards)
 			l.page = reqPage + 1
 			l.hasMore = res.HasMore && added > 0
@@ -1725,6 +1788,9 @@ func (a *app) pluginLoadSearchPage(p *pluginApp, pg *pluginPage, more bool) {
 			}
 			l.loaded = true
 			l.err = ""
+			if aspect := pluginFirstNonEmpty(res.CardAspect, res.Aspect); aspect != "" {
+				l.cardAspect = aspect
+			}
 			added := l.appendUnique(res.Cards)
 			l.page = reqPage + 1
 			l.hasMore = res.HasMore && added > 0
