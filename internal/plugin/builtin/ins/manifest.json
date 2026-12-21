@@ -59,6 +59,10 @@
       "title": "首页",
       "kind": "grid",
       "icon": "icons/home.svg",
+      "view": "stream",
+      "viewOptions": {
+        "cardStyle": "social"
+      },
       "filters": [
         {
           "key": "feed",
@@ -80,6 +84,10 @@
       "id": "explore",
       "title": "探索",
       "kind": "grid",
+      "view": "masonry",
+      "viewOptions": {
+        "cardStyle": "social"
+      },
       "filters": [
         {
           "key": "category",
@@ -125,7 +133,14 @@
       "id": "video",
       "title": "Reels",
       "kind": "short_feed",
-      "icon": "icons/reels.svg"
+      "icon": "icons/reels.svg",
+      "view": "masonry",
+      "viewOptions": {
+        "cardStyle": "reels",
+        "minAspect": 0.56,
+        "maxAspect": 0.78,
+        "defaultAspect": 0.5625
+      }
     }
   ],
   "catalogFilters": [

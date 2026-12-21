@@ -109,7 +109,7 @@ func newScriptInstance(m Manifest, cfg RuntimeConfig, hist *HistoryStore, compil
 }
 
 func (s *scriptInstance) ID() string             { return s.manifest.ID }
-func (s *scriptInstance) Manifest() Manifest     { return s.manifest }
+func (s *scriptInstance) Manifest() Manifest     { return cloneManifest(s.manifest) }
 func (s *scriptInstance) History() *HistoryStore { return s.hist }
 func (s *scriptInstance) MediaClient() *http.Client {
 	if s == nil || s.net == nil {

@@ -93,12 +93,14 @@ type FilterGroup struct {
 }
 
 type ChannelSpec struct {
-	ID         string        `json:"id"`
-	Title      string        `json:"title"`
-	Kind       string        `json:"kind"` // "shelves", "grid", "short_feed"
-	Icon       string        `json:"icon,omitempty"`
-	ActiveIcon string        `json:"activeIcon,omitempty"`
-	Filters    []FilterGroup `json:"filters,omitempty"`
+	ID          string              `json:"id"`
+	Title       string              `json:"title"`
+	Kind        string              `json:"kind"` // "shelves", "grid", "short_feed"
+	Icon        string              `json:"icon,omitempty"`
+	ActiveIcon  string              `json:"activeIcon,omitempty"`
+	View        string              `json:"view,omitempty"`
+	ViewOptions *ChannelViewOptions `json:"viewOptions,omitempty"`
+	Filters     []FilterGroup       `json:"filters,omitempty"`
 }
 
 type OpenMatcher struct {
@@ -428,7 +430,11 @@ type CatalogCard struct {
 	Translatable       bool             `json:"translatable,omitempty"`
 	// ReadAt is when the signed-in user last read it, on any device (Unix
 	// milliseconds; 0 when unread or unknown): a reader plugin's 继续阅读.
-	ReadAt int64 `json:"read_at,omitempty"`
+	ReadAt     int64           `json:"read_at,omitempty"`
+	Badges     []CardBadge     `json:"badges,omitempty"`
+	AuthorView *CardAuthorView `json:"author_view,omitempty"`
+	MetaItems  []string        `json:"meta_items,omitempty"`
+	Actions    []CardAction    `json:"actions,omitempty"`
 }
 
 type FeedSection struct {
