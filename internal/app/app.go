@@ -4638,7 +4638,7 @@ func (a *app) searchPage(q string) *page {
 			p.liveOnly = true
 			p.covers = liveCovers
 			p.verifyPath = dy.SearchLiveVerifyPath(q)
-			return a.c.SearchLive(q)
+			return a.searchLiveTabPager(q)
 		}
 		p.liveOnly = false
 		p.covers = 0
@@ -4752,6 +4752,9 @@ func (a *app) refresh(p *page) {
 	if p.savesFolders != nil {
 		a.loadSavesFolders(p, true)
 	}
+	if p.query != "" {
+		a.loadSearchHeader(p)
+	}
 	a.sheet, a.paused = nil, false
 	if p.plays() && a.mode == modeDouyin {
 		a.resetModeSpeedToDefault(modeDouyin)
@@ -4775,6 +4778,9 @@ func (a *app) refreshStale(p *page) {
 	a.empty(p)
 	if p.savesFolders != nil {
 		p.savesFolders.dirty = true
+	}
+	if p.query != "" {
+		a.loadSearchHeader(p)
 	}
 }
 
@@ -6267,34 +6273,18 @@ func (a *app) search(q string) {
 			p.covers = liveCovers
 			p.next = p.restart()
 			a.open(p)
+			a.loadSearchHeader(p)
 			return
 		}
 		if a.isTikTok() && a.tt != nil {
 			p := &page{title: "搜索：" + q, query: q, next: a.tt.Search(q), grid: true}
 			a.open(p)
-			go func() {
-				if us, err := a.tt.SearchUsers(q); err == nil {
-					a.post(func() { p.users = us })
-				}
-			}()
+			a.loadSearchHeader(p)
 			return
 		}
 		p := a.searchPage(q)
 		a.open(p)
-		go func() {
-			us, err := a.c.SearchUsers(q)
-			if err == nil {
-				a.post(func() { p.users = us })
-			}
-			// Run SearchLive sequentially after SearchUsers (only when SearchUsers
-			// did not hit verify/login) so live streamers also appear in desktop
-			// search without tripping Douyin's anti-bot fan-out limit (#459, #467).
-			if err == nil || (!errors.Is(err, dy.ErrVerify) && !errors.Is(err, dy.ErrNeedLogin)) {
-				if rooms, lerr := a.c.SearchLive(q)(); lerr == nil && len(rooms) > 0 {
-					a.post(func() { p.searchLive = rooms })
-				}
-			}
-		}()
+		a.loadSearchHeader(p)
 	}
 }
 

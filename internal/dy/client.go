@@ -736,12 +736,13 @@ func decodeRoom(raw []byte, onAir bool) (v Video, ok bool) {
 		ID     string `json:"id_str"`
 		Status int
 		Title  string
+		WebRID flexID `json:"web_rid"`
 		Cover  addr
 		Owner  struct {
 			ID       string `json:"id_str"`
 			Nickname string
 			SecUID   string `json:"sec_uid"`
-			WebRID   string `json:"web_rid"`
+			WebRID   flexID `json:"web_rid"`
 			Avatar   addr   `json:"avatar_thumb"`
 			Follow   struct {
 				Status int `json:"follow_status"`
@@ -755,11 +756,12 @@ func decodeRoom(raw []byte, onAir bool) (v Video, ok bool) {
 	if json.Unmarshal(raw, &r) != nil || (r.Status != 2 && !(onAir && r.Status == 0)) {
 		return v, false
 	}
+	webRID := firstNonEmpty(string(r.Owner.WebRID), string(r.WebRID))
 	streams, qualities, defaultQuality, hls, h264 := parseLiveStreams(r.Stream)
 	return Video{ID: "live:" + r.ID, Desc: r.Title, Author: r.Owner.Nickname, AuthorID: r.Owner.SecUID,
 		AuthorUID: r.Owner.ID, AuthorFollow: r.Owner.Follow.Status,
 		Cover: r.Cover.first(), Poster: r.Cover.first(), Avatar: r.Owner.Avatar.first(), Qualities: qualities,
-		Live: &Live{RoomID: r.ID, WebRID: r.Owner.WebRID, OwnerID: r.Owner.ID,
+		Live: &Live{RoomID: r.ID, WebRID: webRID, OwnerID: r.Owner.ID,
 			HLS: hls, H264HLS: h264, DefaultQuality: defaultQuality, Streams: streams, Viewers: r.Stats.Viewers,
 			FetchedAt: time.Now()}}, true
 }
@@ -2163,10 +2165,15 @@ func searchPager[T any](c *Client, path string, query func(offset int) string, k
 }
 
 // SearchUsers returns the first accounts found for keyword, as 综合's row of
-// users atop the videos.
+// users atop the videos. Because Douyin's search index can lag behind live
+// start by 10+ minutes, top offline-looking matches are cross-checked against
+// real-time user profile status (#1301).
 func (c *Client) SearchUsers(keyword string) ([]User, error) {
 	users, _, err := c.searchUsers(keyword)
-	return users, err
+	if err != nil || len(users) == 0 {
+		return users, err
+	}
+	return c.enrichSearchUsersLive(context.Background(), keyword, users), nil
 }
 
 // SearchMention resolves an unstructured mention only when the search returned
@@ -2242,18 +2249,34 @@ func (c *Client) Suggest(keyword string) ([]string, error) {
 
 // Profile reads the account with the given sec_uid: its counts, 抖音号 and region.
 func (c *Client) Profile(secUID string) (User, error) {
+	return c.ProfileContext(context.Background(), secUID)
+}
+
+// ProfileContext is Profile with a request context.
+func (c *Client) ProfileContext(ctx context.Context, secUID string) (User, error) {
 	var r struct {
 		status
 		User profile
 	}
 	q := "publish_video_strategy_type=2&source=channel_pc_web&personal_center_strategy=1&sec_user_id=" + url.QueryEscape(secUID)
-	if err := c.getJSON("/aweme/v1/web/user/profile/other/", q, &r); err != nil {
+	if err := c.callJSONContext(ctx, "GET", "/aweme/v1/web/user/profile/other/", q, "", &r); err != nil {
 		return User{}, err
 	}
 	if r.User.SecUID == "" {
 		return User{}, errors.New("dy: no such account")
 	}
-	return r.User.user(), nil
+	u := r.User.user()
+	if r.User.LiveStatus == 1 && u.Live == nil && r.User.RoomID != "" && r.User.RoomID != "0" {
+		if v, err := c.liveRoomReflowPreview(ctx, r.User.RoomID, u.ID); err == nil {
+			v.Author = firstNonEmpty(v.Author, u.Name)
+			v.AuthorID = firstNonEmpty(v.AuthorID, u.ID)
+			v.AuthorUID = firstNonEmpty(v.AuthorUID, u.UID)
+			v.Avatar = firstNonEmpty(v.Avatar, u.Avatar)
+			v.AuthorFollow = max(v.AuthorFollow, u.FollowStatus)
+			u.Live = &v
+		}
+	}
+	return u, nil
 }
 
 // profile is an account as the profile and the user search give it.
@@ -2288,15 +2311,21 @@ func (p profile) user() User {
 	if p.LiveStatus != 1 || len(p.RoomData) == 0 {
 		return u
 	}
-	raw := []byte(p.RoomData)
+	raw := bytes.TrimSpace([]byte(p.RoomData))
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return u
+	}
 	if raw[0] == '"' {
 		var data string
 		if json.Unmarshal(raw, &data) != nil {
 			return u
 		}
-		raw = []byte(data)
+		raw = bytes.TrimSpace([]byte(data))
+		if len(raw) == 0 {
+			return u
+		}
 	}
-	if v, ok := decodeRoom(raw, false); ok && v.Live.WebRID != "" {
+	if v, ok := decodeRoom(raw, true); ok && v.Live.WebRID != "" {
 		if v.Live.RoomID == "" && p.RoomID != "0" {
 			v.Live.RoomID = p.RoomID
 		}

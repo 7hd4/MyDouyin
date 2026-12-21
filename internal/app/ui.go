@@ -1442,15 +1442,21 @@ func (a *app) usersRow(c *ui.Context, us []dy.User, rooms []dy.Video) {
 	}
 	ui.ScrollHorizontal(c).Height(84+barGutter).Padding(0, 18, barGutter, 18).Gap(4).AlignItems(ui.Center).Children(func() {
 		live := make(map[string]bool, len(rooms))
+		liveUID := make(map[string]bool, len(rooms))
 		for _, v := range rooms {
-			live[v.AuthorID] = true
-			a.followLiveAvatar(c.Key(v.Live.WebRID), v)
+			if v.AuthorID != "" {
+				live[v.AuthorID] = true
+			}
+			if v.AuthorUID != "" {
+				liveUID[v.AuthorUID] = true
+			}
+			a.followLiveAvatar(c.Key(dyLiveKey(v)), v)
 		}
 		seen := make(map[string]bool, len(us))
 		for _, u := range us {
 			// An account Douyin lists twice (its follows paged as they
 			// changed) shows once: two would share the key "u:"+ID.
-			if u.ID != "" && (live[u.ID] || seen[u.ID]) {
+			if (u.ID != "" && (live[u.ID] || seen[u.ID])) || (u.UID != "" && liveUID[u.UID]) {
 				continue
 			}
 			seen[u.ID] = true
