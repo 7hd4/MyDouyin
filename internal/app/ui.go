@@ -469,7 +469,7 @@ func (a *app) view(c *ui.Context) {
 	if a.dragTrack.on && (!a.split.on || a.split.detached) { // the drop zone goes over the picture, which would hide it
 		a.mainVideo.off = true
 	}
-	if a.browserActiveIsNewTab() {
+	if a.browserActiveIsNewTab() || a.webview2ModalOpen() {
 		a.mainVideo.off = true
 	}
 	a.syncClip() // as the slideshow moved on, or the mode changed
@@ -510,7 +510,7 @@ func (a *app) view(c *ui.Context) {
 	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
 	pluginInputFocused := a.mode.isPlugin() && a.activePlugin() != nil && a.activePlugin().inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen
+	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.webview2ModalOpen() || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen
 	pageSearch := c.Focused(a.searchBox) || hgSearchFocused || biliSearchFocused || ytSearchFocused ||
 		rrInputFocused && c.Focused(a.rr.searchBox) || tvInputFocused && c.Focused(a.tv.searchBox) ||
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
@@ -940,6 +940,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.settingsDialog(c)
 	a.sessionVaultDialog(c)
+	a.webview2RuntimeDialog(c)
 	a.updateDialog(c)
 	a.picViewerDialog(c) // comment pictures, of whichever mode
 	a.dyPreviewDialog(c)
@@ -1001,9 +1002,14 @@ func (a *app) view(c *ui.Context) {
 	a.indicatorElsewhere(c)
 	a.settleSpeed(c)
 	if a.toast != "" {
-		log.Printf("toast: %s", a.toast)
-		c.Toast(tl(a.toast))
-		a.toast = ""
+		if a.interceptMissingWebView2Toast() {
+			a.toast = ""
+			c.Invalidate()
+		} else {
+			log.Printf("toast: %s", a.toast)
+			c.Toast(tl(a.toast))
+			a.toast = ""
+		}
 	}
 	a.flushSaveToasts(c)
 	if (a.isShortVideo() || a.mode == modeHongguo) && a.pip != nil { // 小窗 follows what this window plays
