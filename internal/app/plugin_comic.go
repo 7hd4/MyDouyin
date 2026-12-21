@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,7 +33,122 @@ const (
 const (
 	comicStartPageSaved = -1 // use chapter's saved PageIndex (or 0)
 	comicStartPageLast  = -2 // jump to last page (used when turning back to previous chapter)
+
+	comicWebtoonWidthMinPct     = 35
+	comicWebtoonWidthMaxPct     = 100
+	comicWebtoonWidthDefaultPct = 65
+	comicWebtoonWidthStepPct    = 5
+	comicWebtoonMinColWidthPx   = float32(320)
+	comicWebtoonPrevRowHeightPx = float32(70) // 38px button + 16px top/bottom padding
 )
+
+var comicWebtoonWidthPresets = []int{50, 65, 80, 100}
+
+func clampComicWebtoonWidthPct(pct int) int {
+	if pct <= 0 {
+		return comicWebtoonWidthDefaultPct
+	}
+	if pct < comicWebtoonWidthMinPct {
+		return comicWebtoonWidthMinPct
+	}
+	if pct > comicWebtoonWidthMaxPct {
+		return comicWebtoonWidthMaxPct
+	}
+	return pct
+}
+
+func (a *app) comicWebtoonWidthPctValue() int {
+	if a == nil {
+		return comicWebtoonWidthDefaultPct
+	}
+	return clampComicWebtoonWidthPct(a.comicWebtoonWidthPct)
+}
+
+func (a *app) setComicWebtoonWidthPct(pct int) {
+	if a == nil {
+		return
+	}
+	a.comicWebtoonWidthPct = clampComicWebtoonWidthPct(pct)
+	a.saveSettings()
+}
+
+// comicWebtoonColumnWidth computes the rendered strip column width for winW at
+// widthPct (35..100%), leaving balanced side margins on wide PC windows while
+// keeping a readable minimum floor on narrow windows (#1300).
+func comicWebtoonColumnWidth(winW float32, widthPct int) float32 {
+	if winW <= 0 {
+		return 0
+	}
+	pct := clampComicWebtoonWidthPct(widthPct)
+	if pct >= comicWebtoonWidthMaxPct {
+		return winW
+	}
+	target := winW * float32(pct) / 100
+	minW := min(winW, comicWebtoonMinColWidthPx)
+	return min(winW, max(minW, target))
+}
+
+func comicWebtoonSideMargin(winW, colW float32) float32 {
+	return max(0, (winW-colW)/2)
+}
+
+// comicPageCounterText formats the chapter progress pill as "12/34", returning
+// "" when total <= 0 so loading/empty states never display "0/0" (#1300).
+func comicPageCounterText(pageIdx, total int) string {
+	if total <= 0 {
+		return ""
+	}
+	idx := max(0, min(total-1, pageIdx))
+	return fmt.Sprintf("%d/%d", idx+1, total)
+}
+
+// comicWebtoonVisiblePageIndex returns the 0-based page index currently in view
+// while scrolling a vertical strip chapter, accounting for topOffset (toolbar +
+// optional prev-chapter header) and clamping smoothly to 0 at top and N-1 at bottom.
+func comicWebtoonVisiblePageIndex(pageHeights []float32, scrollY, maxScrollY, viewportH, topOffset, fallbackH float32) int {
+	n := len(pageHeights)
+	if n == 0 {
+		return -1
+	}
+	if n == 1 || scrollY <= 1 {
+		return 0
+	}
+	if maxScrollY > 0 && scrollY >= maxScrollY-2 {
+		return n - 1
+	}
+	if fallbackH <= 0 {
+		fallbackH = 600
+	}
+	anchorY := scrollY + viewportH*0.4 - topOffset
+	if anchorY <= 0 {
+		return 0
+	}
+	var acc float32
+	for i, h := range pageHeights {
+		if h <= 0 {
+			h = fallbackH
+		}
+		if anchorY < acc+h || i == n-1 {
+			return i
+		}
+		acc += h
+	}
+	return n - 1
+}
+
+func comicWebtoonPageOffsetY(pageHeights []float32, targetIdx int, topOffset float32) (float32, bool) {
+	if targetIdx <= 0 || targetIdx >= len(pageHeights) {
+		return max(0, topOffset), true
+	}
+	y := max(0, topOffset)
+	for i := 0; i < targetIdx; i++ {
+		if pageHeights[i] <= 0 {
+			return 0, false
+		}
+		y += pageHeights[i]
+	}
+	return y, true
+}
 
 type pluginComicExploreState struct {
 	sourceKey string
@@ -139,9 +255,11 @@ type pluginComicReaderState struct {
 
 	toolbarVisible bool
 	tocOpen        bool
+	widthMenuOpen  bool
 	scroll         ui.ScrollState
 	tocScroll      ui.ScrollState
 	pageHeights    []float32
+	lastColW       float32
 	jumpToPage     int // >= 0: apply scroll Y once heights are known
 
 	lastSavedChapter string
@@ -1046,21 +1164,37 @@ func (a *app) pluginComicReaderView(c *ui.Context, p *pluginApp, pg *pluginPage)
 		}
 
 		// Floating / collapsible reader toolbar.
+		counter := comicPageCounterText(r.pageIdx, len(r.chapter.Pages))
 		if r.toolbarVisible {
 			a.pluginComicToolbar(c, p, r, prefix)
+			if r.widthMenuOpen && p.comic.readMode == comicReadWebtoon {
+				a.pluginComicWidthPopover(c, p, r, prefix, winW)
+			}
 		} else {
+			r.widthMenuOpen = false
 			pill := ui.ButtonBase(c.Key(prefix+"-show-tb")).Absolute().Top(12).Right(16).ZIndex(40).
 				Height(32).PaddingX(12).Gap(6).Radius(16).AlignItems(ui.Center).FocusRing(false).
 				Label(tl("显示工具栏")).Background(ui.RGBA(15, 17, 24, 0.82)).
 				Border(1, ui.RGBA(255, 255, 255, 0.14))
 			pill.Children(func() {
-				rawText(c, fmt.Sprintf("%d / %d", r.pageIdx+1, max(1, len(r.chapter.Pages)))).
-					FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+				if counter != "" {
+					rawText(c, counter).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(white).SingleLine()
+				}
 				ui.Text(c, tl("工具栏")).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.82)).SingleLine()
 			})
 			if pill.Clicked() {
 				r.toolbarVisible = true
 			}
+		}
+
+		// Corner live page-counter HUD ("12/34"), hidden when loading/empty or TOC covers it (#1300).
+		if counter != "" && !r.tocOpen {
+			ui.Row(c.Key(prefix+"-page-hud")).Absolute().Bottom(16).Right(18).ZIndex(35).
+				Height(26).PaddingX(10).Radius(13).AlignItems(ui.Center).PassThrough().
+				Background(ui.RGBA(15, 17, 24, 0.78)).Border(1, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
+				rawText(c, counter).FontSize(12).FontWeight(600).FontFeatures("tnum").
+					TextColor(ui.RGBA(255, 255, 255, 0.92)).SingleLine()
+			})
 		}
 
 		// Chapter TOC drawer overlay.
@@ -1075,47 +1209,41 @@ func (a *app) pluginComicWebtoonCanvas(c *ui.Context, p *pluginApp, r *pluginCom
 	if len(r.pageHeights) != len(pages) {
 		r.pageHeights = make([]float32, len(pages))
 	}
-	colW := min(winW, float32(960))
+	colW := comicWebtoonColumnWidth(winW, a.comicWebtoonWidthPctValue())
 	topPad := onOff(r.toolbarVisible, float32(62), 0)
+	prevHeaderH := onOff(r.chapter.PrevID != "", comicWebtoonPrevRowHeightPx, 0)
+	topOffset := topPad + prevHeaderH
+
+	// Keep the user near the same panel when adjusting reading width/margins.
+	if r.lastColW > 0 && colW > 0 && math.Abs(float64(colW-r.lastColW)) > 1 && r.jumpToPage < 0 {
+		ratio := colW / r.lastColW
+		for i := range r.pageHeights {
+			r.pageHeights[i] *= ratio
+		}
+		if r.scroll.MaxY > 0 {
+			r.scroll.MaxY *= ratio
+		}
+		if r.scroll.Y > 0 {
+			scaledY := max(0, (r.scroll.Y-topOffset)*ratio+topOffset)
+			r.scroll.Y = scaledY
+		}
+	}
+	r.lastColW = colW
 
 	// Apply deferred page jump on initial chapter resume.
 	if r.jumpToPage > 0 && r.jumpToPage < len(r.pageHeights) {
-		var y float32
-		ready := true
-		for i := 0; i < r.jumpToPage; i++ {
-			if r.pageHeights[i] <= 0 {
-				ready = false
-				break
-			}
-			y += r.pageHeights[i]
-		}
-		if ready {
+		if y, ready := comicWebtoonPageOffsetY(r.pageHeights, r.jumpToPage, topOffset); ready {
 			r.scroll.ScrollTo(0, y, ui.Animation{})
 			r.jumpToPage = -1
 		}
 	}
 
 	// Track visible page index from current scroll Y.
-	if len(r.pageHeights) == len(pages) {
-		var acc float32
-		visIdx := 0
-		midY := r.scroll.Y + winH*0.35
-		for i, h := range r.pageHeights {
-			if h <= 0 {
-				h = colW * 1.4
-			}
-			if midY < acc+h || i == len(pages)-1 {
-				visIdx = i
-				break
-			}
-			acc += h
-		}
-		if visIdx != r.pageIdx {
-			r.pageIdx = visIdx
-			if r.lastSavedChapter != r.chapter.ChapterID || r.lastSavedPage != visIdx {
-				if time.Since(r.lastSaveAt) >= 1200*time.Millisecond {
-					a.pluginComicSaveProgress(p, r)
-				}
+	if visIdx := comicWebtoonVisiblePageIndex(r.pageHeights, r.scroll.Y, r.scroll.MaxY, winH, topOffset, colW*1.4); visIdx >= 0 && visIdx != r.pageIdx {
+		r.pageIdx = visIdx
+		if r.lastSavedChapter != r.chapter.ChapterID || r.lastSavedPage != visIdx {
+			if time.Since(r.lastSaveAt) >= 1200*time.Millisecond {
+				a.pluginComicSaveProgress(p, r)
 			}
 		}
 	}
@@ -1291,10 +1419,10 @@ func (a *app) pluginComicToolbar(c *ui.Context, p *pluginApp, r *pluginComicRead
 			if r.chapter.Title != "" {
 				rawText(c, r.chapter.Title).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine().Shrink(1).MinWidth(0).MaxWidth(180)
 			}
-			if n := len(r.chapter.Pages); n > 0 {
+			if counter := comicPageCounterText(r.pageIdx, len(r.chapter.Pages)); counter != "" {
 				ui.Row(c).Height(22).PaddingX(8).Radius(11).AlignItems(ui.Center).
 					Background(ui.RGBA(255, 255, 255, 0.12)).Children(func() {
-					rawText(c, fmt.Sprintf("%d / %d", r.pageIdx+1, n)).FontSize(11.5).FontWeight(600).TextColor(white).SingleLine()
+					rawText(c, counter).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(white).SingleLine()
 				})
 			}
 		})
@@ -1318,6 +1446,27 @@ func (a *app) pluginComicToolbar(c *ui.Context, p *pluginApp, r *pluginComicRead
 			})
 			if btn.Clicked() {
 				p.comic.readMode = o.mode
+				if o.mode != comicReadWebtoon {
+					r.widthMenuOpen = false
+				}
+			}
+		}
+
+		// Webtoon reading width / margin control button (#1300).
+		if p.comic.readMode == comicReadWebtoon {
+			widthPct := a.comicWebtoonWidthPctValue()
+			wBtn := ui.ButtonBase(c.Key(prefix+"-width-btn")).Height(28).PaddingX(10).Radius(14).Center().
+				FocusRing(false).Label(tl("条漫宽度")).
+				Background(onOff(r.widthMenuOpen, pal.accent, ui.RGBA(255, 255, 255, 0.08))).
+				Border(1, onOff(r.widthMenuOpen, pal.accent, ui.RGBA(255, 255, 255, 0.16)))
+			wBtn.Children(func() {
+				ui.Text(c, tl(fmt.Sprintf("宽度 %d%%", widthPct))).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(white).SingleLine()
+			})
+			if wBtn.Clicked() {
+				r.widthMenuOpen = !r.widthMenuOpen
+				if r.widthMenuOpen {
+					r.tocOpen = false
+				}
 			}
 		}
 
@@ -1368,6 +1517,9 @@ func (a *app) pluginComicToolbar(c *ui.Context, p *pluginApp, r *pluginComicRead
 		})
 		if tocBtn.Clicked() {
 			r.tocOpen = !r.tocOpen
+			if r.tocOpen {
+				r.widthMenuOpen = false
+			}
 		}
 
 		// Hide toolbar button.
@@ -1378,7 +1530,85 @@ func (a *app) pluginComicToolbar(c *ui.Context, p *pluginApp, r *pluginComicRead
 		})
 		if hideBtn.Clicked() {
 			r.toolbarVisible = false
+			r.widthMenuOpen = false
 		}
+	})
+}
+
+func (a *app) pluginComicWidthPopover(c *ui.Context, _ *pluginApp, r *pluginComicReaderState, prefix string, _ float32) {
+	widthPct := a.comicWebtoonWidthPctValue()
+	sideMarginPct := (100 - widthPct) / 2
+
+	ui.Column(c.Key(prefix+"-width-pop")).Absolute().Top(58).Right(16).Width(286).ZIndex(48).
+		Padding(12, 14).Gap(10).Radius(12).Background(ui.Hex("#161922")).
+		Border(1, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, tl("条漫排版宽度")).FontSize(13).FontWeight(700).TextColor(white).Grow(1).SingleLine()
+			ui.Text(c, tl(fmt.Sprintf("留白 %d%%", sideMarginPct))).FontSize(11.5).FontFeatures("tnum").
+				TextColor(ui.RGBA(255, 255, 255, 0.65)).SingleLine()
+			if widthPct != comicWebtoonWidthDefaultPct {
+				resetBtn := ui.ButtonBase(c.Key(prefix + "-width-reset")).Height(22).PaddingX(7).Radius(6).Center().
+					FocusRing(false).Label(tl("重置")).Background(ui.RGBA(255, 255, 255, 0.1))
+				resetBtn.Children(func() {
+					ui.Text(c, tl("重置")).FontSize(11).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine()
+				})
+				if resetBtn.Clicked() {
+					a.setComicWebtoonWidthPct(comicWebtoonWidthDefaultPct)
+				}
+			}
+		})
+
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			decBtn := ui.ButtonBase(c.Key(prefix+"-width-dec")).Size(28, 28).Radius(7).Center().
+				FocusRing(false).Label(tl("收窄条漫宽度")).Disabled(widthPct <= comicWebtoonWidthMinPct).
+				Background(ui.RGBA(255, 255, 255, 0.1))
+			decBtn.Children(func() {
+				rawText(c, "−").FontSize(15).FontWeight(700).
+					TextColor(onOff(widthPct <= comicWebtoonWidthMinPct, ui.RGBA(255, 255, 255, 0.3), white))
+			})
+			if decBtn.Clicked() {
+				a.setComicWebtoonWidthPct(widthPct - comicWebtoonWidthStepPct)
+			}
+
+			v := float64(widthPct)
+			if ui.Slider(c.Key(prefix+"-width-slider"), &v, comicWebtoonWidthMinPct, comicWebtoonWidthMaxPct).
+				Step(comicWebtoonWidthStepPct).Grow(1).Label(tl("条漫阅读宽度滑块")).Changed() {
+				a.setComicWebtoonWidthPct(int(math.Round(v)))
+			}
+
+			incBtn := ui.ButtonBase(c.Key(prefix+"-width-inc")).Size(28, 28).Radius(7).Center().
+				FocusRing(false).Label(tl("加宽条漫宽度")).Disabled(widthPct >= comicWebtoonWidthMaxPct).
+				Background(ui.RGBA(255, 255, 255, 0.1))
+			incBtn.Children(func() {
+				rawText(c, "+").FontSize(15).FontWeight(700).
+					TextColor(onOff(widthPct >= comicWebtoonWidthMaxPct, ui.RGBA(255, 255, 255, 0.3), white))
+			})
+			if incBtn.Clicked() {
+				a.setComicWebtoonWidthPct(widthPct + comicWebtoonWidthStepPct)
+			}
+
+			rawText(c, fmt.Sprintf("%d%%", widthPct)).FontSize(12).FontWeight(600).FontFeatures("tnum").
+				TextColor(white).Width(38).SingleLine()
+		})
+
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			for _, preset := range comicWebtoonWidthPresets {
+				pct := preset
+				on := widthPct == pct
+				lbl := fmt.Sprintf("%d%%", pct)
+				btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-width-preset:%d", prefix, pct))).
+					Grow(1).Height(26).Radius(7).Center().FocusRing(false).Label(rawStr(lbl)).
+					Background(onOff(on, pal.accent, ui.RGBA(255, 255, 255, 0.08))).
+					Border(1, onOff(on, pal.accent, ui.RGBA(255, 255, 255, 0.14)))
+				btn.Children(func() {
+					rawText(c, lbl).FontSize(11.5).FontWeight(onOff(on, 700, 500)).FontFeatures("tnum").
+						TextColor(white).SingleLine()
+				})
+				if btn.Clicked() {
+					a.setComicWebtoonWidthPct(pct)
+				}
+			}
+		})
 	})
 }
 

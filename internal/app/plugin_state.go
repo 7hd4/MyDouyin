@@ -1189,9 +1189,15 @@ func (a *app) pluginEscape() bool {
 		return a.fqEscape() // its drawers and popovers first, then out of the book
 	}
 	if p != nil {
-		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil && top.comicReader.tocOpen {
-			top.comicReader.tocOpen = false
-			return true
+		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil {
+			if top.comicReader.widthMenuOpen {
+				top.comicReader.widthMenuOpen = false
+				return true
+			}
+			if top.comicReader.tocOpen {
+				top.comicReader.tocOpen = false
+				return true
+			}
 		}
 	}
 	if a.pluginFeedEscape(p) {
