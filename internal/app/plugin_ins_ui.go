@@ -833,23 +833,12 @@ func (a *app) pluginInsNotePanel(c *ui.Context, p *pluginApp, key string, card p
 				desc = pluginFirstNonEmpty(detail.Description, detail.Card.Description, card.Description, detail.Card.Title, card.Title)
 			}
 			if desc != "" {
-				ui.Row(c.Key(key+"-caption")).Gap(10).AlignItems(ui.Start).Children(func() {
-					a.pluginPersonButton(c, p, key+"-cap-av", who, func(bool) {
-						a.pluginAvatar(c, p, avatar, handle, 32)
-					})
-					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						if handle != "" {
-							a.pluginPersonButton(c, p, key+"-cap-handle", who, func(hovered bool) {
-								rawText(c, handle).FontSize(13.5).FontWeight(600).
-									TextColor(onOff(hovered, pal.text, pal.strong)).SingleLine()
-							})
-						}
-						a.pluginNoteText(c, p, key+"-desc", desc, noteText{size: 14, at: at, links: true}).
-							LineHeight(1.5).TextColor(pal.text).Selectable()
-						if timeText != "" {
-							rawText(c, timeText).FontSize(12).TextColor(pal.faint)
-						}
-					})
+				ui.Column(c.Key(key+"-caption")).Gap(6).Children(func() {
+					a.pluginNoteText(c, p, key+"-desc", desc, noteText{size: 14, at: at, links: true}).
+						LineHeight(1.5).TextColor(pal.text).Selectable()
+					if timeText != "" {
+						rawText(c, timeText).FontSize(12).TextColor(pal.faint)
+					}
 				})
 				ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 			}

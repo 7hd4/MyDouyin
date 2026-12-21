@@ -1217,6 +1217,15 @@ func TestPluginInsWebAlignedPagesAndHashtagMentionNavigation(t *testing.T) {
 	if captionHits != 1 {
 		t.Fatalf("caption occurrence count = %d, want 1 (must not duplicate); texts=%q", captionHits, tt.Texts())
 	}
+	authorBtnCount := 0
+	for _, info := range tt.AccessAll() {
+		if info.Name == "natgeo" && info.Bounds.H > 0 {
+			authorBtnCount++
+		}
+	}
+	if authorBtnCount != 1 {
+		t.Fatalf("author button count in post modal = %d, want 1 (header and caption author merged); texts=%q", authorBtnCount, tt.Texts())
+	}
 
 	if err := tt.Click("#photography"); err != nil {
 		t.Fatalf("click #photography: %v; texts=%q", err, tt.Texts())
