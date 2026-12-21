@@ -941,7 +941,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(schema.title, "Emby 服务器设置")
         let getReq = try XCTUnwrap(MockURLProtocol.last)
         XCTAssertEqual(getReq.request.httpMethod, "GET")
-        XCTAssertEqual(getReq.request.url?.path(), "/api/v1/modes/emby/settings")
+        XCTAssertEqual(getReq.request.url?.path, "/api/v1/modes/emby/settings")
 
         MockURLProtocol.respond(200, try fixtureData("pluginSettingActionResult"))
         let result = try await client.pluginSettingAction(
@@ -953,7 +953,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(result.message, "已连接并保存服务器")
         let postReq = try XCTUnwrap(MockURLProtocol.last)
         XCTAssertEqual(postReq.request.httpMethod, "POST")
-        XCTAssertEqual(postReq.request.url?.path(), "/api/v1/modes/emby/settings/action")
+        XCTAssertEqual(postReq.request.url?.path, "/api/v1/modes/emby/settings/action")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: postReq.body) as? [String: Any])
         XCTAssertEqual(body["actionId"] as? String, "save_server")
         let payload = try XCTUnwrap(body["payload"] as? [String: String])

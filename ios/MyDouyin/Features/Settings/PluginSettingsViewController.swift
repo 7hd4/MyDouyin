@@ -932,7 +932,13 @@ private final class PluginSettingSelectCell: UITableViewCell {
         var config = UIButton.Configuration.plain()
         config.baseForegroundColor = Theme.textSecondary
         config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 0)
-        config.indicator = .popup
+        if #available(iOS 16.0, *) {
+            config.indicator = .popup
+        } else {
+            config.image = UIImage(systemName: "chevron.up.chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+            config.imagePlacement = .trailing
+            config.imagePadding = 4
+        }
         pickerButton.configuration = config
         pickerButton.showsMenuAsPrimaryAction = true
         pickerButton.setContentHuggingPriority(.required, for: .horizontal)
