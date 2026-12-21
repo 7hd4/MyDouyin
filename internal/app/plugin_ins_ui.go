@@ -294,6 +294,8 @@ func (a *app) pluginInsEmptyState(c *ui.Context, p *pluginApp, ch plugin.Channel
 	switch {
 	case l.loading || !l.loaded && l.err == "":
 		ui.Text(c, tl("正在加载帖子…")).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
+	case l.loaded && p.waterfallTab(ch) == "following":
+		ui.Text(c, tl("关注账户后，这里会显示他们的最新动态")).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 	case l.loaded:
 		ui.Text(c, tl("暂无帖子")).FontSize(13.5).TextColor(pal.muted).Padding(20, 0)
 	}
