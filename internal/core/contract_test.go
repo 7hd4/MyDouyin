@@ -58,6 +58,7 @@ func contractFixtures() map[string]any {
 	settings.KnownModes = append([]Mode(nil), AllModes...)
 	settings.TapToPause = TapToPauseSingle
 	settings.DoubleTapLike = false
+	settings.DoubleTapSeek = false
 	settings.BackgroundPlayback = true
 	settings.Incognito = true
 	settings.RefreshOnEnter = true

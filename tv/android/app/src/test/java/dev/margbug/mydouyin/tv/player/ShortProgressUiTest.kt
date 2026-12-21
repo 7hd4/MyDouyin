@@ -362,6 +362,33 @@ class ShortProgressUiTest {
         }
     }
 
+    /** #1231: 双击快进/后退 off, a double tap at the long player's side seeks nothing; on, it seeks back 10 s. */
+    @Test
+    @Config(qualifiers = "sw412dp-w412dp-h915dp-port-xhdpi")
+    fun longPlayerSideDoubleTapSeeksOnlyWhileTheSwitchIsOn() {
+        val vm = createReadyVm()
+        vm.pinTapToPause(TapToPause.SINGLE)
+        val player = FakePlayerState(45_000L, 180_000L, playing = true)
+        val session = douyinSession().copy(source = Mode.BILI, isVertical = false)
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        composeRule.runOnIdle {
+            attachPlayer(vm.playback, player.asExoPlayer())
+            vm.intent(UiIntent.PlayLong(live = false))
+            vm.playback.applyOpenedState(session, PlayRequest(session.source, session.id))
+        }
+        val stage = composeRule.onNodeWithTag(LONG_STAGE_TAG)
+
+        stage.performTouchInput { doubleClick(Offset(width * 0.1f, height * 0.5f)) }
+        composeRule.waitForIdle()
+        assertEquals(listOf(35_000L), player.seeks)
+
+        player.seeks.clear()
+        composeRule.runOnIdle { vm.pinSettings { it.copy(doubleTapSeek = false) } }
+        stage.performTouchInput { doubleClick(Offset(width * 0.1f, height * 0.5f)) }
+        composeRule.waitForIdle()
+        assertTrue(player.seeks.isEmpty())
+    }
+
     /** #985: holding for 2× in the phone 红果 feed showed 「2.0x 倍速播放中」 over 「▶▶ 2× 倍速中」. */
     @Test
     @Config(qualifiers = "sw412dp-w412dp-h915dp-port-xhdpi")
