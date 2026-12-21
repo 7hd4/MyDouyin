@@ -522,10 +522,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     }
 
     private var embeddedBottomOverlayClearance: CGFloat {
-        if isShowingImmersiveSwipe && traitCollection.horizontalSizeClass != .regular {
-            return 0
-        }
-        return mainShell?.compactTabBarClearance ?? 0
+        mainShell?.compactTabBarClearance ?? 0
     }
 
     /// Updates the embedded swipe stream's bottom overlay clearance (Tab Bar / Mini Audio Bar).
