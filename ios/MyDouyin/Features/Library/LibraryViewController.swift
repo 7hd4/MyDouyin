@@ -863,12 +863,30 @@ final class LibraryViewController: UIViewController {
             guard let self else { return }
             do {
                 try await self.store.setCollectedRemotely(false, card: card)
-                self.shelfResults[card.source]?.items.removeAll { $0.id == card.id }
-                self.rebuildSections()
+                if card.source == .hongguo {
+                    self.loadRemoteShelves(for: .collections)
+                } else {
+                    self.shelfResults[card.source]?.items.removeAll { $0.id == card.id }
+                    self.rebuildSections()
+                }
                 ToastPresenter.show("已取消收藏「\(card.title)」", in: self)
             } catch {
                 ToastPresenter.show("取消收藏失败：\(error.localizedDescription)", in: self)
             }
+        }
+    }
+
+    private func uncollectAllSeasons(_ card: MediaCard, seasons: [HongguoSeasonGrouper.TrackedSeason]) {
+        Task { [weak self] in
+            guard let self else { return }
+            let targets = seasons.filter { !$0.isResume }
+            var failed = 0
+            for s in (targets.isEmpty ? seasons : targets) {
+                do { try await self.store.setCollectedRemotely(false, card: HongguoSeasonGrouper.card(from: card, season: s)) }
+                catch { failed += 1 }
+            }
+            self.loadRemoteShelves(for: .collections)
+            ToastPresenter.show(failed == 0 ? "已取消「\(card.title)」全部追剧" : "部分季取消失败，请刷新重试", in: self)
         }
     }
 
@@ -1136,12 +1154,23 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
 
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
                 guard let self else { return nil }
-                var actions: [UIAction] = [
+                var actions: [UIMenuElement] = [
                     UIAction(title: "查看详情", image: UIImage(systemName: "info.circle")) { [weak self] _ in
                         guard let self else { return }
                         self.router.openDetail(for: card, from: self)
                     }
                 ]
+                let trackedSeasons = card.source == .hongguo ? HongguoSeasonGrouper.trackedSeasons(from: card) : []
+                if trackedSeasons.count > 1 {
+                    let seasonItems = trackedSeasons.map { s in
+                        UIAction(title: s.episode > 0 ? "\(s.label) · 看到第\(s.episode)集" : s.label, image: UIImage(systemName: s.id == card.id ? "play.circle.fill" : "play.circle")) { [weak self] _ in
+                            guard let self else { return }
+                            let target = HongguoSeasonGrouper.card(from: card, season: s)
+                            self.router.openDramaBinge(card: target, detail: nil, episodeIndex: target.startEpisodeIndex, from: self)
+                        }
+                    }
+                    actions.append(UIMenu(title: "切换季（共 \(trackedSeasons.count) 季）", image: UIImage(systemName: "rectangle.stack"), children: seasonItems))
+                }
                 if card.source.isReaderMode {
                     actions.append(UIAction(title: "继续阅读", image: UIImage(systemName: "book")) { [weak self] _ in
                         guard let self else { return }
@@ -1155,13 +1184,15 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
                 }
                 if isInCollectionsTab {
                     let isBookshelf = card.source.isReaderMode || card.source.isComicMode
-                    actions.append(UIAction(
-                        title: isBookshelf ? "移出书架" : "取消收藏",
-                        image: UIImage(systemName: "bookmark.slash"),
-                        attributes: .destructive
-                    ) { [weak self] _ in
+                    let uncollectTitle = trackedSeasons.count > 1 ? "取消\(card.extra["trackedPrimarySeasonLabel"]?.stringValue ?? "当前季")收藏" : (isBookshelf ? "移出书架" : "取消收藏")
+                    actions.append(UIAction(title: uncollectTitle, image: UIImage(systemName: "bookmark.slash"), attributes: .destructive) { [weak self] _ in
                         self?.uncollect(card)
                     })
+                    if trackedSeasons.count > 1 {
+                        actions.append(UIAction(title: "取消整剧收藏（共 \(trackedSeasons.count) 季）", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                            self?.uncollectAllSeasons(card, seasons: trackedSeasons)
+                        })
+                    }
                 }
                 return UIMenu(title: card.title, children: actions)
             }

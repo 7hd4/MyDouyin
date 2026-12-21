@@ -939,18 +939,32 @@ final class AppStore {
         _ = toggleCollection(card)
     }
 
+    /// Notifies Hongguo 追剧 views (Browse & Library) to invalidate and refetch their track lists (#1267).
+    func notifyHongguoTrackChanged() {
+        NotificationCenter.default.post(name: .myDouyinHongguoDidSync, object: self)
+    }
+
     /// Collects (追剧, 书架, 收藏) or un-collects the card in its platform account (POST /api/v1/play/interact).
     /// The local mark flips at once and flips back when the core refuses; demo data only flips it.
     /// Returns the collect count the core reports (0 when it has none).
     @discardableResult
     func setCollectedRemotely(_ collected: Bool, card: MediaCard) async throws -> Int64 {
         setCollected(collected, card: card)
-        guard !usesMockData else { return 0 }
+        guard !usesMockData else {
+            if card.source == .hongguo {
+                notifyHongguoTrackChanged()
+            }
+            return 0
+        }
         do {
-            return try await client().interact(CoreInteraction(
+            let count = try await client().interact(CoreInteraction(
                 source: card.source,
                 id: card.id, authorId: card.authorId, action: .collect, on: collected
             )).favoriteCount
+            if card.source == .hongguo {
+                notifyHongguoTrackChanged()
+            }
+            return count
         } catch {
             setCollected(!collected, card: card)
             throw error

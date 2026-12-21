@@ -383,6 +383,9 @@ final class MediaDetailViewController: UIViewController {
                 let fetched = try await repository.detail(for: targetCard)
                 guard !Task.isCancelled, let self else { return }
                 self.loadedSeasonDetails[expectedId] = fetched
+                if !self.store.usesMockData {
+                    self.store.setCollected(fetched.collected, card: fetched.card)
+                }
                 self.detailStatusView.configure(loading: false, message: nil)
                 if self.selectedSeasonIndex == index {
                     self.selectedRouteIndex = 0
@@ -630,7 +633,7 @@ final class MediaDetailViewController: UIViewController {
     }
 
     private func makeMoreMenu() -> UIMenu {
-        let collected = store.isCollected(card)
+        let collected = store.isCollected(activeSeasonCard)
         let collectLabel = collected
             ? (isBookshelfMode ? "移出书架" : "取消追剧 / 收藏")
             : (isBookshelfMode ? "加入书架" : "追剧 / 收藏")
@@ -1525,6 +1528,7 @@ final class MediaDetailViewController: UIViewController {
         rebuildEpisodes()
         rebuildRelatedShelf()
         updateBottomCommentsRow()
+        refreshCollectState()
     }
 
     private func seasonArcHeadline(for season: SeasonItem) -> String {
@@ -1926,7 +1930,7 @@ final class MediaDetailViewController: UIViewController {
     }
 
     private func refreshCollectState() {
-        let collected = store.isCollected(card)
+        let collected = store.isCollected(activeSeasonCard)
         collectButton.configure(
             symbolName: collected ? "star.fill" : "star",
             tint: collected ? UIColor(hex: 0xFFCA4B) : .white,
@@ -2422,13 +2426,15 @@ final class MediaDetailViewController: UIViewController {
 
     /// Queues the episode the primary button would play (POST /api/v1/downloads).
     @objc private func didTapDownload() {
-        let route = detail.routes.first { $0.id == detail.resumeRouteId } ?? detail.routes.first
-        let index = detail.resumeEpisodeIndex
+        let currentDetail = activeSeasonDetail
+        let targetCard = activeSeasonCard
+        let route = currentDetail.routes.first { $0.id == currentDetail.resumeRouteId } ?? currentDetail.routes.first
+        let index = currentDetail.resumeEpisodeIndex
         let episodeId = route?.episodes.first { $0.index == index }?.id ?? ""
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.store.enqueueDownload(for: self.card, episodeIndex: index, episodeId: episodeId, routeId: route?.id ?? "")
+                try await self.store.enqueueDownload(for: targetCard, episodeIndex: index, episodeId: episodeId, routeId: route?.id ?? "")
                 ToastPresenter.show("已加入离线下载", in: self)
             } catch {
                 ToastPresenter.show("下载失败：\(PlaybackEngine.message(for: error))", in: self)
@@ -2439,14 +2445,15 @@ final class MediaDetailViewController: UIViewController {
     /// Collects in the platform account (POST /api/v1/play/interact); rolls back with a toast on a refusal.
     @objc private func didTapCollect() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let wanted = !store.isCollected(card)
+        let targetCard = activeSeasonCard
+        let wanted = !store.isCollected(targetCard)
         let actionWord = isBookshelfMode
             ? "书架"
-            : ((card.source == .hongguo || card.source == .renren || !detail.seasons.isEmpty) ? "追剧列表" : "收藏")
+            : ((targetCard.source == .hongguo || targetCard.source == .renren || !detail.seasons.isEmpty) ? "追剧列表" : "收藏")
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.store.setCollectedRemotely(wanted, card: self.card)
+                try await self.store.setCollectedRemotely(wanted, card: targetCard)
                 ToastPresenter.show(wanted ? "已加入\(actionWord)" : "已移出\(actionWord)", in: self)
             } catch {
                 ToastPresenter.show("操作失败：\(error.localizedDescription)", in: self)
