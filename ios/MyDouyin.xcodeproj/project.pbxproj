@@ -32,6 +32,7 @@
 		5417D7834C06078F41233CFF /* MyDouyinCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA6AF1ACBD4D34EFEF234940 /* MyDouyinCore.xcframework */; };
 		5ACEF490741310B6BA5B84B1 /* ZhihuArticleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E290812F2AFAF40CF327661 /* ZhihuArticleViewController.swift */; };
 		603C5149E08C7987F374B1A3 /* MiniAudioBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7278BB5839C2D6D1D4452DE8 /* MiniAudioBarView.swift */; };
+		60EFF92D75C9C530B561ACEB /* TweetDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55FB6CF561827FE68CFFD01C /* TweetDetailViewController.swift */; };
 		61D73CF8D54E565813E02597 /* ComicSourcesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F56DA80D0775AB42794C81 /* ComicSourcesViewController.swift */; };
 		664988320755747159CB9D3A /* AudioPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55B37C5153590502C776B1B5 /* AudioPlayerViewController.swift */; };
 		6E21C7D71AE58FDB45CDC9D7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 746424753E8BE47B71860B3A /* Assets.xcassets */; };
@@ -42,6 +43,7 @@
 		86B3EC509D72279E4CE5A945 /* CompanionQRScannerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A679A947AFC0866BDA4D7372 /* CompanionQRScannerViewController.swift */; };
 		8E3F3CCD908BB238E161B496 /* PluginMarket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56B5EDB47BE8C3155C123DB3 /* PluginMarket.swift */; };
 		8E975B60602C9A2F98825BD2 /* CommentsSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45DEA00360F71D8623450E5D /* CommentsSheetController.swift */; };
+		952923F798F3625D5969E53C /* TwitterTimelineAndYouTubeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E3E3EF47297A126B7DFADA /* TwitterTimelineAndYouTubeTests.swift */; };
 		9A5815629FA2FFC9EBEBBDE6 /* PluginMarketTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8088E004DA0ACD737C67F64 /* PluginMarketTests.swift */; };
 		9AFC7A36CEC6604CC7FE0521 /* SidebarCollapseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7252EF789F06F859890386DB /* SidebarCollapseTests.swift */; };
 		A291933C9F661040361CB5FD /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98C8920D97CB0103C2D56BE0 /* Theme.swift */; };
@@ -126,6 +128,7 @@
 		51889208F75BD4B17A613925 /* PlaybackEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngineTests.swift; sourceTree = "<group>"; };
 		54BF79E19CBE8D8AA4B6F6F7 /* ModeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeRegistry.swift; sourceTree = "<group>"; };
 		55B37C5153590502C776B1B5 /* AudioPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlayerViewController.swift; sourceTree = "<group>"; };
+		55FB6CF561827FE68CFFD01C /* TweetDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TweetDetailViewController.swift; sourceTree = "<group>"; };
 		56B5EDB47BE8C3155C123DB3 /* PluginMarket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginMarket.swift; sourceTree = "<group>"; };
 		5B952ED822C97B36A572F075 /* InteractiveSwipeBack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InteractiveSwipeBack.swift; sourceTree = "<group>"; };
 		61F56DA80D0775AB42794C81 /* ComicSourcesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicSourcesViewController.swift; sourceTree = "<group>"; };
@@ -160,6 +163,7 @@
 		CC605C8BECDD51CCEEC13203 /* FanqieAudioPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FanqieAudioPlayer.swift; sourceTree = "<group>"; };
 		CE9E17C6E62A65A6CF5E92F5 /* NativeTTSPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTTSPlayer.swift; sourceTree = "<group>"; };
 		CFBCE2F59325F28791B89CEE /* LongPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongPlayerViewController.swift; sourceTree = "<group>"; };
+		D0E3E3EF47297A126B7DFADA /* TwitterTimelineAndYouTubeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TwitterTimelineAndYouTubeTests.swift; sourceTree = "<group>"; };
 		D63D862F2CF54AF71F835FCF /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		D8088E004DA0ACD737C67F64 /* PluginMarketTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginMarketTests.swift; sourceTree = "<group>"; };
 		D82BB3B1F2569140B03E86AD /* CoreContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreContractTests.swift; sourceTree = "<group>"; };
@@ -264,6 +268,7 @@
 				2E93A335161075E76A9AA8B4 /* MediaDetailViewController.swift */,
 				0A626F25DC566B44FC245118 /* PhotoNoteText.swift */,
 				CBC26884651A0D6FC565A219 /* PhotoNoteViewController.swift */,
+				55FB6CF561827FE68CFFD01C /* TweetDetailViewController.swift */,
 				0E290812F2AFAF40CF327661 /* ZhihuArticleViewController.swift */,
 			);
 			path = Detail;
@@ -425,6 +430,7 @@
 				D8088E004DA0ACD737C67F64 /* PluginMarketTests.swift */,
 				7252EF789F06F859890386DB /* SidebarCollapseTests.swift */,
 				2FCCDFAE86781592262D5BC6 /* StartupAndHongguoPillTests.swift */,
+				D0E3E3EF47297A126B7DFADA /* TwitterTimelineAndYouTubeTests.swift */,
 				9E07A52C88D386BE1DC404B2 /* TwitterWebLoginTests.swift */,
 				8C66E8B87DC0438DD548D507 /* UnifiedPluginTests.swift */,
 				47B65947B9E7951111B3F6D2 /* ZhihuFeedDesignTests.swift */,
@@ -552,6 +558,7 @@
 				9A5815629FA2FFC9EBEBBDE6 /* PluginMarketTests.swift in Sources */,
 				9AFC7A36CEC6604CC7FE0521 /* SidebarCollapseTests.swift in Sources */,
 				E9470E50B2F1943AF3BA5A46 /* StartupAndHongguoPillTests.swift in Sources */,
+				952923F798F3625D5969E53C /* TwitterTimelineAndYouTubeTests.swift in Sources */,
 				3177E8FBC0B54AEF36D5973C /* TwitterWebLoginTests.swift in Sources */,
 				E4F4C0D5D7C255100A33E96A /* UnifiedPluginTests.swift in Sources */,
 				295CB768E5B66680FF66F45E /* ZhihuFeedDesignTests.swift in Sources */,
@@ -621,6 +628,7 @@
 				EBD32DA0AD97AE1A184084B1 /* ShortFeedViewController.swift in Sources */,
 				4B71B2EBF7A007491F69ACB6 /* SubtitleEngine.swift in Sources */,
 				A291933C9F661040361CB5FD /* Theme.swift in Sources */,
+				60EFF92D75C9C530B561ACEB /* TweetDetailViewController.swift in Sources */,
 				5ACEF490741310B6BA5B84B1 /* ZhihuArticleViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -1515,6 +1515,15 @@ final class AppStore {
         return (actions.liked, actions.likeCount)
     }
 
+    /// Reposts or un-reposts a timeline post (POST /api/v1/play/interact with `repost`).
+    func setReposted(_ on: Bool, card: MediaCard) async throws -> (reposted: Bool, shareCount: Int64) {
+        guard !usesMockData else { return (on, 0) }
+        let actions = try await client().interactRaw(
+            source: card.source, id: card.id, authorId: card.authorId, action: "repost", on: on
+        )
+        return (on, actions.shareCount)
+    }
+
     /// Follows or unfollows a creator (POST /api/v1/play/interact with `follow`); returns the core's answer.
     func setFollowing(_ on: Bool, source: ModeID, id: String, authorId: String) async throws -> Bool {
         guard !usesMockData else { return on }

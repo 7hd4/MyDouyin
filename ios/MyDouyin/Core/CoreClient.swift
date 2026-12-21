@@ -264,6 +264,19 @@ final class CoreClient: Sendable {
         try await send("POST", ["play", "interact"], body: interaction)
     }
 
+    func interactRaw(source: ModeID, id: String, authorId: String, action: String, on: Bool) async throws -> CorePlayActions {
+        struct RawInteraction: Encodable {
+            let source: ModeID
+            let id: String
+            let authorId: String
+            let action: String
+            let on: Bool
+        }
+        return try await send("POST", ["play", "interact"], body: RawInteraction(
+            source: source, id: id, authorId: authorId, action: action, on: on
+        ))
+    }
+
     /// One danmaku segment; `endpoint` is the session's relative or absolute endpoint.
     func danmaku(endpoint: String, segment: Int) async throws -> [CoreDanmakuItem] {
         guard let url = Self.setting("seg", to: String(segment), in: try resolve(endpoint)) else {

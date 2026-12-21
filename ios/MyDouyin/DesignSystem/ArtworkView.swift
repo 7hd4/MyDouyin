@@ -312,6 +312,7 @@ final class AvatarBadgeView: UIView {
     private let initialLabel = UILabel()
     private let imageView = NonIntrinsicImageView()
     private let remoteLoader = RemoteImageLoader()
+    private var isSquareAvatar = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -349,11 +350,19 @@ final class AvatarBadgeView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2
+        if isSquareAvatar {
+            layer.cornerRadius = min(8, bounds.height * 0.22)
+            layer.cornerCurve = .continuous
+        } else {
+            layer.cornerRadius = bounds.height / 2
+            layer.cornerCurve = .circular
+        }
         gradient.frame = bounds
     }
 
-    func configure(name: String, mood: ArtworkMood, fontSize: CGFloat = 14, avatarURL: URL? = nil) {
+    func configure(name: String, mood: ArtworkMood, fontSize: CGFloat = 14, avatarURL: URL? = nil, square: Bool = false) {
+        isSquareAvatar = square
+        setNeedsLayout()
         let p = MediaArtworkView.palette(for: mood)
         gradient.colors = [p.1.cgColor, p.3.cgColor]
         initialLabel.font = .systemFont(ofSize: fontSize, weight: .semibold)

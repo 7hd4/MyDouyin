@@ -383,6 +383,10 @@ func (p *pluginMode) isSocialFeedLayout() bool {
 	return l == plugin.LayoutWaterfall || l == plugin.LayoutTimeline
 }
 
+func (p *pluginMode) isTimelineLayout() bool {
+	return p.manifest().Layout == plugin.LayoutTimeline
+}
+
 func (p *pluginMode) isArticleFeedLayout() bool {
 	return p.manifest().Layout == plugin.LayoutFeed
 }
@@ -807,7 +811,208 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 	if c.AvatarURL != "" {
 		card.Extra["authorAvatar"] = p.mediaImageURL(c.AvatarURL)
 	}
+	if p.isTimelineLayout() {
+		p.populateTimelineCardExtra(&card, c)
+	}
 	return card
+}
+
+func (p *pluginMode) populateTimelineCardExtra(card *MediaCard, c plugin.CatalogCard) {
+	if card.Extra == nil {
+		card.Extra = map[string]any{}
+	}
+	if c.AuthorHandle != "" {
+		card.Extra["authorHandle"] = c.AuthorHandle
+	}
+	if c.AuthorVerified != "" {
+		card.Extra["authorVerified"] = c.AuthorVerified
+	}
+	if c.AuthorAvatarSquare {
+		card.Extra["authorAvatarSquare"] = true
+	}
+	if c.RepostedBy != "" {
+		card.Extra["repostedBy"] = c.RepostedBy
+	}
+	if c.Pinned {
+		card.Extra["pinned"] = true
+	}
+	if t := strings.TrimSpace(c.TimeText); t != "" {
+		card.Extra["pubTime"] = t
+	}
+	if ft := strings.TrimSpace(c.Description); ft != "" {
+		card.Extra["fullText"] = ft
+	}
+	if c.Translation != nil && strings.TrimSpace(c.Translation.Text) != "" {
+		card.Extra["translation"] = timelineTranslationMap(c.Translation)
+	}
+	if c.Translatable {
+		card.Extra["translatable"] = true
+	}
+	if c.Playable {
+		card.Extra["playable"] = true
+	}
+	if len(c.Media) > 0 {
+		mediaList := make([]map[string]any, 0, len(c.Media))
+		for _, m := range c.Media {
+			u := p.mediaImageURL(m.URL)
+			if u == "" {
+				continue
+			}
+			item := map[string]any{"url": u}
+			if m.Width > 0 {
+				item["width"] = m.Width
+			}
+			if m.Height > 0 {
+				item["height"] = m.Height
+			}
+			mediaList = append(mediaList, item)
+		}
+		if len(mediaList) > 0 {
+			card.Extra["media"] = mediaList
+		}
+	}
+	if lc := c.LinkCard; lc != nil && (lc.URL != "" || lc.Title != "" || lc.Domain != "" || lc.ImageURL != "") {
+		m := map[string]any{}
+		if lc.Kind != "" {
+			m["kind"] = lc.Kind
+		}
+		if lc.URL != "" {
+			m["url"] = lc.URL
+		}
+		if lc.Domain != "" {
+			m["domain"] = lc.Domain
+		}
+		if lc.Title != "" {
+			m["title"] = lc.Title
+		}
+		if lc.Description != "" {
+			m["description"] = lc.Description
+		}
+		if lc.ImageURL != "" {
+			m["thumbUrl"] = p.mediaImageURL(lc.ImageURL)
+		}
+		if lc.ImageAspect > 0 {
+			m["imageAspect"] = lc.ImageAspect
+		}
+		card.Extra["linkCard"] = m
+	}
+	if q := c.Quoted; q != nil && q.ID != "" {
+		qm := map[string]any{"id": q.ID}
+		if q.AuthorID != "" {
+			qm["authorId"] = q.AuthorID
+		}
+		if q.AuthorToken != "" {
+			qm["authorToken"] = q.AuthorToken
+		}
+		if q.AuthorName != "" {
+			qm["authorName"] = q.AuthorName
+		}
+		if q.AuthorHandle != "" {
+			qm["authorHandle"] = q.AuthorHandle
+		}
+		if q.AuthorAvatar != "" {
+			qm["authorAvatar"] = p.mediaImageURL(q.AuthorAvatar)
+		}
+		if q.AuthorVerified != "" {
+			qm["authorVerified"] = q.AuthorVerified
+		}
+		if q.AuthorAvatarSquare {
+			qm["authorAvatarSquare"] = true
+		}
+		if q.TimeText != "" {
+			qm["timeText"] = q.TimeText
+		}
+		if q.Text != "" {
+			qm["text"] = q.Text
+		}
+		if q.PosterURL != "" {
+			qm["posterUrl"] = p.mediaImageURL(q.PosterURL)
+		}
+		if q.PosterAspect > 0 {
+			qm["posterAspect"] = q.PosterAspect
+		}
+		if q.Playable {
+			qm["playable"] = true
+		}
+		if q.Translation != nil && strings.TrimSpace(q.Translation.Text) != "" {
+			qm["translation"] = timelineTranslationMap(q.Translation)
+		}
+		if q.Translatable {
+			qm["translatable"] = true
+		}
+		card.Extra["quoted"] = qm
+	}
+	if s := c.Social; s != nil {
+		p.mergeTimelineSocialExtra(card, s)
+	}
+}
+
+func (p *pluginMode) mergeTimelineSocialExtra(card *MediaCard, s *plugin.NoteSocial) {
+	if s == nil {
+		return
+	}
+	if card.Author == "" && s.AuthorName != "" {
+		card.Author = s.AuthorName
+	}
+	if card.AuthorID == "" && s.AuthorID != "" {
+		card.AuthorID = s.AuthorID
+	}
+	if s.AuthorHandle != "" && card.Extra["authorHandle"] == nil {
+		card.Extra["authorHandle"] = s.AuthorHandle
+	}
+	if s.AuthorVerified != "" && card.Extra["authorVerified"] == nil {
+		card.Extra["authorVerified"] = s.AuthorVerified
+	}
+	if s.AuthorAvatarSquare {
+		card.Extra["authorAvatarSquare"] = true
+	}
+	if s.AuthorAvatar != "" && card.Extra["authorAvatar"] == nil {
+		card.Extra["authorAvatar"] = p.mediaImageURL(s.AuthorAvatar)
+	}
+	if s.AuthorToken != "" && card.Extra["authorToken"] == nil {
+		card.Extra["authorToken"] = s.AuthorToken
+	}
+	if s.TimeText != "" && card.Extra["pubTime"] == nil {
+		card.Extra["pubTime"] = s.TimeText
+	}
+	if s.Likes > 0 {
+		card.Extra["likeCount"] = s.Likes
+	}
+	if s.Comments > 0 {
+		card.Extra["commentCount"] = s.Comments
+	}
+	if s.Shares > 0 {
+		card.Extra["repostCount"] = s.Shares
+	}
+	if s.Views > 0 {
+		card.Extra["viewCount"] = s.Views
+	}
+	if s.Collects > 0 {
+		card.Extra["collectCount"] = s.Collects
+	}
+	if s.Liked {
+		card.Extra["liked"] = true
+	}
+	if s.Collected {
+		card.Extra["collected"] = true
+	}
+	if s.Reposted {
+		card.Extra["reposted"] = true
+	}
+	if s.Following {
+		card.Extra["following"] = true
+	}
+}
+
+func timelineTranslationMap(tr *plugin.PostTranslation) map[string]any {
+	m := map[string]any{"text": strings.TrimSpace(tr.Text)}
+	if tr.SourceLang != "" {
+		m["sourceLang"] = tr.SourceLang
+	}
+	if tr.Provider != "" {
+		m["provider"] = tr.Provider
+	}
+	return m
 }
 
 func encodePluginEpisodeID(token, epID string) string {
@@ -1106,6 +1311,41 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 			card.Extra["liked"] = s.Liked
 			out.CanCollect, out.Collected = true, s.Collected
 			out.CanFollow, out.Followed = s.AuthorID != "", s.Following
+		}
+	}
+	if p.isTimelineLayout() {
+		if ft := strings.TrimSpace(det.Description); ft != "" {
+			card.Extra["fullText"] = ft
+		}
+		if det.Translation != nil && strings.TrimSpace(det.Translation.Text) != "" {
+			card.Extra["translation"] = timelineTranslationMap(det.Translation)
+		}
+		if len(det.Images) > 0 {
+			mediaList := make([]map[string]any, 0, len(det.Images))
+			for _, img := range det.Images {
+				u := p.mediaImageURL(img.URL)
+				if u == "" {
+					continue
+				}
+				item := map[string]any{"url": u}
+				if img.Width > 0 {
+					item["width"] = img.Width
+				}
+				if img.Height > 0 {
+					item["height"] = img.Height
+				}
+				mediaList = append(mediaList, item)
+			}
+			if len(mediaList) > 0 {
+				card.Extra["media"] = mediaList
+			}
+		}
+		if det.Social != nil {
+			p.mergeTimelineSocialExtra(&card, det.Social)
+			card.Extra["liked"] = det.Social.Liked
+			card.Extra["collected"] = det.Social.Collected
+			card.Extra["reposted"] = det.Social.Reposted
+			card.Extra["following"] = det.Social.Following
 		}
 	}
 	if p.isArticleFeedLayout() {

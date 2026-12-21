@@ -15,6 +15,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         AppPlatformChrome.configureWindowScene(windowScene)
 
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            let window = UIWindow(windowScene: windowScene)
+            window.rootViewController = UIViewController()
+            window.makeKeyAndVisible()
+            self.window = window
+            return
+        }
+
         let store = AppStore.shared
         AudioPlaybackManager.shared.install()
         store.bootstrapCore()

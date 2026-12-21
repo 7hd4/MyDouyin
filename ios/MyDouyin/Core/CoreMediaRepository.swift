@@ -344,17 +344,65 @@ final class CoreMediaRepository: AsyncMediaRepository {
             totalEpisodes: wire.totalEpisodes,
             isLive: wire.isLive,
             isVertical: wire.isVertical,
-            viewerCountText: wire.extra["viewCount"]?.stringValue ?? "",
+            viewerCountText: wire.extra["viewCount"]?.stringValue
+                ?? wire.extra["viewCount"]?.intValue.map(MediaFormat.compactCount)
+                ?? "",
             likeCountText: (wire.extra["likeCount"]?.intValue ?? wire.extra["likes"]?.intValue).map(MediaFormat.compactCount) ?? "",
             commentCountText: (wire.extra["commentCount"]?.intValue ?? wire.extra["comments"]?.intValue).map(MediaFormat.compactCount) ?? "",
             publishedText: wire.extra["pubTime"]?.stringValue ?? "",
             artworkMood: Self.mood(seed: wire.source.rawValue + "/" + wire.id),
             artworkMonogram: Self.monogram(wire.title),
-            coverURL: client.imageURL(for: wire.cover, source: wire.source.rawValue),
+            coverURL: resolveCardImageURL(wire.cover, source: wire.source.rawValue),
             ref: wire.ref,
-            extra: wire.extra,
-            authorAvatarURL: client.imageURL(for: wire.extra["authorAvatar"]?.stringValue ?? "", source: wire.source.rawValue)
+            extra: resolveExtraImages(wire.extra, source: wire.source.rawValue),
+            authorAvatarURL: resolveCardImageURL(wire.extra["authorAvatar"]?.stringValue ?? "", source: wire.source.rawValue)
         )
+    }
+
+    private func resolveCardImageURL(_ raw: String, source: String) -> URL? {
+        guard !raw.isEmpty else { return nil }
+        if raw.hasPrefix("/") {
+            return client.tokenizedURL(raw)
+        }
+        return client.imageURL(for: raw, source: source)
+    }
+
+    /// Resolves nested timeline image URLs (`media`, `linkCard.thumbUrl`, `quoted.authorAvatar`,
+    /// `quoted.posterUrl`) against the core endpoint so relative `/api/v1/image` paths load live.
+    private func resolveExtraImages(_ extra: [String: JSONValue], source: String) -> [String: JSONValue] {
+        guard extra["media"] != nil || extra["linkCard"] != nil || extra["quoted"] != nil else {
+            return extra
+        }
+        var out = extra
+        func resolveString(_ raw: String?) -> String? {
+            guard let raw, !raw.isEmpty else { return nil }
+            return resolveCardImageURL(raw, source: source)?.absoluteString ?? raw
+        }
+        if case .array(let items) = out["media"] {
+            out["media"] = .array(items.map { item in
+                guard case .object(var dict) = item else { return item }
+                if let resolved = resolveString(dict["url"]?.stringValue) {
+                    dict["url"] = .string(resolved)
+                }
+                return .object(dict)
+            })
+        }
+        if case .object(var lc) = out["linkCard"] {
+            if let resolved = resolveString(lc["thumbUrl"]?.stringValue) {
+                lc["thumbUrl"] = .string(resolved)
+            }
+            out["linkCard"] = .object(lc)
+        }
+        if case .object(var q) = out["quoted"] {
+            if let resolved = resolveString(q["authorAvatar"]?.stringValue) {
+                q["authorAvatar"] = .string(resolved)
+            }
+            if let resolved = resolveString(q["posterUrl"]?.stringValue) {
+                q["posterUrl"] = .string(resolved)
+            }
+            out["quoted"] = .object(q)
+        }
+        return out
     }
 
     /// The card as the core reads it back in a detail, play or progress request.

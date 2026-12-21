@@ -45,6 +45,10 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         case waterfall(title: String?, items: [MediaCard])
         /// A single-column Q&A and article feed (MyZhihu).
         case feedList(items: [MediaCard], showRanks: Bool)
+        /// X / Twitter full-width 2-tab underlined switcher (`为你推荐` | `正在关注`).
+        case timelineTabs(group: FilterGroupItem)
+        /// X / Twitter single-column microblog timeline stream.
+        case timelineList(items: [MediaCard])
         case tvboxSources(items: [TvboxSourceItem])
 
         var itemCount: Int {
@@ -66,6 +70,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             case .audioRows(_, let items): return items.count
             case .waterfall(_, let items): return items.count
             case .feedList(let items, _): return items.count
+            case .timelineTabs: return 1
+            case .timelineList(let items): return items.count
             case .tvboxSources(let items): return items.count
             }
         }
@@ -90,7 +96,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                 return ("已挂载片源与网盘", "")
             case .diskRows:
                 return ("网盘", "")
-            case .cinematicHero, .filterBar, .status, .multiLiveCallout, .continueResume, .feedList:
+            case .cinematicHero, .filterBar, .status, .multiLiveCallout, .continueResume, .feedList, .timelineTabs, .timelineList:
                 return nil
             }
         }
@@ -107,13 +113,14 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                  .bookRows(_, let items),
                  .audioRows(_, let items),
                  .waterfall(_, let items),
-                 .feedList(let items, _):
+                 .feedList(let items, _),
+                 .timelineList(let items):
                 return items.indices.contains(index) ? items[index] : nil
             case .continueResume(let card):
                 return index == 0 ? card : nil
             case .shelf(let shelf):
                 return shelf.items.indices.contains(index) ? shelf.items[index] : nil
-            case .filterBar, .status, .diskRows, .multiLiveCallout, .tvboxSources:
+            case .filterBar, .timelineTabs, .status, .diskRows, .multiLiveCallout, .tvboxSources:
                 return nil
             }
         }
@@ -130,13 +137,14 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                  .bookRows(_, let items),
                  .audioRows(_, let items),
                  .waterfall(_, let items),
-                 .feedList(let items, _):
+                 .feedList(let items, _),
+                 .timelineList(let items):
                 return items
             case .continueResume(let card):
                 return [card]
             case .shelf(let shelf):
                 return shelf.items
-            case .filterBar, .status, .diskRows, .multiLiveCallout, .tvboxSources:
+            case .filterBar, .timelineTabs, .status, .diskRows, .multiLiveCallout, .tvboxSources:
                 return []
             }
         }
@@ -179,12 +187,13 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     /// How a mode's browse page is composed, from what the mode serves and how it lays out.
     enum BrowseStyle: Equatable {
-        case hongguo, liveHub, shortVideo, landscape, poster, waterfall, feed, books, audio
+        case hongguo, liveHub, shortVideo, landscape, poster, waterfall, feed, timeline, books, audio
 
         static func of(_ mode: ModeID, firstAspect: MediaAspect?) -> BrowseStyle {
             // 红果 and 聚合直播 keep their own pages (compact rows, multi-room grid).
             if mode == .hongguo { return .hongguo }
             if mode == .live { return .liveHub }
+            if mode.isTimelineLayout { return .timeline }
             if mode.isWaterfallLayout { return .waterfall }
             if mode.isFeedLayout { return .feed }
             switch mode.content {
@@ -986,6 +995,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         collectionView.register(LiveRoomCardCell.self, forCellWithReuseIdentifier: LiveRoomCardCell.reuseId)
         collectionView.register(BookListRowCell.self, forCellWithReuseIdentifier: BookListRowCell.reuseId)
         collectionView.register(ZhihuFeedCardCell.self, forCellWithReuseIdentifier: ZhihuFeedCardCell.reuseId)
+        collectionView.register(XTimelineTabSwitcherCell.self, forCellWithReuseIdentifier: XTimelineTabSwitcherCell.reuseId)
+        collectionView.register(XTimelinePostCell.self, forCellWithReuseIdentifier: XTimelinePostCell.reuseId)
         collectionView.register(AudioRowCell.self, forCellWithReuseIdentifier: AudioRowCell.reuseId)
         collectionView.register(HongguoCompactRowCell.self, forCellWithReuseIdentifier: HongguoCompactRowCell.reuseId)
         collectionView.register(FilterChipBarCell.self, forCellWithReuseIdentifier: FilterChipBarCell.reuseId)
@@ -1175,6 +1186,33 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             let layoutSection = NSCollectionLayoutSection(group: group)
             layoutSection.interGroupSpacing = 0
             let sideInset: CGFloat = width >= 760 ? max(Theme.Space.lg, (width - 720) / 2) : 0
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(
+                top: 0,
+                leading: sideInset,
+                bottom: Theme.Space.xxl,
+                trailing: sideInset
+            )
+            return layoutSection
+
+        case .timelineTabs:
+            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(44))
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            let sideInset: CGFloat = width >= 760 ? max(Theme.Space.lg, (width - 640) / 2) : 0
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: sideInset, bottom: 0, trailing: sideInset)
+            return layoutSection
+
+        case .timelineList:
+            let itemSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0),
+                heightDimension: .estimated(240)
+            )
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.interGroupSpacing = 0
+            let sideInset: CGFloat = width >= 760 ? max(Theme.Space.lg, (width - 640) / 2) : 0
             layoutSection.contentInsets = NSDirectionalEdgeInsets(
                 top: 0,
                 leading: sideInset,
@@ -1463,7 +1501,10 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             immersiveTopBar.isHidden = true
             browseHeaderView.isHidden = false
             collectionView.isHidden = false
-            view.backgroundColor = Theme.canvas
+            let activeCanvas = mode.isTimelineLayout ? XTimelinePalette.canvas : Theme.canvas
+            view.backgroundColor = activeCanvas
+            collectionView.backgroundColor = activeCanvas
+            browseHeaderCanvasTint.backgroundColor = activeCanvas.withAlphaComponent(mode.isTimelineLayout ? 0.94 : 0.76)
 
             sections = buildSections(mode: mode, channel: currentChannel)
 
@@ -1838,7 +1879,11 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         let activeFilters = resolvedFilters(for: key, state: state)
         if !activeFilters.isEmpty {
             let heroCount = hasHero(result) ? 1 : 0
-            result.insert(.filterBar(groups: activeFilters, expanded: filtersExpanded), at: heroCount)
+            if mode.isTimelineLayout, activeFilters.count == 1, activeFilters[0].options.count == 2 {
+                result.insert(.timelineTabs(group: activeFilters[0]), at: heroCount)
+            } else {
+                result.insert(.filterBar(groups: activeFilters, expanded: filtersExpanded), at: heroCount)
+            }
         }
 
         let hasCards = !feed.gridItems.isEmpty || !feed.shelves.isEmpty || feed.hero != nil
@@ -2062,6 +2107,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             appendShelves()
             if !items.isEmpty {
                 result.append(.feedList(items: items, showRanks: channelId == "hot"))
+            }
+
+        case .timeline:
+            appendShelves()
+            if !items.isEmpty {
+                result.append(.timelineList(items: items))
             }
 
         case .poster:
@@ -2578,6 +2629,116 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             ToastPresenter.show("正在播放《\(card.title)》", in: self)
         }
     }
+
+    private func toggleTimelineAction(_ action: String, card: MediaCard) {
+        guard let key = currentFeedKey,
+              var state = feedStates[key],
+              let idx = state.items.firstIndex(where: { $0.id == card.id && $0.source == card.source }) else {
+            return
+        }
+        let original = state.items[idx]
+        var updated = original
+        let wanted: Bool
+        switch action {
+        case "like":
+            let was = original.extra["liked"]?.boolValue == true
+            wanted = !was
+            let prevCount = original.extra["likeCount"]?.intValue ?? 0
+            updated.extra["liked"] = .bool(wanted)
+            updated.extra["likeCount"] = .int(max(0, prevCount + (wanted ? 1 : -1)))
+        case "repost":
+            let was = original.extra["reposted"]?.boolValue == true
+            wanted = !was
+            let prevCount = original.extra["repostCount"]?.intValue ?? 0
+            updated.extra["reposted"] = .bool(wanted)
+            updated.extra["repostCount"] = .int(max(0, prevCount + (wanted ? 1 : -1)))
+        case "collect":
+            let was = original.extra["collected"]?.boolValue == true
+            wanted = !was
+            let prevCount = original.extra["collectCount"]?.intValue ?? 0
+            updated.extra["collected"] = .bool(wanted)
+            updated.extra["collectCount"] = .int(max(0, prevCount + (wanted ? 1 : -1)))
+        default:
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        state.items[idx] = updated
+        feedStates[key] = state
+        reloadFeedContent(scrollToTop: false)
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                switch action {
+                case "like":
+                    let res = try await self.store.setLiked(wanted, card: original)
+                    self.mutateTimelineItem(key: key, id: original.id, source: original.source) { item in
+                        item.extra["liked"] = .bool(res.liked)
+                        if res.likeCount > 0 { item.extra["likeCount"] = .int(Int(clamping: res.likeCount)) }
+                    }
+                case "repost":
+                    let res = try await self.store.setReposted(wanted, card: original)
+                    self.mutateTimelineItem(key: key, id: original.id, source: original.source) { item in
+                        item.extra["reposted"] = .bool(res.reposted)
+                        if res.shareCount > 0 { item.extra["repostCount"] = .int(Int(clamping: res.shareCount)) }
+                    }
+                case "collect":
+                    let count = try await self.store.setCollectedRemotely(wanted, card: original)
+                    self.mutateTimelineItem(key: key, id: original.id, source: original.source) { item in
+                        item.extra["collected"] = .bool(wanted)
+                        if count > 0 { item.extra["collectCount"] = .int(Int(clamping: count)) }
+                    }
+                default:
+                    break
+                }
+            } catch {
+                self.mutateTimelineItem(key: key, id: original.id, source: original.source) { item in
+                    item = original
+                }
+                ToastPresenter.show(PlaybackEngine.interactionFailure(error, source: original.source), in: self)
+            }
+        }
+    }
+
+    private func mutateTimelineItem(key: FeedKey, id: String, source: ModeID, mutate: (inout MediaCard) -> Void) {
+        guard var state = feedStates[key],
+              let idx = state.items.firstIndex(where: { $0.id == id && $0.source == source }) else {
+            return
+        }
+        mutate(&state.items[idx])
+        feedStates[key] = state
+        if key == currentFeedKey {
+            reloadFeedContent(scrollToTop: false)
+        }
+    }
+
+    private func openTimelineLink(_ url: URL, source: ModeID) {
+        if url.scheme == "mydouyin" {
+            if url.host() == "x-user" {
+                let handle = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                if !handle.isEmpty {
+                    router.openCreator(authorId: handle, name: "@\(handle)", source: source, from: self)
+                    return
+                }
+            }
+            router.handleIncomingURL(url)
+        } else {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    private func shareTimelineCard(_ card: MediaCard, from sourceView: UIView) {
+        let model = XTimelinePostModel(card: card)
+        var items: [Any] = [model.bodyText.isEmpty ? card.title : model.bodyText]
+        let handle = model.authorHandle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        if !card.id.isEmpty {
+            let path = handle.isEmpty ? "i/status/\(card.id)" : "\(handle)/status/\(card.id)"
+            if let url = URL(string: "https://x.com/\(path)") { items.append(url) }
+        }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = sourceView
+        present(sheet, animated: true)
+    }
 }
 
 // MARK: - UICollectionViewDataSource & Delegate
@@ -2824,6 +2985,63 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             }
             return cell
 
+        case .timelineTabs(let group):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: XTimelineTabSwitcherCell.reuseId,
+                for: indexPath
+            ) as? XTimelineTabSwitcherCell else { return UICollectionViewCell() }
+            let chosen = selectedFilter[group.key]
+            let selectedValue = (chosen != nil && group.options.contains(where: { $0.value == chosen }))
+                ? (chosen ?? "")
+                : (group.options.first?.value ?? "")
+            cell.configure(options: group.options, selectedValue: selectedValue) { [weak self] value in
+                self?.selectFilter(value, for: group)
+            }
+            return cell
+
+        case .timelineList(let items):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: XTimelinePostCell.reuseId,
+                for: indexPath
+            ) as? XTimelinePostCell else { return UICollectionViewCell() }
+            let card = items[indexPath.item]
+            cell.configure(with: card)
+            cell.onTapAuthor = { [weak self] in
+                guard let self, !card.creatorId.isEmpty || !card.author.isEmpty else { return }
+                self.router.openCreator(of: card, from: self)
+            }
+            cell.onTapReply = { [weak self] in
+                guard let self else { return }
+                self.router.openDetail(for: card, from: self)
+            }
+            cell.onTapRepost = { [weak self] in
+                self?.toggleTimelineAction("repost", card: card)
+            }
+            cell.onTapLike = { [weak self] in
+                self?.toggleTimelineAction("like", card: card)
+            }
+            cell.onTapBookmark = { [weak self] in
+                self?.toggleTimelineAction("collect", card: card)
+            }
+            cell.onTapShare = { [weak self] sourceView in
+                self?.shareTimelineCard(card, from: sourceView)
+            }
+            cell.onTapImage = { [weak self] idx, urls in
+                self?.present(ImageGalleryViewController(urls: urls, startIndex: idx), animated: true)
+            }
+            cell.onTapVideo = { [weak self] in
+                guard let self else { return }
+                self.router.openLongPlayer(card: card, episodeIndex: 0, multiLive: false, from: self)
+            }
+            cell.onTapLink = { [weak self] url in
+                self?.openTimelineLink(url, source: card.source)
+            }
+            cell.onTapQuoted = { [weak self] quoted in
+                guard let self else { return }
+                self.router.openDetail(for: quoted.asMediaCard(source: card.source), from: self)
+            }
+            return cell
+
         case .posterGrid(_, let items, let aspect):
             guard let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: DramaPosterCardCell.reuseId,
@@ -2935,7 +3153,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
         let section = sections[indexPath.section]
 
         switch section {
-        case .filterBar, .status, .multiLiveCallout:
+        case .filterBar, .timelineTabs, .status, .multiLiveCallout:
             return
         case .diskRows(let rows):
             if rows.indices.contains(indexPath.item) {

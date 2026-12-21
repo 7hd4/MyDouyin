@@ -58,6 +58,7 @@ struct ModeID: RawRepresentable, Hashable, Sendable, Codable, WireDefaultable, E
     var supportsComicSources: Bool { capabilities.contains(.comicSources) }
     var isWaterfallLayout: Bool { layout == .waterfall }
     var isFeedLayout: Bool { layout == .feed }
+    var isTimelineLayout: Bool { layout == .timeline }
     /// Whether works are creators' uploads (short video, video and note communities) rather than
     /// productions with a cast.
     var isCreatorCommunity: Bool { content == .shortVideo || group == .videoCommunity }
@@ -92,6 +93,8 @@ enum ModeLayout: String, Hashable, Sendable {
     case waterfall
     /// A single-column Q&A and article feed (MyZhihu).
     case feed
+    /// A single-column microblog timeline stream (MyTwitter / X).
+    case timeline
 }
 
 enum ModeGroup: String, CaseIterable, Hashable, Sendable {
@@ -202,7 +205,7 @@ struct ModeDescriptor: Hashable, Sendable {
     static func fallbackGroup(content: ModeContent, layout: ModeLayout) -> ModeGroup {
         switch content {
         case .reader, .audio, .comic, .feed: return .readListen
-        case .shortVideo, .drama, .video: return layout == .waterfall ? .videoCommunity : .vodDrama
+        case .shortVideo, .drama, .video: return (layout == .waterfall || layout == .timeline) ? .videoCommunity : .vodDrama
         }
     }
 

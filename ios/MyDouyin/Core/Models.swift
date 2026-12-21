@@ -129,6 +129,9 @@ struct MediaCard: Hashable, Sendable {
     var destination: CardDestination {
         let kind = extra["kind"]?.stringValue
         if kind == "user" || id.hasPrefix("user:") { return .creator }
+        if source.isTimelineLayout {
+            return .post
+        }
         if source.isFeedLayout {
             if extra["contentKind"]?.stringValue == "video" { return .player(.longPlayer) }
             return .post

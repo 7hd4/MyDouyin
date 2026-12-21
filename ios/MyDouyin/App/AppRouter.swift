@@ -120,11 +120,13 @@ final class AppRouter: AppRouting {
         }
     }
 
-    /// A feed article opens the Zhihu-style article page, a photo note its own note page,
-    /// and everything else the media detail page.
+    /// A timeline post opens the X-style tweet thread page, a feed article opens the Zhihu-style
+    /// article page, a photo note its own note page, and everything else the media detail page.
     func openDetail(for card: MediaCard, from presenter: UIViewController) {
         let vc: UIViewController
-        if card.source.isFeedLayout {
+        if card.source.isTimelineLayout {
+            vc = TweetDetailViewController(card: card, store: store, router: self)
+        } else if card.source.isFeedLayout {
             vc = ZhihuArticleViewController(card: card, store: store, router: self)
         } else if card.isGalleryNote {
             vc = PhotoNoteViewController(card: card, store: store, router: self)
