@@ -225,6 +225,8 @@ func (a *app) pluginDeclarativeWaterfallView(c *ui.Context, p *pluginApp) {
 					a.pluginInsReelsView(c, p, ch, l, prefix, owner, innerW)
 				case "note":
 					a.pluginNoteChannelView(c, p, ch, l, tabs, cur, prefix, owner, innerW)
+				case "social_home":
+					a.pluginInsHomeView(c, p, ch, l, tabs, cur, prefix, owner, innerW)
 				default:
 					a.pluginInsExploreView(c, p, ch, l, tabs, cur, prefix, owner, innerW)
 				}
@@ -781,7 +783,7 @@ func (a *app) pluginInsHomeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSp
 		if a.pluginInsEmptyState(c, p, ch, l, prefix+":"+owner) {
 			return
 		}
-		a.pluginInsMasonry(c, p, prefix+"-home-grid:"+owner, l, l.items, innerW, false)
+		a.pluginDeclarativeMasonry(c, p, prefix+"-home-grid:"+owner, l, l.items, innerW, ch)
 		a.pluginWaterfallFoot(c, p, prefix+":"+owner, l, func() { a.pluginWaterfallLoad(p, ch, true) })
 	})
 }

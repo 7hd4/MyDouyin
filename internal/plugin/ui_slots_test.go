@@ -410,8 +410,8 @@ func TestBuiltinInsPopulatesDeclarativeChannelsAndCardSlots(t *testing.T) {
 	for _, ch := range chans {
 		byID[ch.ID] = ch
 	}
-	if byID["home"].View != ChannelViewStream {
-		t.Fatalf("ins home view = %q, want stream", byID["home"].View)
+	if byID["home"].View != ChannelViewMasonry || byID["home"].EffectiveCardStyle() != "social_home" {
+		t.Fatalf("ins home channel = %+v", byID["home"])
 	}
 	if byID["explore"].View != ChannelViewMasonry || byID["explore"].EffectiveCardStyle() != "social" {
 		t.Fatalf("ins explore channel = %+v", byID["explore"])

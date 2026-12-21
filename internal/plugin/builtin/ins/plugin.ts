@@ -294,9 +294,9 @@ const HOME_CHANNEL = {
   title: "首页",
   kind: "grid",
   icon: "icons/home.svg",
-  view: "stream",
+  view: "masonry",
   viewOptions: {
-    cardStyle: "social",
+    cardStyle: "social_home",
   },
   filters: [
     {
