@@ -698,6 +698,13 @@ struct CoreLiveGroups: Codable, Sendable, Hashable {
 
 // MARK: - Fanqie (internal/core/mode_fanqie.go)
 
+struct CoreReadImage: Codable, Sendable, Hashable {
+    @Lenient var index: Int = 0
+    @Lenient var url: String = ""
+    /// Height over width (0 when unknown).
+    @Lenient var ratio: Double = 0
+}
+
 struct CoreReadChapter: Codable, Sendable, Hashable {
     @Lenient var bookId: String = ""
     @Lenient var bookTitle: String = ""
@@ -712,6 +719,7 @@ struct CoreReadChapter: Codable, Sendable, Hashable {
     @Lenient var paragraph: Int = 0
     @Lenient var locked: Bool = false
     @Lenient var notice: String = ""
+    @Lenient var images: [CoreReadImage] = []
 }
 
 struct CoreReadProgress: Codable, Sendable, Hashable {

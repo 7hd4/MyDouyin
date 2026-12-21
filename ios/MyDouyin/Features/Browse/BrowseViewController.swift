@@ -43,6 +43,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         case audioRows(title: String?, items: [MediaCard])
         /// A note community's two columns, each card at its cover's own shape.
         case waterfall(title: String?, items: [MediaCard])
+        /// A single-column Q&A and article feed (MyZhihu).
+        case feedList(items: [MediaCard], showRanks: Bool)
         case tvboxSources(items: [TvboxSourceItem])
 
         var itemCount: Int {
@@ -63,6 +65,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             case .bookRows(_, let items): return items.count
             case .audioRows(_, let items): return items.count
             case .waterfall(_, let items): return items.count
+            case .feedList(let items, _): return items.count
             case .tvboxSources(let items): return items.count
             }
         }
@@ -87,7 +90,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                 return ("已挂载片源与网盘", "")
             case .diskRows:
                 return ("网盘", "")
-            case .cinematicHero, .filterBar, .status, .multiLiveCallout, .continueResume:
+            case .cinematicHero, .filterBar, .status, .multiLiveCallout, .continueResume, .feedList:
                 return nil
             }
         }
@@ -103,7 +106,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                  .liveGrid(_, let items),
                  .bookRows(_, let items),
                  .audioRows(_, let items),
-                 .waterfall(_, let items):
+                 .waterfall(_, let items),
+                 .feedList(let items, _):
                 return items.indices.contains(index) ? items[index] : nil
             case .continueResume(let card):
                 return index == 0 ? card : nil
@@ -125,7 +129,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                  .liveGrid(_, let items),
                  .bookRows(_, let items),
                  .audioRows(_, let items),
-                 .waterfall(_, let items):
+                 .waterfall(_, let items),
+                 .feedList(let items, _):
                 return items
             case .continueResume(let card):
                 return [card]
@@ -174,16 +179,18 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     /// How a mode's browse page is composed, from what the mode serves and how it lays out.
     enum BrowseStyle: Equatable {
-        case hongguo, liveHub, shortVideo, landscape, poster, waterfall, books, audio
+        case hongguo, liveHub, shortVideo, landscape, poster, waterfall, feed, books, audio
 
         static func of(_ mode: ModeID, firstAspect: MediaAspect?) -> BrowseStyle {
             // 红果 and 聚合直播 keep their own pages (compact rows, multi-room grid).
             if mode == .hongguo { return .hongguo }
             if mode == .live { return .liveHub }
             if mode.isWaterfallLayout { return .waterfall }
+            if mode.isFeedLayout { return .feed }
             switch mode.content {
             case .shortVideo: return .shortVideo
             case .reader: return .books
+            case .feed: return .feed
             case .audio: return .audio
             case .drama, .comic: return .poster
             case .video: return mode.group == .videoCommunity || firstAspect == .landscape ? .landscape : .poster
@@ -975,6 +982,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         collectionView.register(LandscapeVideoCardCell.self, forCellWithReuseIdentifier: LandscapeVideoCardCell.reuseId)
         collectionView.register(LiveRoomCardCell.self, forCellWithReuseIdentifier: LiveRoomCardCell.reuseId)
         collectionView.register(BookListRowCell.self, forCellWithReuseIdentifier: BookListRowCell.reuseId)
+        collectionView.register(ZhihuFeedCardCell.self, forCellWithReuseIdentifier: ZhihuFeedCardCell.reuseId)
         collectionView.register(AudioRowCell.self, forCellWithReuseIdentifier: AudioRowCell.reuseId)
         collectionView.register(HongguoCompactRowCell.self, forCellWithReuseIdentifier: HongguoCompactRowCell.reuseId)
         collectionView.register(FilterChipBarCell.self, forCellWithReuseIdentifier: FilterChipBarCell.reuseId)
@@ -1152,6 +1160,24 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             if title != nil {
                 layoutSection.boundarySupplementaryItems = [makeSectionHeaderItem()]
             }
+            return layoutSection
+
+        case .feedList:
+            let itemSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0),
+                heightDimension: .estimated(176)
+            )
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.interGroupSpacing = 0
+            let sideInset: CGFloat = width >= 760 ? max(Theme.Space.lg, (width - 720) / 2) : 0
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(
+                top: 0,
+                leading: sideInset,
+                bottom: Theme.Space.xxl,
+                trailing: sideInset
+            )
             return layoutSection
 
         case .posterGrid(let title, _, _):
@@ -2004,6 +2030,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                 result.append(.waterfall(title: nil, items: items))
             }
 
+        case .feed:
+            appendShelves()
+            if !items.isEmpty {
+                result.append(.feedList(items: items, showRanks: channelId == "hot"))
+            }
+
         case .poster:
             appendHero(limit: 4)
             appendResume()
@@ -2749,6 +2781,19 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             ) as? ShortVideoCardCell else { return UICollectionViewCell() }
             let card = items[indexPath.item]
             cell.configure(with: card, coverRatio: card.coverRatio)
+            return cell
+
+        case .feedList(let items, let showRanks):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: ZhihuFeedCardCell.reuseId,
+                for: indexPath
+            ) as? ZhihuFeedCardCell else { return UICollectionViewCell() }
+            let card = items[indexPath.item]
+            let rank = showRanks ? (indexPath.item + 1) : nil
+            cell.configure(with: card, hotRank: rank) { [weak self] in
+                guard let self, !card.creatorId.isEmpty else { return }
+                self.router.openCreator(of: card, from: self)
+            }
             return cell
 
         case .posterGrid(_, let items, let aspect):

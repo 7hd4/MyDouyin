@@ -120,11 +120,17 @@ final class AppRouter: AppRouting {
         }
     }
 
-    /// A photo note opens its own note page; everything else the media detail page.
+    /// A feed article opens the Zhihu-style article page, a photo note its own note page,
+    /// and everything else the media detail page.
     func openDetail(for card: MediaCard, from presenter: UIViewController) {
-        let vc: UIViewController = card.isGalleryNote
-            ? PhotoNoteViewController(card: card, store: store, router: self)
-            : MediaDetailViewController(card: card, store: store, router: self)
+        let vc: UIViewController
+        if card.source.isFeedLayout {
+            vc = ZhihuArticleViewController(card: card, store: store, router: self)
+        } else if card.isGalleryNote {
+            vc = PhotoNoteViewController(card: card, store: store, router: self)
+        } else {
+            vc = MediaDetailViewController(card: card, store: store, router: self)
+        }
         vc.hidesBottomBarWhenPushed = true
         if let nav = presenter.navigationController {
             nav.pushViewController(vc, animated: true)

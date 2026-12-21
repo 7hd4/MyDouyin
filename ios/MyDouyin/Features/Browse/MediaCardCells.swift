@@ -262,6 +262,9 @@ final class HeroSpotlightCell: UICollectionViewCell {
         case .reader, .comic:
             ctaLabel.text = "立即阅读"
             ctaIcon.image = UIImage(systemName: "book.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        case .feed:
+            ctaLabel.text = "阅读全文"
+            ctaIcon.image = UIImage(systemName: "doc.text.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
         case .audio:
             ctaLabel.text = "立即收听"
             ctaIcon.image = UIImage(systemName: "headphones", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
@@ -2182,5 +2185,483 @@ final class RankedPosterCardCell: UICollectionViewCell {
                 .strokeWidth: -2.0,
             ]
         )
+    }
+}
+
+// MARK: - 11. ZhihuFeedCardCell (Official Zhihu Mobile Q&A / Article Feed Row)
+
+/// Presentation model for a single Zhihu-style Q&A or article feed card.
+struct ZhihuFeedCardModel: Equatable, Sendable {
+    let hotRank: Int?
+    let momentText: String
+    let title: String
+    let authorName: String
+    let authorHeadline: String
+    let excerpt: String
+    let hasMedia: Bool
+    let isVideo: Bool
+    let isQuestion: Bool
+    let isPortraitMedia: Bool
+    let upvoteText: String
+    let collectText: String
+    let commentText: String
+    let questionMetaText: String
+
+    init(card: MediaCard, hotRank: Int? = nil) {
+        self.hotRank = hotRank
+        let contentKind = (card.extra["contentKind"]?.stringValue ?? "").lowercased()
+        let isVideo = contentKind == "video"
+        let isQuestion = contentKind == "question"
+        self.isVideo = isVideo
+        self.isQuestion = isQuestion
+
+        self.momentText = (card.extra["moment"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.authorName = card.author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawHeadline = (card.extra["authorHeadline"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.authorHeadline = rawHeadline == self.authorName ? "" : rawHeadline
+
+        let rawExcerpt = (card.extra["excerpt"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawExcerpt.isEmpty {
+            self.excerpt = rawExcerpt
+        } else {
+            let sub = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.excerpt = (sub != card.badge && sub != card.author && sub != self.momentText) ? sub : ""
+        }
+
+        self.hasMedia = card.coverURL != nil
+        let aspectVal: Double = {
+            if case .double(let d) = card.extra["posterAspect"] { return d }
+            if let i = card.extra["posterAspect"]?.intValue { return Double(i) }
+            return 0
+        }()
+        self.isPortraitMedia = !isVideo && ((aspectVal > 0 && aspectVal < 0.92) || contentKind == "gallery" || contentKind == "answer")
+
+        let upvotes = max(0, card.extra["upvoteCount"]?.intValue ?? card.extra["likeCount"]?.intValue ?? card.extra["likes"]?.intValue ?? 0)
+        let collects = max(0, card.extra["collectCount"]?.intValue ?? card.extra["collects"]?.intValue ?? 0)
+        let comments = max(0, card.extra["commentCount"]?.intValue ?? card.extra["comments"]?.intValue ?? 0)
+
+        self.upvoteText = upvotes > 0 ? Self.formatCount(upvotes) : (card.likeCountText.isEmpty ? "" : card.likeCountText)
+        self.collectText = collects > 0 ? Self.formatCount(collects) : "收藏"
+        self.commentText = comments > 0 ? Self.formatCount(comments) : (card.commentCountText.isEmpty ? "评论" : card.commentCountText)
+
+        if isQuestion {
+            let ansCount = card.extra["answerCount"]?.intValue ?? 0
+            if !card.badge.isEmpty {
+                self.questionMetaText = card.badge
+            } else if ansCount > 0 {
+                self.questionMetaText = "\(Self.formatCount(ansCount)) 回答"
+            } else {
+                self.questionMetaText = card.subtitle
+            }
+        } else {
+            self.questionMetaText = ""
+        }
+    }
+
+    static func formatCount(_ value: Int) -> String {
+        guard value > 0 else { return "" }
+        if value >= 10_000 {
+            let wan = Double(value) / 10_000.0
+            let formatted = String(format: "%.1f万", wan)
+            return formatted.replacingOccurrences(of: ".0万", with: "万")
+        }
+        return "\(value)"
+    }
+}
+
+@MainActor
+final class ZhihuFeedCardCell: UICollectionViewCell {
+    static let reuseId = "ZhihuFeedCardCell"
+
+    private static let mutedInk = Theme.dynamic(
+        light: UIColor(hex: 0x8590A6),
+        dark: UIColor(white: 1.0, alpha: 0.48)
+    )
+    private static let excerptInk = Theme.dynamic(
+        light: UIColor(hex: 0x191B1F, alpha: 0.86),
+        dark: UIColor(white: 1.0, alpha: 0.84)
+    )
+    private static let separatorBandColor = Theme.dynamic(
+        light: UIColor(hex: 0xF6F7F9),
+        dark: UIColor(white: 1.0, alpha: 0.05)
+    )
+
+    var onTapAuthor: (() -> Void)?
+
+    private let mainStack = UIStackView()
+    private let momentLabel = UILabel()
+    private let titleRow = UIStackView()
+    private let rankLabel = UILabel()
+    private let titleLabel = UILabel()
+
+    private let authorControl = UIControl()
+    private let avatarView = AvatarBadgeView()
+    private let authorNameLabel = UILabel()
+    private let authorHeadlineLabel = UILabel()
+
+    private let excerptLabel = UILabel()
+
+    private let mediaContainer = UIView()
+    private let mediaImageView = UIImageView()
+    private let playBadgeView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
+    private let mediaLoader = RemoteImageLoader()
+    private var mediaWidthConstraint: NSLayoutConstraint?
+    private var mediaTrailingConstraint: NSLayoutConstraint?
+    private var mediaHeightConstraint: NSLayoutConstraint!
+
+    private let statsStack = UIStackView()
+    private let upvoteStat = ZhihuFeedStatView(symbol: "arrowtriangle.up")
+    private let collectStat = ZhihuFeedStatView(symbol: "star")
+    private let commentStat = ZhihuFeedStatView(symbol: "bubble.right")
+    private let questionMetaLabel = UILabel()
+
+    private let bandView = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        mediaLoader.cancel()
+        mediaImageView.image = nil
+        onTapAuthor = nil
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            contentView.backgroundColor = isHighlighted
+                ? Theme.surfaceElevated
+                : Theme.surface
+        }
+    }
+
+    private func setup() {
+        backgroundColor = .clear
+        contentView.backgroundColor = Theme.surface
+
+        mainStack.axis = .vertical
+        mainStack.alignment = .fill
+        mainStack.spacing = 8
+        mainStack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(mainStack)
+
+        momentLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        momentLabel.textColor = Self.mutedInk
+        momentLabel.numberOfLines = 1
+        momentLabel.isHidden = true
+        mainStack.addArrangedSubview(momentLabel)
+
+        titleRow.axis = .horizontal
+        titleRow.alignment = .top
+        titleRow.spacing = 8
+
+        rankLabel.font = .monospacedDigitSystemFont(ofSize: 16, weight: .bold)
+        rankLabel.textAlignment = .center
+        rankLabel.setContentHuggingPriority(.required, for: .horizontal)
+        rankLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        rankLabel.isHidden = true
+        rankLabel.translatesAutoresizingMaskIntoConstraints = false
+        rankLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 20).isActive = true
+
+        titleLabel.font = .systemFont(ofSize: 17, weight: .bold)
+        titleLabel.textColor = Theme.textPrimary
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        titleRow.addArrangedSubview(rankLabel)
+        titleRow.addArrangedSubview(titleLabel)
+        mainStack.addArrangedSubview(titleRow)
+
+        authorControl.addTarget(self, action: #selector(didTapAuthor), for: .touchUpInside)
+        authorControl.translatesAutoresizingMaskIntoConstraints = false
+
+        avatarView.isUserInteractionEnabled = false
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+        authorControl.addSubview(avatarView)
+
+        authorNameLabel.font = .systemFont(ofSize: 13.5, weight: .regular)
+        authorNameLabel.textColor = Theme.textSecondary
+        authorNameLabel.lineBreakMode = .byTruncatingTail
+        authorNameLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        authorNameLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        authorNameLabel.translatesAutoresizingMaskIntoConstraints = false
+        authorControl.addSubview(authorNameLabel)
+
+        authorHeadlineLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        authorHeadlineLabel.textColor = Self.mutedInk
+        authorHeadlineLabel.lineBreakMode = .byTruncatingTail
+        authorHeadlineLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        authorHeadlineLabel.translatesAutoresizingMaskIntoConstraints = false
+        authorControl.addSubview(authorHeadlineLabel)
+
+        NSLayoutConstraint.activate([
+            authorControl.heightAnchor.constraint(equalToConstant: 22),
+
+            avatarView.leadingAnchor.constraint(equalTo: authorControl.leadingAnchor),
+            avatarView.centerYAnchor.constraint(equalTo: authorControl.centerYAnchor),
+            avatarView.widthAnchor.constraint(equalToConstant: 20),
+            avatarView.heightAnchor.constraint(equalToConstant: 20),
+
+            authorNameLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 6),
+            authorNameLabel.centerYAnchor.constraint(equalTo: authorControl.centerYAnchor),
+            authorNameLabel.trailingAnchor.constraint(lessThanOrEqualTo: authorControl.trailingAnchor),
+
+            authorHeadlineLabel.leadingAnchor.constraint(equalTo: authorNameLabel.trailingAnchor, constant: 6),
+            authorHeadlineLabel.centerYAnchor.constraint(equalTo: authorControl.centerYAnchor),
+            authorHeadlineLabel.trailingAnchor.constraint(lessThanOrEqualTo: authorControl.trailingAnchor),
+        ])
+        mainStack.addArrangedSubview(authorControl)
+
+        excerptLabel.font = .systemFont(ofSize: 15, weight: .regular)
+        excerptLabel.textColor = Self.excerptInk
+        excerptLabel.numberOfLines = 2
+        excerptLabel.lineBreakMode = .byTruncatingTail
+        mainStack.addArrangedSubview(excerptLabel)
+
+        mediaContainer.backgroundColor = .clear
+        mediaContainer.isHidden = true
+        mediaContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        mediaImageView.contentMode = .scaleAspectFill
+        mediaImageView.clipsToBounds = true
+        mediaImageView.backgroundColor = Theme.surfaceElevated
+        mediaImageView.applyContinuousCorners(8)
+        mediaImageView.translatesAutoresizingMaskIntoConstraints = false
+        mediaContainer.addSubview(mediaImageView)
+
+        playBadgeView.applyContinuousCorners(20)
+        playBadgeView.clipsToBounds = true
+        playBadgeView.isHidden = true
+        playBadgeView.translatesAutoresizingMaskIntoConstraints = false
+        let playIcon = UIImageView(image: UIImage(
+            systemName: "play.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
+        ))
+        playIcon.tintColor = .white
+        playIcon.translatesAutoresizingMaskIntoConstraints = false
+        playBadgeView.contentView.addSubview(playIcon)
+        mediaImageView.addSubview(playBadgeView)
+
+        let hConstraint = mediaImageView.heightAnchor.constraint(equalToConstant: 196)
+        hConstraint.priority = .defaultHigh
+        mediaHeightConstraint = hConstraint
+        let wConstraint = mediaImageView.widthAnchor.constraint(equalToConstant: 164)
+        wConstraint.priority = .defaultHigh
+        mediaWidthConstraint = wConstraint
+        let tConstraint = mediaImageView.trailingAnchor.constraint(equalTo: mediaContainer.trailingAnchor)
+        tConstraint.priority = .defaultHigh
+        tConstraint.isActive = false
+        mediaTrailingConstraint = tConstraint
+
+        NSLayoutConstraint.activate([
+            mediaImageView.topAnchor.constraint(equalTo: mediaContainer.topAnchor, constant: 2),
+            mediaImageView.leadingAnchor.constraint(equalTo: mediaContainer.leadingAnchor),
+            mediaImageView.bottomAnchor.constraint(equalTo: mediaContainer.bottomAnchor, constant: -2),
+            hConstraint,
+            wConstraint,
+
+            playBadgeView.centerXAnchor.constraint(equalTo: mediaImageView.centerXAnchor),
+            playBadgeView.centerYAnchor.constraint(equalTo: mediaImageView.centerYAnchor),
+            playBadgeView.widthAnchor.constraint(equalToConstant: 40),
+            playBadgeView.heightAnchor.constraint(equalToConstant: 40),
+            playIcon.centerXAnchor.constraint(equalTo: playBadgeView.contentView.centerXAnchor, constant: 1),
+            playIcon.centerYAnchor.constraint(equalTo: playBadgeView.contentView.centerYAnchor),
+        ])
+        mainStack.addArrangedSubview(mediaContainer)
+
+        statsStack.axis = .horizontal
+        statsStack.alignment = .center
+        statsStack.spacing = 24
+        statsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        questionMetaLabel.font = Theme.Font.tabularMeta(size: 13, weight: .regular)
+        questionMetaLabel.textColor = Self.mutedInk
+        questionMetaLabel.numberOfLines = 1
+        questionMetaLabel.isHidden = true
+
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statsStack.addArrangedSubview(upvoteStat)
+        statsStack.addArrangedSubview(collectStat)
+        statsStack.addArrangedSubview(commentStat)
+        statsStack.addArrangedSubview(questionMetaLabel)
+        statsStack.addArrangedSubview(spacer)
+        mainStack.addArrangedSubview(statsStack)
+        mainStack.setCustomSpacing(10, after: excerptLabel)
+        mainStack.setCustomSpacing(10, after: mediaContainer)
+
+        bandView.backgroundColor = Self.separatorBandColor
+        bandView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(bandView)
+
+        NSLayoutConstraint.activate([
+            mainStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 14),
+            mainStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            mainStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+
+            bandView.topAnchor.constraint(equalTo: mainStack.bottomAnchor, constant: 12),
+            bandView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            bandView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            bandView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            bandView.heightAnchor.constraint(equalToConstant: 6),
+        ])
+    }
+
+    @objc private func didTapAuthor() {
+        onTapAuthor?()
+    }
+
+    func configure(with card: MediaCard, hotRank: Int? = nil, onTapAuthor: (() -> Void)? = nil) {
+        self.onTapAuthor = onTapAuthor
+        let model = ZhihuFeedCardModel(card: card, hotRank: hotRank)
+
+        momentLabel.text = model.momentText
+        momentLabel.isHidden = model.momentText.isEmpty
+
+        if let rank = model.hotRank {
+            rankLabel.isHidden = false
+            rankLabel.text = "\(rank)"
+            switch rank {
+            case 1: rankLabel.textColor = UIColor(hex: 0xFF4D4F)
+            case 2: rankLabel.textColor = UIColor(hex: 0xFF7A00)
+            case 3: rankLabel.textColor = UIColor(hex: 0xFAAD14)
+            default: rankLabel.textColor = Self.mutedInk
+            }
+        } else {
+            rankLabel.isHidden = true
+        }
+
+        let titleParagraph = NSMutableParagraphStyle()
+        titleParagraph.lineSpacing = 3
+        titleParagraph.lineBreakMode = .byTruncatingTail
+        titleLabel.attributedText = NSAttributedString(
+            string: model.title,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 17, weight: .bold),
+                .foregroundColor: Theme.textPrimary,
+                .paragraphStyle: titleParagraph,
+            ]
+        )
+
+        authorControl.isHidden = model.authorName.isEmpty
+        if !model.authorName.isEmpty {
+            avatarView.configure(
+                name: model.authorName,
+                mood: card.artworkMood,
+                fontSize: 10,
+                avatarURL: card.authorAvatarURL
+            )
+            authorNameLabel.text = model.authorName
+            authorHeadlineLabel.text = model.authorHeadline
+            authorHeadlineLabel.isHidden = model.authorHeadline.isEmpty
+        }
+
+        excerptLabel.isHidden = model.excerpt.isEmpty
+        if !model.excerpt.isEmpty {
+            let bodyParagraph = NSMutableParagraphStyle()
+            bodyParagraph.lineSpacing = 4
+            bodyParagraph.lineBreakMode = .byTruncatingTail
+            excerptLabel.attributedText = NSAttributedString(
+                string: model.excerpt,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 15, weight: .regular),
+                    .foregroundColor: Self.excerptInk,
+                    .paragraphStyle: bodyParagraph,
+                ]
+            )
+        }
+
+        if let coverURL = card.coverURL {
+            mediaContainer.isHidden = false
+            playBadgeView.isHidden = !model.isVideo
+            if model.isVideo {
+                mediaWidthConstraint?.isActive = false
+                mediaTrailingConstraint?.isActive = true
+                mediaHeightConstraint.constant = 192
+            } else if model.isPortraitMedia {
+                mediaTrailingConstraint?.isActive = false
+                mediaWidthConstraint?.constant = 160
+                mediaWidthConstraint?.isActive = true
+                mediaHeightConstraint.constant = 196
+            } else {
+                mediaTrailingConstraint?.isActive = false
+                mediaWidthConstraint?.constant = 216
+                mediaWidthConstraint?.isActive = true
+                mediaHeightConstraint.constant = 132
+            }
+            let scale = max(traitCollection.displayScale, 2.0)
+            mediaLoader.load(coverURL, targetPixelSize: CGSize(width: 360 * scale, height: 360 * scale)) { [weak self] image, animated in
+                guard let self else { return }
+                if animated, let image {
+                    UIView.transition(with: self.mediaImageView, duration: 0.18, options: .transitionCrossDissolve) {
+                        self.mediaImageView.image = image
+                    }
+                } else {
+                    self.mediaImageView.image = image
+                }
+            }
+        } else {
+            mediaContainer.isHidden = true
+            playBadgeView.isHidden = true
+            mediaLoader.cancel()
+            mediaImageView.image = nil
+        }
+
+        let showQuestionSummary = model.isQuestion && model.upvoteText.isEmpty && !model.questionMetaText.isEmpty
+        upvoteStat.isHidden = showQuestionSummary
+        collectStat.isHidden = showQuestionSummary
+        commentStat.isHidden = showQuestionSummary
+        questionMetaLabel.isHidden = !showQuestionSummary
+
+        if showQuestionSummary {
+            questionMetaLabel.text = model.questionMetaText
+        } else {
+            upvoteStat.setText(model.upvoteText.isEmpty ? "赞同" : model.upvoteText)
+            collectStat.setText(model.collectText)
+            commentStat.setText(model.commentText)
+        }
+    }
+}
+
+@MainActor
+private final class ZhihuFeedStatView: UIStackView {
+    private let iconView = UIImageView()
+    private let label = UILabel()
+
+    init(symbol: String) {
+        super.init(frame: .zero)
+        axis = .horizontal
+        alignment = .center
+        spacing = 5
+
+        let ink = Theme.dynamic(light: UIColor(hex: 0x8590A6), dark: UIColor(white: 1.0, alpha: 0.48))
+        let cfg = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)
+        iconView.image = UIImage(systemName: symbol, withConfiguration: cfg)
+        iconView.tintColor = ink
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: 14).isActive = true
+
+        label.font = Theme.Font.tabularMeta(size: 13, weight: .regular)
+        label.textColor = ink
+
+        addArrangedSubview(iconView)
+        addArrangedSubview(label)
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setText(_ text: String) {
+        label.text = text
     }
 }

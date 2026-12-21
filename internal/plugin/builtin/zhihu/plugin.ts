@@ -85,6 +85,7 @@ interface CatalogCard {
   author_id?: string;
   author_token?: string;
   media?: GalleryImage[];
+  social?: NoteSocial;
   read_at?: number;
 }
 
@@ -594,6 +595,17 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
   const authorAvatar = normalizeUrl(str(author.avatar_url));
   const voteCount = num(rawTarget.voteup_count || rawTarget.like_count || rawTarget.liked_count);
   const commentCount = num(rawTarget.comment_count);
+  const collectCount = num(
+    rawTarget.favlists_count || rawTarget.favorite_count || rawTarget.collect_count,
+  );
+  const cardSocial: NoteSocial | undefined =
+    collectCount > 0
+      ? {
+          likes: voteCount || undefined,
+          collects: collectCount,
+          comments: commentCount || undefined,
+        }
+      : undefined;
 
   const remarksArr: string[] = [];
   if (authorName) remarksArr.push(authorName);
@@ -635,6 +647,7 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
       author_token: authorToken || undefined,
       heat_value: voteCount || undefined,
       score: commentCount > 0 ? String(commentCount) : undefined,
+      social: cardSocial,
       playable: false,
     };
   }
@@ -666,6 +679,7 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
       author_token: authorToken || undefined,
       heat_value: voteCount || undefined,
       score: commentCount > 0 ? String(commentCount) : undefined,
+      social: cardSocial,
       playable: false,
     };
   }
@@ -729,6 +743,7 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
       author_token: authorToken || undefined,
       heat_value: voteCount || undefined,
       score: commentCount > 0 ? String(commentCount) : undefined,
+      social: cardSocial,
       playable: info.kind === "video",
     };
   }
@@ -743,7 +758,7 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
       work_id: "question:" + id,
       title: title || "知乎问题",
       content_kind: "question",
-      poster_url: normalizeUrl(str(rawTarget.thumbnail || authorAvatar)),
+      poster_url: normalizeUrl(str(rawTarget.thumbnail)) || undefined,
       remarks: ansCount > 0 ? ansCount + " 回答" : "问答",
       description: excerpt,
       score: ansCount > 0 ? String(ansCount) : undefined,
@@ -1682,8 +1697,11 @@ export async function detail(variantId: string): Promise<WorkDetail> {
         author_token: ans.authorToken || undefined,
         time_text: fmtTime(ans.createdTime),
         likes: ans.voteupCount,
+        collects: num(raw?.favlists_count || raw?.favorite_count || raw?.collect_count) || undefined,
         comments: ans.commentCount,
         liked: num(raw?.relationship?.voting) === 1,
+        collected: raw?.relationship?.is_favorited === true || undefined,
+        following: raw?.author?.is_following === true || undefined,
       },
     };
   }
@@ -1726,7 +1744,10 @@ export async function detail(variantId: string): Promise<WorkDetail> {
         author_token: authorToken || undefined,
         time_text: fmtTime(num(art.updated || art.created)),
         likes: votes,
+        collects: num(art?.favlists_count || art?.favorite_count || art?.collect_count) || undefined,
         comments: num(art.comment_count),
+        collected: art?.relationship?.is_favorited === true || undefined,
+        following: author?.is_following === true || undefined,
       },
     };
   }
