@@ -118,6 +118,7 @@ func (a *app) pluginGalleryView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				a.pluginErrorBanner(c, prefix, g.err, func() { a.pluginLoadGallery(p, pg) })
 			case len(g.images) > 0:
 				g.picture(c, p, prefix)
+				a.pluginGalleryImageActions(c, p, g, prefix)
 			case g.detail == nil:
 				ui.Text(c, tl("载入中…")).TextColor(pal.muted)
 			default:
@@ -144,6 +145,7 @@ func (a *app) pluginGalleryView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 			}
 			if len(g.images) > 0 {
 				g.picture(c, p, prefix)
+				a.pluginGalleryImageActions(c, p, g, prefix)
 				return
 			}
 			if g.detail == nil {
@@ -287,7 +289,7 @@ func (a *app) pluginGalleryTextStage(c *ui.Context, p *pluginApp, prefix string,
 				})
 			}
 			ui.Box(c).Width(28).Height(3).Radius(2).Background(pal.accent)
-			ui.Scroll(c.Key(prefix+"-text-body")).MaxHeight(bodyMaxH).FillWidth().Gap(10).Children(func() {
+			ui.Scroll(c.Key(prefix + "-text-body")).MaxHeight(bodyMaxH).FillWidth().Gap(10).Children(func() {
 				sameHead := desc != "" && (title == "" || desc == title ||
 					strings.HasPrefix(desc, strings.TrimSuffix(title, "…")) ||
 					strings.HasPrefix(desc, strings.TrimSuffix(title, "...")))
