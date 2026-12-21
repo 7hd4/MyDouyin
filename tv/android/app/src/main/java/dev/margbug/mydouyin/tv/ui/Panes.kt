@@ -1381,6 +1381,19 @@ private fun LazyListScope.platformAccountSettingsItems(
         SettingRow("插件市场", "安装与管理插件") { marketOpen = true }
         if (marketOpen) TvPluginMarketDialog(vm) { marketOpen = false }
     }
+    val configurablePlugins = vm.modes.filter { it.id !in hidden && vm.modeSupportsPluginSettings(it.id) }
+    if (configurablePlugins.isNotEmpty()) {
+        item { SettingsHeader("插件设置") }
+        items(configurablePlugins, key = { "plugin-settings-${it.id.id}" }) { info ->
+            SettingRow(
+                label = "${info.label} · 插件设置",
+                value = if (info.signedIn) "已连接" else "配置",
+                valueColor = if (info.signedIn) TvColors.ok else TvColors.textDim,
+            ) {
+                vm.openPluginSettings(info.id)
+            }
+        }
+    }
     val vis = platformSettingsVisibility(hidden, vm.modes)
     if (vis.showShortVideoQuality || vis.showShortVideoSkipLive || vis.showDouyinOptions || vis.showTikTokRegion) {
         item { SettingsHeader(shortVideoSettingsHeader(hidden)) }

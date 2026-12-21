@@ -27,6 +27,7 @@ import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.CAP_COMIC
 import dev.margbug.mydouyin.tv.core.CAP_COMIC_SOURCES
+import dev.margbug.mydouyin.tv.core.CAP_SETTINGS
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
 import dev.margbug.mydouyin.tv.core.CollectFolder
@@ -69,6 +70,7 @@ import dev.margbug.mydouyin.tv.core.NativeReverseBridge
 import dev.margbug.mydouyin.tv.core.PairRequest
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.PluginSettingsWire
 import dev.margbug.mydouyin.tv.core.PostBody
 import dev.margbug.mydouyin.tv.core.QrStart
 import dev.margbug.mydouyin.tv.core.QualityOption
@@ -106,6 +108,7 @@ import dev.margbug.mydouyin.tv.player.onMobileData
 import dev.margbug.mydouyin.tv.player.AudioPlaybackService
 import dev.margbug.mydouyin.tv.player.AudioTrack
 import dev.margbug.mydouyin.tv.player.PhoneAudioManager
+import dev.margbug.mydouyin.tv.player.EMBEDDED_AUDIO_TRACK_PREFIX
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.READER_AUDIO_DEFAULT_TONE_ID
 import dev.margbug.mydouyin.tv.player.READER_AUDIO_SPEEDS
@@ -1794,6 +1797,10 @@ class AppViewModel internal constructor(
             }
             return false
         }
+        if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && pluginSettings.open) {
+            closePluginSettings()
+            return true
+        }
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && comicSources.open) {
             val active = comicSources.activePrompt
             if (active != null) {
@@ -1985,6 +1992,19 @@ class AppViewModel internal constructor(
                 viewModelScope.launch { refreshAuth() }
                 invalidateMode(event.mode)
             }
+            is CoreEvent.PluginSettingsUpdated -> {
+                if (pluginSettings.open && pluginSettings.mode == event.mode) {
+                    reloadPluginSettings()
+                }
+                if (event.reload) {
+                    onPluginSettingsReloaded(event.mode)
+                } else {
+                    viewModelScope.launch {
+                        loadModes()
+                        refreshAuth()
+                    }
+                }
+            }
             is CoreEvent.Toast -> showToast(event.message, event.level)
             is CoreEvent.DownloadUpdated -> downloads.onUpdated(event.download)
             is CoreEvent.Unknown -> Unit
@@ -2008,6 +2028,7 @@ class AppViewModel internal constructor(
         sleepTimer.dismissExpired()
         if (comicReader != null) closeComicReader()
         if (comicSources.open) closeComicSources()
+        if (pluginSettings.open) closePluginSettings()
         when (remote) {
             is RemoteState.LongPlayer, is RemoteState.ShortFeed -> intent(UiIntent.ClosePlayer)
             is RemoteState.Reader -> intent(UiIntent.CloseReader)
@@ -3460,8 +3481,12 @@ class AppViewModel internal constructor(
         resolve(r.copy(audioQuality = id), resumeSec)
     }
 
-    /** Plays a dubbed video's other language from where it is (#758). */
+    /** Plays a dubbed video's other language from where it is (#758), or switches an embedded ExoPlayer audio track. */
     fun switchAudioTrack(id: String) {
+        if (id.startsWith(EMBEDDED_AUDIO_TRACK_PREFIX)) {
+            playback.selectEmbeddedAudioTrack(id)
+            return
+        }
         val r = playback.request ?: return
         resolve(r.copy(audioTrack = id), (playback.positionMs() / 1000).toInt())
     }
@@ -6085,6 +6110,111 @@ class AppViewModel internal constructor(
         }
     }
 
+    // ---------------------------------------------------------------- declarative plugin settings (Emby / configurable plugins)
+
+    fun modeSupportsPluginSettings(m: Mode = mode): Boolean = supportsPluginSettingsInfo(modeInfo(m))
+
+    var pluginSettings by mutableStateOf(PluginSettingsState())
+        private set
+
+    fun openPluginSettings(target: Mode = mode) {
+        pluginSettings = PluginSettingsState(
+            open = true,
+            mode = target,
+            load = Load.Loading,
+            schemaGen = pluginSettings.schemaGen + 1,
+        )
+        reloadPluginSettings()
+    }
+
+    fun closePluginSettings() {
+        pluginSettings = pluginSettings.copy(open = false, busy = false)
+    }
+
+    fun reloadPluginSettings() {
+        val target = pluginSettings.mode ?: mode
+        val c = client ?: return
+        val keepReady = pluginSettings.load is Load.Ready
+        if (!keepReady) pluginSettings = pluginSettings.copy(load = Load.Loading, error = "")
+        viewModelScope.launch {
+            val res = runCatching { c.pluginSettings(target) }
+            if (pluginSettings.mode != target) return@launch
+            res.fold(
+                onSuccess = { schema ->
+                    pluginSettings = pluginSettings.copy(
+                        load = Load.Ready(schema),
+                        error = "",
+                        schemaGen = pluginSettings.schemaGen + 1,
+                    )
+                },
+                onFailure = { e ->
+                    if (e is CancellationException) throw e
+                    val err = errorOf(e)
+                    pluginSettings = if (pluginSettings.load is Load.Ready) {
+                        pluginSettings.copy(error = err.message)
+                    } else {
+                        pluginSettings.copy(load = Load.Failed(err), error = err.message)
+                    }
+                },
+            )
+        }
+    }
+
+    fun callPluginSettingAction(actionId: String, payload: Map<String, String>) {
+        val trimmed = actionId.trim()
+        if (trimmed.isEmpty() || pluginSettings.busy) return
+        val target = pluginSettings.mode ?: mode
+        val c = client ?: return
+        pluginSettings = pluginSettings.copy(busy = true, error = "")
+        viewModelScope.launch {
+            val res = runCatching { c.pluginSettingAction(target, trimmed, payload) }
+            if (pluginSettings.mode != target) return@launch
+            res.fold(
+                onSuccess = { out ->
+                    val nextNotice = out.message.trim().ifEmpty { pluginSettings.notice }
+                    if (out.schema != null) {
+                        pluginSettings = pluginSettings.copy(
+                            load = Load.Ready(out.schema),
+                            busy = false,
+                            notice = nextNotice,
+                            error = "",
+                            schemaGen = pluginSettings.schemaGen + 1,
+                        )
+                    } else {
+                        pluginSettings = pluginSettings.copy(
+                            busy = false,
+                            notice = nextNotice,
+                            error = "",
+                        )
+                        reloadPluginSettings()
+                    }
+                    if (out.reload) {
+                        onPluginSettingsReloaded(target)
+                    }
+                },
+                onFailure = { e ->
+                    if (e is CancellationException) throw e
+                    pluginSettings = pluginSettings.copy(
+                        busy = false,
+                        error = errorOf(e).message,
+                    )
+                },
+            )
+        }
+    }
+
+    private fun onPluginSettingsReloaded(target: Mode) {
+        viewModelScope.launch {
+            loadModes()
+            refreshAuth()
+            invalidateAllModes()
+            if (target == mode) {
+                loadChannels(target)
+                if (page == Page.FEED) channelId?.let { ensureFeed(target, it) }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- Plan C / Venera comic reader & sources
 
     fun isComicMode(mode: Mode): Boolean = isComicModeInfo(modeInfo(mode))
@@ -6756,6 +6886,19 @@ internal fun isComicModeInfo(info: ModeInfo?): Boolean = info.declares(CAP_COMIC
 
 /** True when [info] declares comic source/repo management (`"comic_sources"`). */
 internal fun supportsComicSourcesInfo(info: ModeInfo?): Boolean = info.declares(CAP_COMIC_SOURCES)
+
+/** True when [info] declares declarative plugin settings (`"settings"`). */
+internal fun supportsPluginSettingsInfo(info: ModeInfo?): Boolean = info.declares(CAP_SETTINGS)
+
+data class PluginSettingsState(
+    val open: Boolean = false,
+    val mode: Mode? = null,
+    val load: Load<PluginSettingsWire> = Load.Loading,
+    val busy: Boolean = false,
+    val notice: String = "",
+    val error: String = "",
+    val schemaGen: Int = 0,
+)
 
 /**
  * Computes the next feed filter map for comic modes (`explore` multi-tab & `category` dynamic options):

@@ -19,6 +19,8 @@ extension Notification.Name {
     static let myDouyinSettingsSaveFailed = Notification.Name("MyDouyin.SettingsSaveFailed")
     /// Comic sources, repos or shelf update status changed: comic browse tabs & channels should refresh.
     static let myDouyinComicSourcesDidChange = Notification.Name("MyDouyin.ComicSourcesDidChange")
+    /// A plugin's declarative settings changed (`plugin.settings_updated` or action with `reload: true`).
+    static let myDouyinPluginSettingsDidChange = Notification.Name("MyDouyin.PluginSettingsDidChange")
 }
 
 /// Bridge from AppStore / MiniAudioBar / AppRouter into the native audio player engine.
@@ -521,6 +523,9 @@ final class AppStore {
             guard let data = try? CoreJSON.encoder().encode(event.payload),
                   let item = try? CoreJSON.decoder().decode(CoreDownloadItem.self, from: data) else { return }
             upsertDownload(item)
+        case CoreEvent.pluginSettingsUpdated:
+            let mode = event.payload["mode"]?.stringValue.flatMap { $0.isEmpty ? nil : ModeID(rawValue: $0) }
+            await handlePluginSettingsReload(mode: mode)
         default:
             break
         }
@@ -1805,6 +1810,39 @@ final class AppStore {
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
+    // MARK: - Plugin settings
+
+    func pluginSettings(mode: ModeID) async throws -> CorePluginSettings {
+        try await client().pluginSettings(mode: mode)
+    }
+
+    func callPluginSettingAction(
+        mode: ModeID,
+        actionId: String,
+        payload: [String: String] = [:]
+    ) async throws -> CorePluginSettingActionResult {
+        let result = try await client().pluginSettingAction(mode: mode, actionId: actionId, payload: payload)
+        if result.reload {
+            await handlePluginSettingsReload(mode: mode)
+        }
+        return result
+    }
+
+    func handlePluginSettingsReload(mode: ModeID?) async {
+        await refreshModeStatuses()
+        if let mode {
+            channelsByMode.removeValue(forKey: mode)
+            NotificationCenter.default.post(
+                name: .myDouyinPluginSettingsDidChange,
+                object: self,
+                userInfo: ["mode": mode]
+            )
+        } else {
+            channelsByMode.removeAll()
+            NotificationCenter.default.post(name: .myDouyinPluginSettingsDidChange, object: self)
+        }
+    }
+
     // MARK: - Demo data
 
     private func seedMockData() {
@@ -1921,7 +1959,7 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
         await MainActor.run { Array(AppStore.shared.watchHistory.prefix(limit)) }
     }
 
-    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, keepLive: Bool) async throws -> PlaySessionData {
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData {
         throw Self.unsupported
     }
 

@@ -487,15 +487,59 @@ func cloneNoteSocial(in *NoteSocial) *NoteSocial {
 	return &out
 }
 
+func cloneSubtitleTracks(in []SubtitleTrack) []SubtitleTrack {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]SubtitleTrack, len(in))
+	for i, st := range in {
+		out[i] = SubtitleTrack{
+			ID:      strings.Clone(st.ID),
+			Label:   strings.Clone(st.Label),
+			Lang:    strings.Clone(st.Lang),
+			Format:  strings.Clone(st.Format),
+			URL:     strings.Clone(st.URL),
+			Headers: cloneStringMap(st.Headers),
+			Default: st.Default,
+			Forced:  st.Forced,
+		}
+	}
+	return out
+}
+
+func cloneAudioTracks(in []AudioTrack) []AudioTrack {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]AudioTrack, len(in))
+	for i, at := range in {
+		out[i] = AudioTrack{
+			ID:        strings.Clone(at.ID),
+			Index:     at.Index,
+			Label:     strings.Clone(at.Label),
+			Lang:      strings.Clone(at.Lang),
+			Codec:     strings.Clone(at.Codec),
+			Channels:  at.Channels,
+			StreamURL: strings.Clone(at.StreamURL),
+			Default:   at.Default,
+		}
+	}
+	return out
+}
+
 func cloneEpisodeItem(ep EpisodeItem) EpisodeItem {
 	return EpisodeItem{
-		ID:            strings.Clone(ep.ID),
-		Number:        ep.Number,
-		Track:         strings.Clone(ep.Track),
-		Key:           strings.Clone(ep.Key),
-		Title:         strings.Clone(ep.Title),
-		Token:         strings.Clone(ep.Token),
-		PlaybackCount: ep.PlaybackCount,
+		ID:              strings.Clone(ep.ID),
+		Number:          ep.Number,
+		Track:           strings.Clone(ep.Track),
+		Key:             strings.Clone(ep.Key),
+		Title:           strings.Clone(ep.Title),
+		Token:           strings.Clone(ep.Token),
+		PlaybackCount:   ep.PlaybackCount,
+		DurationSec:     ep.DurationSec,
+		PositionSec:     ep.PositionSec,
+		ProgressPercent: ep.ProgressPercent,
+		Watched:         ep.Watched,
 	}
 }
 
@@ -531,6 +575,10 @@ func cloneLineOption(lo LineOption) LineOption {
 		ResolveRequired:  lo.ResolveRequired,
 		PreferenceWeight: lo.PreferenceWeight,
 		Quality:          strings.Clone(lo.Quality),
+		MediaSourceID:    strings.Clone(lo.MediaSourceID),
+		PlaySessionID:    strings.Clone(lo.PlaySessionID),
+		Subtitles:        cloneSubtitleTracks(lo.Subtitles),
+		AudioTracks:      cloneAudioTracks(lo.AudioTracks),
 	}
 }
 
@@ -571,6 +619,12 @@ func cloneResolvedStream(rs ResolvedStream) ResolvedStream {
 		DisplayName:         strings.Clone(rs.DisplayName),
 		NextEpisodeToken:    strings.Clone(rs.NextEpisodeToken),
 		Lines:               cloneLineOptions(rs.Lines),
+		Subtitles:           cloneSubtitleTracks(rs.Subtitles),
+		AudioTracks:         cloneAudioTracks(rs.AudioTracks),
+		ResumePositionSec:   rs.ResumePositionSec,
+		DurationSec:         rs.DurationSec,
+		PlaySessionID:       strings.Clone(rs.PlaySessionID),
+		MediaSourceID:       strings.Clone(rs.MediaSourceID),
 	}
 }
 

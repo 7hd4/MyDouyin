@@ -2449,6 +2449,17 @@ final class LongPlayerViewController: UIViewController {
                 actions.append(UIMenu(title: "字幕轨道", image: UIImage(systemName: "captions.bubble"), children: items))
             }
 
+            let audioTracks = session?.audioTracks ?? []
+            if audioTracks.count > 1 {
+                let items = audioTracks.map { track in
+                    UIAction(title: track.label.isEmpty ? track.id : track.label,
+                             state: track.active ? .on : .off) { [weak self] _ in
+                        self?.switchAudioTrack(track)
+                    }
+                }
+                actions.append(UIMenu(title: "音轨", image: UIImage(systemName: "waveform.and.mic"), children: items))
+            }
+
             actions.append(UIAction(
                 title: store.settings.subtitlesBilingual ? "仅显示中文字幕" : "开启中英双语字幕",
                 image: UIImage(systemName: "text.bubble")
@@ -2889,11 +2900,30 @@ final class LongPlayerViewController: UIViewController {
             ))
             let hasSubtitles = !(session?.subtitles.isEmpty ?? true) || (store.usesMockData && (card.source == .youtube || card.source == .renren))
             if hasSubtitles {
+                let subtitleCaption: String
+                if store.settings.subtitlesEnabled {
+                    if let activeLabel = subtitleItem?.label, !activeLabel.isEmpty, (session?.subtitles.count ?? 0) > 1 {
+                        subtitleCaption = activeLabel
+                    } else {
+                        subtitleCaption = "双语字幕"
+                    }
+                } else {
+                    subtitleCaption = "字幕"
+                }
                 actionsRow.addArrangedSubview(makeFilledActionItem(
                     symbol: "captions.bubble.fill",
-                    caption: store.settings.subtitlesEnabled ? "双语字幕" : "字幕",
+                    caption: subtitleCaption,
                     active: store.settings.subtitlesEnabled,
                     action: #selector(didTapSubtitleToggleAction)
+                ))
+            }
+            if (session?.audioTracks.count ?? 0) > 1 {
+                let activeAudioLabel = session?.audioTracks.first(where: \.active)?.label
+                actionsRow.addArrangedSubview(makeFilledActionItem(
+                    symbol: "waveform.and.mic",
+                    caption: (activeAudioLabel?.isEmpty == false) ? activeAudioLabel! : "音轨",
+                    active: false,
+                    action: #selector(didTapAudioTrackAction)
                 ))
             }
         }
@@ -5401,6 +5431,36 @@ final class LongPlayerViewController: UIViewController {
         scheduleAutoHideHUD()
     }
 
+    private func switchAudioTrack(_ track: PlayOptionItem) {
+        guard !track.active else { return }
+        engine.reopen({ $0.audioTrack = track.id }, keepPosition: true)
+        rebuildMoreMenu()
+        ToastPresenter.show("音轨切换为 \(track.label.isEmpty ? track.id : track.label)", in: self)
+    }
+
+    @objc private func didTapAudioTrackAction() {
+        let tracks = session?.audioTracks ?? []
+        guard tracks.count > 1 else {
+            presentPickerSheet(initialSegment: 0)
+            return
+        }
+        let sheet = UIAlertController(title: "选择音轨", message: nil, preferredStyle: .actionSheet)
+        sheet.overrideUserInterfaceStyle = store.settings.appearance.resolvedInterfaceStyle
+        for track in tracks {
+            let label = track.label.isEmpty ? track.id : track.label
+            sheet.addAction(UIAlertAction(title: track.active ? "\(label) ✓" : label, style: .default) { [weak self] _ in
+                self?.switchAudioTrack(track)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        hudHideTimer?.invalidate()
+        present(sheet, animated: true)
+    }
+
     @objc private func didTapQualitySheet() {
         presentPickerSheet(initialSegment: 0)
     }
@@ -5410,15 +5470,54 @@ final class LongPlayerViewController: UIViewController {
     }
 
     private func presentPickerSheet(initialSegment: Int) {
+        let serverAudioTracks = session?.audioTracks ?? []
+        if serverAudioTracks.count <= 1 && engine.hasCurrentItem {
+            Task { [weak self] in
+                guard let self else { return }
+                let nativeTracks = await self.engine.nativeAudioTrackOptions()
+                self.presentPickerSheetNow(initialSegment: initialSegment, nativeAudioTracks: nativeTracks)
+            }
+        } else {
+            presentPickerSheetNow(initialSegment: initialSegment, nativeAudioTracks: [])
+        }
+    }
+
+    private func presentPickerSheetNow(
+        initialSegment: Int,
+        nativeAudioTracks: [PlaybackEngine.NativeAudioTrackOption]
+    ) {
         let qualities = session?.qualities ?? []
         let audioQualities = session?.audioQualities ?? []
+        let serverAudioTracks = session?.audioTracks ?? []
+        let subtitles = session?.subtitles ?? []
         let routes = playableRoutes
+
+        let useServerAudioTracks = serverAudioTracks.count > 1
+        let audioTrackLabels: [String]
+        let selectedAudioTrackLabel: String
+        if useServerAudioTracks {
+            audioTrackLabels = serverAudioTracks.map { $0.label.isEmpty ? $0.id : $0.label }
+            selectedAudioTrackLabel = serverAudioTracks.first(where: \.active).map { $0.label.isEmpty ? $0.id : $0.label } ?? ""
+        } else {
+            audioTrackLabels = nativeAudioTracks.map(\.label)
+            selectedAudioTrackLabel = nativeAudioTracks.first(where: \.active)?.label ?? ""
+        }
+
+        let subtitleLabels = subtitles.map { $0.label.isEmpty ? $0.language : $0.label }
+        let selectedSubtitleIdx: Int? = store.settings.subtitlesEnabled
+            ? subtitles.firstIndex(where: { $0 == subtitleItem })
+            : nil
+
         let sheetVC = LongPlayerPickerSheetController(
             initialSegment: initialSegment,
             qualities: qualities.isEmpty ? [selectedQualityLabel] : qualities.map(\.label),
             selectedQuality: selectedQualityLabel,
             audioQualities: audioQualities.map(\.label),
             selectedAudioQuality: audioQualities.first(where: \.active)?.label ?? "",
+            audioTracks: audioTrackLabels,
+            selectedAudioTrack: selectedAudioTrackLabel,
+            subtitleLabels: subtitleLabels,
+            selectedSubtitleIndex: selectedSubtitleIdx,
             routes: routes,
             selectedRouteIndex: selectedRouteIndex,
             episodes: currentEpisodes,
@@ -5436,6 +5535,38 @@ final class LongPlayerViewController: UIViewController {
                 let quality = audioQualities[index]
                 self.engine.reopen({ $0.audioQuality = quality.id }, keepPosition: true)
                 ToastPresenter.show("音质切换为 \(quality.label)", in: self)
+            },
+            onSelectAudioTrack: { [weak self] index in
+                guard let self else { return }
+                if useServerAudioTracks {
+                    guard serverAudioTracks.indices.contains(index) else { return }
+                    self.switchAudioTrack(serverAudioTracks[index])
+                } else {
+                    guard nativeAudioTracks.indices.contains(index), !nativeAudioTracks[index].active else { return }
+                    let targetIndex = nativeAudioTracks[index].index
+                    Task { [weak self] in
+                        guard let self, let label = await self.engine.selectNativeAudioTrack(at: targetIndex) else { return }
+                        ToastPresenter.show("音轨切换为 \(label)", in: self)
+                    }
+                }
+            },
+            onSelectSubtitle: { [weak self] selectedIndex in
+                guard let self else { return }
+                if let selectedIndex, subtitles.indices.contains(selectedIndex) {
+                    let track = subtitles[selectedIndex]
+                    self.store.settings.subtitlesEnabled = true
+                    self.selectSubtitle(track)
+                    self.refreshDanmakuAndSubtitleVisuals()
+                    self.rebuildInfoTab()
+                    let label = track.label.isEmpty ? track.language : track.label
+                    ToastPresenter.show("字幕切换为 \(label)", in: self)
+                } else {
+                    self.store.settings.subtitlesEnabled = false
+                    self.refreshDanmakuAndSubtitleVisuals()
+                    self.rebuildMoreMenu()
+                    self.rebuildInfoTab()
+                    ToastPresenter.show("已关闭字幕", in: self)
+                }
             },
             onSelectRoute: { [weak self] rIdx in
                 self?.selectRoute(at: rIdx)
@@ -5534,6 +5665,40 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapSubtitleToggleAction() {
+        let tracks = session?.subtitles ?? []
+        if tracks.count > 1 {
+            let sheet = UIAlertController(title: "选择字幕", message: nil, preferredStyle: .actionSheet)
+            sheet.overrideUserInterfaceStyle = store.settings.appearance.resolvedInterfaceStyle
+            let enabled = store.settings.subtitlesEnabled
+            for track in tracks {
+                let label = track.label.isEmpty ? track.language : track.label
+                let isSelected = enabled && track == subtitleItem
+                sheet.addAction(UIAlertAction(title: isSelected ? "\(label) ✓" : label, style: .default) { [weak self] _ in
+                    guard let self else { return }
+                    self.store.settings.subtitlesEnabled = true
+                    self.selectSubtitle(track)
+                    self.refreshDanmakuAndSubtitleVisuals()
+                    self.rebuildInfoTab()
+                    ToastPresenter.show("字幕切换为 \(label)", in: self)
+                })
+            }
+            sheet.addAction(UIAlertAction(title: enabled ? "关闭字幕" : "关闭字幕 ✓", style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.store.settings.subtitlesEnabled = false
+                self.refreshDanmakuAndSubtitleVisuals()
+                self.rebuildMoreMenu()
+                self.rebuildInfoTab()
+                ToastPresenter.show("已关闭字幕", in: self)
+            })
+            sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+            if let popover = sheet.popoverPresentationController {
+                popover.sourceView = view
+                popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            }
+            hudHideTimer?.invalidate()
+            present(sheet, animated: true)
+            return
+        }
         store.settings.subtitlesEnabled.toggle()
         refreshDanmakuAndSubtitleVisuals()
         rebuildMoreMenu()
@@ -5987,6 +6152,10 @@ private final class LongPlayerPickerSheetController: UIViewController {
     private var selectedQuality: String
     private let audioQualities: [String]
     private let selectedAudioQuality: String
+    private let audioTracks: [String]
+    private let selectedAudioTrack: String
+    private let subtitleLabels: [String]
+    private let selectedSubtitleIndex: Int?
     private let routes: [MediaRoute]
     private var selectedRouteIndex: Int
     private let episodes: [EpisodeItem]
@@ -5996,6 +6165,8 @@ private final class LongPlayerPickerSheetController: UIViewController {
 
     private let onSelectQuality: (Int) -> Void
     private let onSelectAudioQuality: (Int) -> Void
+    private let onSelectAudioTrack: (Int) -> Void
+    private let onSelectSubtitle: (Int?) -> Void
     private let onSelectRoute: (Int) -> Void
     private let onSelectEpisode: (Int) -> Void
 
@@ -6005,6 +6176,10 @@ private final class LongPlayerPickerSheetController: UIViewController {
         selectedQuality: String,
         audioQualities: [String],
         selectedAudioQuality: String,
+        audioTracks: [String] = [],
+        selectedAudioTrack: String = "",
+        subtitleLabels: [String] = [],
+        selectedSubtitleIndex: Int? = nil,
         routes: [MediaRoute],
         selectedRouteIndex: Int,
         episodes: [EpisodeItem],
@@ -6013,6 +6188,8 @@ private final class LongPlayerPickerSheetController: UIViewController {
         interfaceStyle: UIUserInterfaceStyle = .unspecified,
         onSelectQuality: @escaping (Int) -> Void,
         onSelectAudioQuality: @escaping (Int) -> Void,
+        onSelectAudioTrack: @escaping (Int) -> Void = { _ in },
+        onSelectSubtitle: @escaping (Int?) -> Void = { _ in },
         onSelectRoute: @escaping (Int) -> Void,
         onSelectEpisode: @escaping (Int) -> Void
     ) {
@@ -6020,7 +6197,13 @@ private final class LongPlayerPickerSheetController: UIViewController {
         self.selectedQuality = selectedQuality
         self.audioQualities = audioQualities
         self.selectedAudioQuality = selectedAudioQuality
+        self.audioTracks = audioTracks
+        self.selectedAudioTrack = selectedAudioTrack
+        self.subtitleLabels = subtitleLabels
+        self.selectedSubtitleIndex = selectedSubtitleIndex
         self.onSelectAudioQuality = onSelectAudioQuality
+        self.onSelectAudioTrack = onSelectAudioTrack
+        self.onSelectSubtitle = onSelectSubtitle
         self.routes = routes
         self.selectedRouteIndex = selectedRouteIndex
         self.episodes = episodes
@@ -6150,6 +6333,44 @@ private final class LongPlayerPickerSheetController: UIViewController {
                 }
             }
 
+            if audioTracks.count > 1 {
+                let tTitle = UILabel()
+                tTitle.text = "音轨"
+                tTitle.font = .systemFont(ofSize: 14, weight: .semibold)
+                tTitle.textColor = Theme.textSecondary
+                stack.addArrangedSubview(tTitle)
+
+                for (idx, label) in audioTracks.enumerated() {
+                    let active = label == selectedAudioTrack
+                    let btn = makeOptionRow(title: label, subtitle: active ? "当前选择" : "", active: active)
+                    btn.tag = idx
+                    btn.addTarget(self, action: #selector(didPickAudioTrack(_:)), for: .touchUpInside)
+                    stack.addArrangedSubview(btn)
+                }
+            }
+
+            if subtitleLabels.count > 1 {
+                let sTitle = UILabel()
+                sTitle.text = "字幕"
+                sTitle.font = .systemFont(ofSize: 14, weight: .semibold)
+                sTitle.textColor = Theme.textSecondary
+                stack.addArrangedSubview(sTitle)
+
+                let offActive = selectedSubtitleIndex == nil
+                let offBtn = makeOptionRow(title: "关闭字幕", subtitle: offActive ? "当前选择" : "", active: offActive)
+                offBtn.tag = -1
+                offBtn.addTarget(self, action: #selector(didPickSubtitle(_:)), for: .touchUpInside)
+                stack.addArrangedSubview(offBtn)
+
+                for (idx, label) in subtitleLabels.enumerated() {
+                    let active = selectedSubtitleIndex == idx
+                    let btn = makeOptionRow(title: label, subtitle: active ? "当前选择" : "", active: active)
+                    btn.tag = idx
+                    btn.addTarget(self, action: #selector(didPickSubtitle(_:)), for: .touchUpInside)
+                    stack.addArrangedSubview(btn)
+                }
+            }
+
             if routes.count > 1 {
                 let rTitle = UILabel()
                 rTitle.text = "播放线路"
@@ -6236,6 +6457,21 @@ private final class LongPlayerPickerSheetController: UIViewController {
     @objc private func didPickAudioQuality(_ sender: UIButton) {
         guard audioQualities.indices.contains(sender.tag) else { return }
         onSelectAudioQuality(sender.tag)
+        dismiss(animated: true)
+    }
+
+    @objc private func didPickAudioTrack(_ sender: UIButton) {
+        guard audioTracks.indices.contains(sender.tag) else { return }
+        onSelectAudioTrack(sender.tag)
+        dismiss(animated: true)
+    }
+
+    @objc private func didPickSubtitle(_ sender: UIButton) {
+        if sender.tag < 0 {
+            onSelectSubtitle(nil)
+        } else if subtitleLabels.indices.contains(sender.tag) {
+            onSelectSubtitle(sender.tag)
+        }
         dismiss(animated: true)
     }
 

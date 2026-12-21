@@ -246,6 +246,22 @@ final class CoreClient: Sendable {
         try await send("DELETE", ["plugins", id])
     }
 
+    func pluginSettings(mode: ModeID) async throws -> CorePluginSettings {
+        try await get(["modes", mode.rawValue, "settings"])
+    }
+
+    func pluginSettingAction(
+        mode: ModeID,
+        actionId: String,
+        payload: [String: String] = [:]
+    ) async throws -> CorePluginSettingActionResult {
+        try await send(
+            "POST",
+            ["modes", mode.rawValue, "settings", "action"],
+            body: CorePluginSettingActionRequest(actionId: actionId, payload: payload)
+        )
+    }
+
     // MARK: - Playback
 
     func play(request: CorePlayRequest) async throws -> CorePlaySession {
