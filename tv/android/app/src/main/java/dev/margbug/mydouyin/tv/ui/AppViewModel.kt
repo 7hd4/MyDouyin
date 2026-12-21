@@ -3410,9 +3410,13 @@ class AppViewModel internal constructor(
         }
     }
 
+    /** Whether the running timer was set from the reader's menu, so leaving the reader takes it away (#1217). */
+    private var sleepTimerFromReader = false
+
     fun selectSleepTimer(preset: SleepTimerPreset) {
         val wasActive = sleepTimer.state.isActive
         sleepTimer.select(preset)
+        sleepTimerFromReader = false
         if (preset != SleepTimerPreset.OFF || wasActive) {
             showToast(when {
                 preset == SleepTimerPreset.OFF && sleepSettings.daily -> "已关闭单次定时，每天 ${sleepSettings.timeLabel} 仍生效"
@@ -3420,6 +3424,22 @@ class AppViewModel internal constructor(
                 else -> sleepTimerSelectedToast(preset)
             })
         }
+    }
+
+    /**
+     * The reader's 定时停止 (#1217): the one sleep timer, worded for 听书. A countdown pauses the reading voice
+     * when it runs out; 读完本章 stops it at the chapter's end instead of turning on to the next.
+     */
+    fun selectReaderSleepTimer(preset: SleepTimerPreset) {
+        val wasActive = sleepTimer.state.isActive
+        sleepTimer.select(preset)
+        sleepTimerFromReader = preset != SleepTimerPreset.OFF
+        if (preset == SleepTimerPreset.OFF && !wasActive) return
+        showToast(when {
+            preset == SleepTimerPreset.OFF -> "已关闭定时停止"
+            sleepSettings.autoExit -> "已设置：${preset.readerLabel}后停止朗读并倒计时退出"
+            else -> "已设置：${preset.readerLabel}后停止朗读"
+        })
     }
 
     fun openSleepTimerModal() {
@@ -5877,6 +5897,8 @@ class AppViewModel internal constructor(
     }
 
     private fun onReaderAudioChapterFinished() {
+        // 读完本章 (#1217): the voice stops with this chapter, and the timer's prompt says so.
+        if (sleepTimer.onMediaEnded()) return
         val ch = reader?.chapter?.valueOrNull ?: return
         if (ch.nextId.isEmpty()) {
             readerAudio.stop()
@@ -5891,6 +5913,10 @@ class AppViewModel internal constructor(
     private fun closeReader() {
         continueReaderAudioAfterLoad = false
         readerAudio.stop()
+        if (sleepTimerFromReader) {
+            sleepTimerFromReader = false
+            sleepTimer.clear()
+        }
         val book = reader?.book
         val saved = saveReading()
         reader = null
