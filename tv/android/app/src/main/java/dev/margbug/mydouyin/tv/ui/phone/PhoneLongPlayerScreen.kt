@@ -944,6 +944,8 @@ private fun StageBottomBar(
             }
             if (!s.isLive) StageTextButton(if (pb.speed == 1f) "倍速" else "${pb.speed}x", onSpeed, pb.speed != 1f)
             if (s.episodes.size > 1) StageTextButton("选集", { onPicker(LongPickerTab.EPISODES) })
+            // Chapters out of full screen are in 简介; here they open over the picture (#1232).
+            if (LongPickerTab.CHAPTERS in longPickerTabs(s)) StageTextButton("章节", { onPicker(LongPickerTab.CHAPTERS) })
             StageIconButton(PhoneIcons.Maximize, "退出全屏", onFullscreen)
         }
     }
