@@ -221,12 +221,13 @@ class CoreClient(
                 .addQueryParameter("filter", encodeFilter(filter)),
         )
 
-    suspend fun detail(card: MediaCard): Detail =
+    suspend fun detail(card: MediaCard, refresh: Boolean = false): Detail =
         get(
             v1("modes", card.source.id, "detail")
                 .addQueryParameter("id", card.id)
                 .addQueryParameter("siteKey", card.extra["siteKey"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "")
-                .addQueryParameter("extra", if (card.extra.isEmpty()) "" else card.extra.toString()),
+                .addQueryParameter("extra", if (card.extra.isEmpty()) "" else card.extra.toString())
+                .apply { if (refresh) addQueryParameter("refresh", "1") },
         )
 
     /** With a [replyId], one page of the replies under that comment. */
@@ -409,8 +410,13 @@ class CoreClient(
 
     /** An empty [item] is where the book was left, else its first chapter. Literal
      * segments keep TestCoreRoutesCoverKotlinClientPaths able to see both families. */
-    suspend fun readChapter(book: String, item: String = "", source: Mode = Mode.FANQIE): ReadChapter =
-        get(v1("modes", source.id, "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
+    suspend fun readChapter(book: String, item: String = "", source: Mode = Mode.FANQIE, refresh: Boolean = false): ReadChapter =
+        get(
+            v1("modes", source.id, "chapter")
+                .addQueryParameter("book", book)
+                .addQueryParameter("item", item)
+                .apply { if (refresh) addQueryParameter("refresh", "1") },
+        )
 
     suspend fun saveReadProgress(p: ReadProgress, source: Mode = Mode.FANQIE) {
         post<ReadProgress, Map<String, Boolean>>(v1("modes", source.id, "progress"), p)

@@ -2882,7 +2882,14 @@ class AppViewModel internal constructor(
         detail = ui
         if (touchRouting) phoneNav.push(PhoneRoute.Detail(ui))
         intent(UiIntent.OpenDetail)
-        fetchDetail(card)
+        fetchDetail(card, refresh = card.source == Mode.FANQIE)
+    }
+
+    /** Forces a live upstream reload of the open detail page's metadata and catalog (#1319). */
+    fun refreshDetail() {
+        val d = detail ?: return
+        detail = d.copy(load = Load.Loading)
+        fetchDetail(d.card, refresh = true)
     }
 
     fun openDynamicPost(card: MediaCard) {
@@ -3154,10 +3161,10 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun fetchDetail(card: MediaCard) {
+    private fun fetchDetail(card: MediaCard, refresh: Boolean = false) {
         val c = client ?: return
         viewModelScope.launch {
-            val r = runCatching { c.detail(card) }
+            val r = runCatching { c.detail(card, refresh = refresh) }
             val d = detail ?: return@launch
             if (d.card != card) return@launch
             detail = r.fold(
@@ -5779,26 +5786,29 @@ class AppViewModel internal constructor(
     var readerAnchor by mutableStateOf(ReaderAnchor())
         private set
     private var readerSaveJob: Job? = null
+    private var readerUpdateCheckJob: Job? = null
     private var readerNext: ReadChapter? = null
 
     /** Opens [book] at [itemId], or where it was left when empty. */
     fun openReader(book: MediaCard, itemId: String = "") {
         continueReaderAudioAfterLoad = false
+        readerUpdateCheckJob?.cancel()
         readerAudio.stop()
         if (readerToc?.bookId != book.id) readerToc = null
         intent(UiIntent.OpenReader)
-        loadChapter(book, itemId, atEnd = false)
+        loadChapter(book, itemId, atEnd = false, refresh = book.source == Mode.FANQIE)
     }
 
-    private fun loadChapter(book: MediaCard, itemId: String, atEnd: Boolean) {
+    private fun loadChapter(book: MediaCard, itemId: String, atEnd: Boolean, refresh: Boolean = false) {
         val c = client ?: return
+        readerUpdateCheckJob?.cancel()
         val gen = (reader?.gen ?: 0) + 1
-        val ready = readerNext?.takeIf { itemId.isNotEmpty() && it.itemId == itemId }
+        val ready = if (refresh) null else readerNext?.takeIf { itemId.isNotEmpty() && it.itemId == itemId }
         readerNext = null
         if (ready != null) return showChapter(book, ready, atEnd, gen)
         reader = ReaderUi(book, Load.Loading, gen = gen)
         viewModelScope.launch {
-            val r = runCatching { c.readChapter(book.id, itemId, book.source) }
+            val r = runCatching { c.readChapter(book.id, itemId, book.source, refresh = refresh) }
             if (reader?.gen != gen) return@launch
             r.fold(
                 { showChapter(book, it, atEnd, gen) },
@@ -5858,7 +5868,20 @@ class AppViewModel internal constructor(
         val r = reader ?: return
         val ch = r.chapter.valueOrNull ?: return
         val id = if (delta > 0) ch.nextId else ch.prevId
-        if (id.isEmpty()) return showToast(if (delta > 0) "已经是最后一章了" else "已经是第一章了")
+        if (id.isEmpty()) {
+            if (delta > 0 && ch.bookStatus != "已完结" && r.book.source == Mode.FANQIE) {
+                checkReaderUpdates(advanceToNext = true, stopAudio = stopAudio)
+            } else {
+                showToast(
+                    when {
+                        delta <= 0 -> "已经是第一章了"
+                        ch.bookStatus == "已完结" -> "已读完全书"
+                        else -> "已经是最新章节了"
+                    },
+                )
+            }
+            return
+        }
         if (stopAudio) {
             continueReaderAudioAfterLoad = false
             readerAudio.stop()
@@ -5866,38 +5889,116 @@ class AppViewModel internal constructor(
         loadChapter(r.book, id, atEnd)
     }
 
+    /** Refreshes the open book's catalog from upstream to pick up newly published chapters (#1319). */
+    fun checkReaderUpdates(advanceToNext: Boolean = false, stopAudio: Boolean = true) {
+        val c = client ?: return
+        val r = reader ?: return
+        val ch = r.chapter.valueOrNull ?: return
+        if (readerUpdateCheckJob?.isActive == true) return
+        val gen = r.gen
+        readerUpdateCheckJob = viewModelScope.launch {
+            val result = runCatching { c.readChapter(r.book.id, ch.itemId, r.book.source, refresh = true) }
+            val cur = reader ?: return@launch
+            if (cur.gen != gen || cur.chapter.valueOrNull?.itemId != ch.itemId) return@launch
+            result.fold(
+                onSuccess = { fresh ->
+                    readerNext = null
+                    if (fresh.nextId.isNotEmpty()) {
+                        if (readerToc?.bookId == r.book.id) readerToc = null
+                        reader = cur.copy(chapter = Load.Ready(fresh))
+                        if (advanceToNext) {
+                            if (stopAudio) {
+                                continueReaderAudioAfterLoad = false
+                                readerAudio.stop()
+                            }
+                            showToast("发现新章节，正在加载下一章")
+                            loadChapter(r.book, fresh.nextId, atEnd = false)
+                        } else {
+                            showToast("发现新章节，共 ${fresh.total} 章")
+                        }
+                    } else {
+                        if (fresh.bookStatus != ch.bookStatus || fresh.total != ch.total) {
+                            reader = cur.copy(chapter = Load.Ready(fresh))
+                        }
+                        showToast(if (fresh.bookStatus == "已完结") "已读完全书" else "暂无更新，已是最新章节")
+                    }
+                },
+                onFailure = {
+                    showToast("检查更新失败：${errorOf(it).message}")
+                },
+            )
+        }
+    }
+
     /** Opens the in-reader vertical TOC drawer without closing the reader (#481). */
     fun openReaderToc() {
         val book = reader?.book ?: return
         intent(UiIntent.OpenReaderToc)
+        val ch = reader?.chapter?.valueOrNull
+        val needFresh = book.source == Mode.FANQIE && (ch == null || ch.nextId.isEmpty())
         val existing = readerToc
-        if (existing != null && existing.bookId == book.id && existing.load is Load.Ready) return
+        if (!needFresh && existing != null && existing.bookId == book.id && existing.load is Load.Ready) {
+            if (ch == null || existing.load.value.size >= ch.total) return
+        }
         val cachedEpisodes = detail?.takeIf { it.card.id == book.id }
             ?.load?.valueOrNull
             ?.routes?.firstOrNull()?.episodes
-        if (!cachedEpisodes.isNullOrEmpty()) {
+        if (!needFresh && !cachedEpisodes.isNullOrEmpty() && (ch == null || cachedEpisodes.size >= ch.total)) {
             readerToc = ReaderTocUi(bookId = book.id, load = Load.Ready(cachedEpisodes))
             return
         }
-        fetchReaderToc(book)
+        fetchReaderToc(book, refresh = book.source == Mode.FANQIE)
     }
 
     fun reloadReaderToc() {
         val book = reader?.book ?: return
-        fetchReaderToc(book)
+        fetchReaderToc(book, refresh = book.source == Mode.FANQIE)
     }
 
-    private fun fetchReaderToc(book: MediaCard) {
+    private fun fetchReaderToc(book: MediaCard, refresh: Boolean = false) {
         val c = client ?: return
         val prev = readerToc?.takeIf { it.bookId == book.id }
         readerToc = (prev ?: ReaderTocUi(bookId = book.id)).copy(load = Load.Loading)
         viewModelScope.launch {
-            val r = runCatching { c.detail(book) }
+            val r = runCatching { c.detail(book, refresh = refresh) }
             if (reader?.book?.id != book.id) return@launch
             val cur = readerToc?.takeIf { it.bookId == book.id } ?: ReaderTocUi(bookId = book.id)
             readerToc = r.fold(
-                { det -> cur.copy(load = Load.Ready(det.routes.firstOrNull()?.episodes.orEmpty())) },
+                { det ->
+                    val eps = det.routes.firstOrNull()?.episodes.orEmpty()
+                    syncReaderChapterFromToc(book.id, eps, det.tags)
+                    cur.copy(load = Load.Ready(eps))
+                },
                 { cur.copy(load = Load.Failed(errorOf(it))) },
+            )
+        }
+    }
+
+    private fun syncReaderChapterFromToc(bookId: String, episodes: List<Episode>, tags: List<String>) {
+        val r = reader?.takeIf { it.book.id == bookId } ?: return
+        val ch = r.chapter.valueOrNull ?: return
+        if (episodes.isEmpty()) return
+        val idx = episodes.indexOfFirst { it.id == ch.itemId }
+        if (idx < 0) return
+        val nextId = episodes.getOrNull(idx + 1)?.id.orEmpty()
+        val prevId = episodes.getOrNull(idx - 1)?.id.orEmpty()
+        val status = when {
+            "已完结" in tags -> "已完结"
+            "连载中" in tags -> "连载中"
+            else -> ch.bookStatus
+        }
+        if (nextId != ch.nextId || prevId != ch.prevId || episodes.size != ch.total || status != ch.bookStatus) {
+            readerNext = null
+            reader = r.copy(
+                chapter = Load.Ready(
+                    ch.copy(
+                        index = idx,
+                        total = episodes.size,
+                        prevId = prevId,
+                        nextId = nextId,
+                        bookStatus = status,
+                    ),
+                ),
             )
         }
     }
@@ -6087,6 +6188,7 @@ class AppViewModel internal constructor(
     /** Leaving the reader: once the place is saved, the detail page and the shelves show it. */
     private fun closeReader() {
         continueReaderAudioAfterLoad = false
+        readerUpdateCheckJob?.cancel()
         readerAudio.stop()
         if (sleepTimerFromReader) {
             sleepTimerFromReader = false

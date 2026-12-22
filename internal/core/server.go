@@ -313,7 +313,12 @@ func (c *Core) detail(r *http.Request) (any, error) {
 		return nil, err
 	}
 	q := r.URL.Query()
-	dq := DetailQuery{ID: q.Get("id"), SiteKey: q.Get("siteKey"), EpisodesOnly: q.Get("episodesOnly") == "1"}
+	dq := DetailQuery{
+		ID:           q.Get("id"),
+		SiteKey:      q.Get("siteKey"),
+		EpisodesOnly: q.Get("episodesOnly") == "1",
+		Refresh:      q.Get("refresh") == "1" || q.Get("refresh") == "true",
+	}
 	if dq.ID == "" {
 		return nil, errBadRequest("缺少 id")
 	}
@@ -335,6 +340,12 @@ func (c *Core) detail(r *http.Request) (any, error) {
 type chapterServer interface {
 	Chapter(ctx context.Context, bookID, itemID string) (ReadChapter, error)
 	SaveProgress(ctx context.Context, p ReadProgress) error
+}
+
+// chapterRefresher is optionally implemented by chapterServer adapters that
+// support forcing a live catalog refresh on chapter reads (?refresh=1).
+type chapterRefresher interface {
+	ChapterWithRefresh(ctx context.Context, bookID, itemID string, refresh bool) (ReadChapter, error)
 }
 
 // legacyWeReadChapter serves the pre-plugin /api/v1/weread/chapter route by
@@ -364,6 +375,11 @@ func (c *Core) modeChapter(r *http.Request) (any, error) {
 		return nil, ErrUnsupported("该模式不支持章节阅读")
 	}
 	q := r.URL.Query()
+	if q.Get("refresh") == "1" || q.Get("refresh") == "true" {
+		if cr, ok := a.(chapterRefresher); ok {
+			return cr.ChapterWithRefresh(r.Context(), q.Get("book"), q.Get("item"), true)
+		}
+	}
 	return cs.Chapter(r.Context(), q.Get("book"), q.Get("item"))
 }
 

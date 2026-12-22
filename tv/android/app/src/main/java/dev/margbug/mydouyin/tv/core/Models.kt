@@ -994,6 +994,8 @@ data class ReadChapter(
     val notice: String = "",
     /** The chapter's pictures, each in the empty paragraph at its index (微信读书插图、漫画, #1104). */
     val images: List<ReadImage> = emptyList(),
+    /** "已完结" or "连载中" when the source reports it; empty when unknown (#1319). */
+    val bookStatus: String = "",
 )
 
 /** A chapter picture behind the core's image proxy; [ratio] is its height over its width (0 = unknown). */
