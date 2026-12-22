@@ -1026,6 +1026,7 @@ func (a *app) pluginPosterCardWithAspect(
 					}
 				})
 			}
+			a.pluginCardHoverPreview(c, p, poster, card)
 		})
 
 		rawText(c, title).FontSize(13.5).FontWeight(600).

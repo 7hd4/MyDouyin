@@ -618,6 +618,7 @@ type pluginApp struct {
 	tl            pluginTimeline
 	ui            pluginUIScale
 	noteSegsCache noteSegCache
+	hoverPreview  *pluginHoverPreview
 
 	homeSections  []plugin.FeedSection
 	homeSecIndex  map[string]int
@@ -1192,6 +1193,7 @@ func (a *app) pluginSuspend(id string) {
 			top.readerBook = a.fq.reader.bookID
 			a.pluginCloseReader(p)
 		}
+		a.pluginStopHoverPreview(p)
 		if pl := p.player; pl != nil {
 			if pl.pl.vp != nil && !pl.finished {
 				pl.resume = pl.currentPos()
