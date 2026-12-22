@@ -28,9 +28,9 @@
 
 [简体中文](README.md) · **English**
 
-[![Desktop Latest](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=desktop&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) [![Mobile APK / IPA](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdl.imclawd.tech%2Fmydouyin%2Fmobile-latest.json&query=%24.version&label=Android%20%2F%20iOS&style=flat-square&color=3ddc84)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest) [![iOS Unsigned IPA](https://img.shields.io/badge/iOS%2017%2B-unsigned%20IPA-111111?style=flat-square&logo=apple&logoColor=white)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest) [![macOS 13+ Apple Silicon | Intel](https://img.shields.io/badge/macOS%2013%2B-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white)](https://github.com/margbug01/MyDouyin/releases/latest) [![Windows 10/11 x64 | ARM64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64%20%7C%20ARM64-0078d4?style=flat-square)](https://github.com/margbug01/MyDouyin/releases/latest) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
+[![Desktop Latest](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=desktop&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) [![Mobile APK / IPA](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdl.chinacareindex.com%2Fmydouyin%2Fmobile-latest.json&query=%24.version&label=Android%20%2F%20iOS&style=flat-square&color=3ddc84)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest) [![iOS Unsigned IPA](https://img.shields.io/badge/iOS%2017%2B-unsigned%20IPA-111111?style=flat-square&logo=apple&logoColor=white)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest) [![macOS 13+ Apple Silicon | Intel](https://img.shields.io/badge/macOS%2013%2B-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white)](https://github.com/margbug01/MyDouyin/releases/latest) [![Windows 10/11 x64 | ARM64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64%20%7C%20ARM64-0078d4?style=flat-square)](https://github.com/margbug01/MyDouyin/releases/latest) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
 
-[![Docker Companion Latest](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdl.imclawd.tech%2Fmydouyin%2Fcompanion-latest.json&query=%24.version&label=Docker%20Companion&style=flat-square&color=2496ed)](docker-compose.yml) [![Docker Web Latest](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdl.imclawd.tech%2Fmydouyin%2Fupdate-linux-amd64.json&query=%24.version&label=Docker%20Web&style=flat-square&color=2496ed)](docker-compose.web.yml)
+[![Docker Companion Latest](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdl.chinacareindex.com%2Fmydouyin%2Fcompanion-latest.json&query=%24.version&label=Docker%20Companion&style=flat-square&color=2496ed)](docker-compose.yml) [![Docker Web Latest](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdl.chinacareindex.com%2Fmydouyin%2Fupdate-linux-amd64.json&query=%24.version&label=Docker%20Web&style=flat-square&color=2496ed)](docker-compose.web.yml)
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/mydouyin)
 
@@ -90,7 +90,7 @@ Desktop organizes the ten built-in modes into six content groups (`Cmd+1`–`Cmd
 ## Quick download and installation
 
 > [!TIP]
-> **Separate release tracks**: Desktop and mobile builds ship independently, mirrored to Cloudflare R2 (`https://dl.imclawd.tech/mydouyin/`), the [download website](https://mydouyin.pages.dev/#install), and GitHub Releases (`SHA256SUMS` included):
+> **Separate release tracks**: Desktop and mobile builds ship independently, mirrored to Cloudflare R2 (`https://dl.chinacareindex.com/mydouyin/`), the [download website](https://mydouyin.pages.dev/#install), and GitHub Releases (`SHA256SUMS` included):
 > - **Desktop (macOS / Windows / Linux) & Linux Companion**: **[GitHub Desktop Latest (`releases/latest`)](https://github.com/margbug01/MyDouyin/releases/latest)**
 > - **Mobile (Android Phone / Tablet / TV `.apk` & iOS `.ipa`)**: **[GitHub Mobile Latest (`mobile-latest`)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)**
 
@@ -105,7 +105,7 @@ xattr -dr com.apple.quarantine /Applications/MyDouyin.app
 - **Windows 10 / 11 (auto-detects x64 / ARM64)**: Download `mydouyin-setup-<version>-amd64.exe` / `arm64.exe`, or run the one-line PowerShell installer:
 
 ```powershell
-irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex
+irm https://dl.chinacareindex.com/mydouyin/install.ps1 | iex
 ```
 
   No FFmpeg, yt-dlp, or HEIF extension is required. For Hongguo HEVC videos, click **One-click install** (`一键安装`) in the player to install Microsoft's free HEVC extension automatically.
@@ -113,7 +113,7 @@ irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex
 - **Linux (`x86_64`, experimental)**: Download `.deb`, `.rpm`, or `.tar.gz`, or run (requires GTK3, WebKitGTK 4.1, and GStreamer plugins):
 
 ```sh
-curl -fsSL https://dl.imclawd.tech/mydouyin/install.sh | sh
+curl -fsSL https://dl.chinacareindex.com/mydouyin/install.sh | sh
 ```
 
   Offline system TTS on Linux (for MyFanqie read-aloud) requires installing [Piper](https://github.com/rhasspy/piper) and a Chinese voice model (`.onnx`). System tray features (resident tray icon, close/minimize to tray, boss key) require `libayatana-appindicator3` (or `libappindicator3`); without it the app still runs, but tray hiding is disabled (under Wayland, compositors do not report window minimize events, so "minimize to tray" requires X11/XWayland or using "close to tray" instead).

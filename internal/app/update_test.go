@@ -408,7 +408,7 @@ func TestUpdateFormatsMirrorUnreachableErrorConcisely(t *testing.T) {
 	mirrorErr := &netproxy.MirrorError{
 		Name: "update-darwin-arm64.json",
 		Attempts: []netproxy.MirrorAttempt{
-			{Mirror: "dl.imclawd.tech", Err: errors.New("dial tcp [::1]:443: connect: connection refused")},
+			{Mirror: "dl.chinacareindex.com", Err: errors.New("dial tcp [::1]:443: connect: connection refused")},
 			{Mirror: "github.com", Err: errors.New("dial tcp [::1]:443: connect: connection refused")},
 		},
 	}

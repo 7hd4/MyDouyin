@@ -28,7 +28,7 @@ repo=${MYDOUYIN_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bucket=${R2_BUCKET:-almago-releases}
 prefix=${R2_PREFIX:-mydouyin}
-public_url=${R2_PUBLIC_URL:-https://dl.imclawd.tech/mydouyin}
+public_url=${R2_PUBLIC_URL:-https://dl.chinacareindex.com/mydouyin}
 gh_repo=${GH_REPO:-margbug01/MyDouyin}
 r2_jobs=${R2_JOBS:-8}
 

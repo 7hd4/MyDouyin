@@ -19,14 +19,15 @@ import (
 // DNS poisoning, or reset/blackhole on mainland networks, #87, #446, #1317),
 // GET requests for verified release files walk an ordered mirror chain:
 //
-//  1. Primary R2 (https://dl.imclawd.tech/mydouyin/<name>, or MYDOUYIN_RELEASE_BASE)
+//  1. Primary R2 (https://dl.chinacareindex.com/mydouyin/<name>, or MYDOUYIN_RELEASE_BASE)
 //  2. Optional extra mirrors from MYDOUYIN_RELEASE_MIRRORS (comma-separated base URLs)
 //  3. Direct GitHub Releases (https://github.com/<repo>/releases/...)
 //  4. Mainland-China reachable GitHub release proxy mirrors prefixing the exact
 //     GitHub release URL (only for release assets/manifests verified by MyGo
 //     Ed25519 signature or SHA-256 checksum).
 const (
-	releaseHost           = "dl.imclawd.tech"
+	releaseHost           = "dl.chinacareindex.com"
+	legacyReleaseHost     = "dl.imclawd.tech"
 	releasePath           = "/mydouyin/"
 	envReleaseBase        = "MYDOUYIN_RELEASE_BASE"
 	envReleaseMirrors     = "MYDOUYIN_RELEASE_MIRRORS"
@@ -35,6 +36,10 @@ const (
 	mirrorCooldown        = 2 * time.Minute
 	stickyMirrorTTL       = 10 * time.Minute
 )
+
+func isReleaseHost(host string) bool {
+	return host == releaseHost || host == legacyReleaseHost
+}
 
 // defaultGitHubProxyMirrors are mainland-China reachable reverse proxies for
 // GitHub Releases. Callers verify every downloaded release file via Ed25519
@@ -184,7 +189,7 @@ func FormatReleaseError(err error) string {
 // MYDOUYIN_RELEASE_MIRRORS without falling back to GitHub Releases.
 func ReleaseBaseURLs(defaultURL string) []string {
 	u, err := url.Parse(strings.TrimSpace(defaultURL))
-	if err != nil || u.Host != releaseHost || !strings.HasPrefix(u.Path, releasePath) {
+	if err != nil || !isReleaseHost(u.Host) || !strings.HasPrefix(u.Path, releasePath) {
 		if strings.TrimSpace(defaultURL) == "" {
 			return nil
 		}
@@ -206,7 +211,9 @@ func ReleaseBaseURLs(defaultURL string) []string {
 	if base, ok := parseReleaseBase(os.Getenv(envReleaseBase)); ok {
 		add(joinReleaseBase(base, name, u.RawQuery).String())
 	} else {
-		add(u.String())
+		pu := *u
+		pu.Host = releaseHost
+		add(pu.String())
 	}
 	for _, base := range parseReleaseMirrors(os.Getenv(envReleaseMirrors)) {
 		add(joinReleaseBase(base, name, u.RawQuery).String())
@@ -458,6 +465,7 @@ func releaseMirrorCandidates(u *url.URL) (string, []mirrorCandidate) {
 		add(mirrorCandidate{id: "primary", label: pu.Host, url: pu})
 	} else {
 		pu := *u
+		pu.Host = releaseHost
 		add(mirrorCandidate{id: "primary", label: pu.Host, url: &pu})
 	}
 
@@ -546,7 +554,7 @@ func setNoCacheHeaders(req *http.Request) {
 }
 
 func isMutableReleaseManifest(u *url.URL) bool {
-	if u.Host != releaseHost || !strings.HasPrefix(u.Path, releasePath) {
+	if !isReleaseHost(u.Host) || !strings.HasPrefix(u.Path, releasePath) {
 		return false
 	}
 	name := strings.TrimPrefix(u.Path, releasePath)
@@ -567,7 +575,7 @@ func (b cancelOnCloseBody) Close() error {
 }
 
 func githubMirror(u *url.URL) *url.URL {
-	if u.Host != releaseHost || !strings.HasPrefix(u.Path, releasePath) {
+	if !isReleaseHost(u.Host) || !strings.HasPrefix(u.Path, releasePath) {
 		return nil
 	}
 	name := strings.TrimPrefix(u.Path, releasePath)

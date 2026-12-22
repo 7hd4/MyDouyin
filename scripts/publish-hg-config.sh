@@ -4,7 +4,7 @@ set -euo pipefail
 repo=${MYDOUYIN_REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 bucket=${R2_BUCKET:-almago-releases}
 prefix=${R2_PREFIX:-mydouyin}
-public_url=${R2_PUBLIC_URL:-https://dl.imclawd.tech/mydouyin}
+public_url=${R2_PUBLIC_URL:-https://dl.chinacareindex.com/mydouyin}
 key_file=${MYGO_UPDATER_KEY_FILE:-$HOME/Library/Application Support/mygo/update-keys/MyDouyin/mygo-update.key}
 
 use_default=0

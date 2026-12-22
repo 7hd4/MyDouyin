@@ -23,7 +23,7 @@ import (
 
 const (
 	// DefaultMarketURL is the official MyDouyin Plugin Market index on R2 CDN.
-	DefaultMarketURL = "https://dl.imclawd.tech/mydouyin/plugins/index.json"
+	DefaultMarketURL = "https://dl.chinacareindex.com/mydouyin/plugins/index.json"
 	// GitHubMarketURL is the official GitHub plugin repository index fallback.
 	GitHubMarketURL = "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/index.json"
 
@@ -256,7 +256,7 @@ func SeedMarketItems() []MarketItem {
 			Capabilities:  dpCaps,
 			Tags:          []string{"官方精选", "AI 找片", "竖屏短剧", "追剧周表", "弹幕"},
 			TagsEn:        []string{"Official", "AI Finder", "Short Dramas", "Schedule", "Danmaku"},
-			DownloadURL:   "https://dl.imclawd.tech/mydouyin/plugins/dongpian.mdp",
+			DownloadURL:   "https://dl.chinacareindex.com/mydouyin/plugins/dongpian.mdp",
 			Official:      true,
 			IconPNG:       dpPNG,
 		},

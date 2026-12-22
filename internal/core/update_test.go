@@ -227,7 +227,7 @@ func TestUpdateCheckFallsBackToGitHubWhenPrimaryR2Stalls(t *testing.T) {
 	oldClient := updateClient
 	updateClient = &http.Client{
 		Transport: netproxy.WithReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host == "dl.imclawd.tech" {
+			if req.URL.Host == "dl.chinacareindex.com" {
 				<-req.Context().Done()
 				return nil, req.Context().Err()
 			}
@@ -442,7 +442,7 @@ func TestUpdateMobileMirrorFallbackUsesMobileLatestReleaseTag(t *testing.T) {
 	oldClient := updateClient
 	updateClient = &http.Client{
 		Transport: netproxy.WithReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host == "dl.imclawd.tech" {
+			if req.URL.Host == "dl.chinacareindex.com" {
 				<-req.Context().Done()
 				return nil, req.Context().Err()
 			}
@@ -559,7 +559,7 @@ func TestUpdateFallsBackToChinaGitHubMirrorWhenR2AndDirectGitHubFail(t *testing.
 			hosts = append(hosts, req.URL.Host)
 			mu.Unlock()
 			switch req.URL.Host {
-			case "dl.imclawd.tech":
+			case "dl.chinacareindex.com":
 				return nil, fmt.Errorf("dial tcp [::1]:443: connect: connection refused")
 			case "github.com":
 				<-req.Context().Done()
@@ -618,8 +618,8 @@ func TestUpdateFallsBackToChinaGitHubMirrorWhenR2AndDirectGitHubFail(t *testing.
 	mu.Lock()
 	gotHosts := append([]string(nil), hosts...)
 	mu.Unlock()
-	if len(gotHosts) != 4 || gotHosts[0] != "dl.imclawd.tech" || gotHosts[1] != "github.com" || gotHosts[2] != "gh-proxy.org" || gotHosts[3] != "gh-proxy.org" {
-		t.Fatalf("mirror host sequence = %v, want [dl.imclawd.tech github.com gh-proxy.org gh-proxy.org]", gotHosts)
+	if len(gotHosts) != 4 || gotHosts[0] != "dl.chinacareindex.com" || gotHosts[1] != "github.com" || gotHosts[2] != "gh-proxy.org" || gotHosts[3] != "gh-proxy.org" {
+		t.Fatalf("mirror host sequence = %v, want [dl.chinacareindex.com github.com gh-proxy.org gh-proxy.org]", gotHosts)
 	}
 }
 

@@ -55,7 +55,7 @@ func TestMirrorCacheAndRefresh(t *testing.T) {
 				return nil, r.Context().Err()
 			}
 			switch r.URL.String() {
-			case "https://dl.imclawd.tech/mydouyin/companion-latest.json":
+			case "https://dl.chinacareindex.com/mydouyin/companion-latest.json":
 				return response(404, ""), nil
 			case "https://github.com/margbug01/MyDouyin/releases/latest/download/companion-latest.json":
 				return response(200, `{"version":"1.2.3","packages":{}}`), nil
@@ -113,7 +113,7 @@ func TestReleaseCheckFallsBackToChinaGitHubMirror(t *testing.T) {
 				t.Errorf("%s missing Cache-Control: no-cache", r.URL)
 			}
 			switch r.URL.Host {
-			case "dl.imclawd.tech":
+			case "dl.chinacareindex.com":
 				return nil, errors.New("dial tcp [::1]:443: connect: connection refused")
 			case "github.com":
 				<-r.Context().Done()
