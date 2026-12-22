@@ -31,6 +31,7 @@ protocol AsyncMediaRepository: Sendable {
     func channels(for mode: ModeID) async throws -> [ChannelTab]
     func feed(mode: ModeID, channelId: String, cursor: String, filter: [String: String]) async throws -> PagedFeedResult
     func detail(for card: MediaCard) async throws -> MediaDetailData
+    func detail(for card: MediaCard, refresh: Bool) async throws -> MediaDetailData
     /// The episodes and where to resume, as a player needs them: no wait on what only the detail
     /// page shows (#1148).
     func playerDetail(for card: MediaCard) async throws -> MediaDetailData
@@ -45,6 +46,7 @@ protocol AsyncMediaRepository: Sendable {
     func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem]
     /// An empty `itemId` opens where the book was left.
     func chapter(mode: ModeID, bookId: String, itemId: String) async throws -> ReadChapterData
+    func chapter(mode: ModeID, bookId: String, itemId: String, refresh: Bool) async throws -> ReadChapterData
     func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData]
     func hotKeywords(for mode: ModeID) async throws -> [String]
     func history(limit: Int) async throws -> [MediaCard]
@@ -61,6 +63,14 @@ protocol AsyncMediaRepository: Sendable {
 }
 
 extension AsyncMediaRepository {
+    func detail(for card: MediaCard, refresh: Bool) async throws -> MediaDetailData {
+        try await detail(for: card)
+    }
+
+    func chapter(mode: ModeID, bookId: String, itemId: String, refresh: Bool) async throws -> ReadChapterData {
+        try await chapter(mode: mode, bookId: bookId, itemId: itemId)
+    }
+
     func douyinShareFriends() async throws -> [DouyinShareFriendItem] {
         await MainActor.run { MockMediaRepository.shared.douyinShareFriends() }
     }
@@ -105,7 +115,11 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func detail(for card: MediaCard) async throws -> MediaDetailData {
-        detail(try await client.detail(card: wireCard(card)))
+        try await detail(for: card, refresh: false)
+    }
+
+    func detail(for card: MediaCard, refresh: Bool) async throws -> MediaDetailData {
+        detail(try await client.detail(card: wireCard(card), refresh: refresh))
     }
 
     func playerDetail(for card: MediaCard) async throws -> MediaDetailData {
@@ -169,7 +183,11 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func chapter(mode: ModeID, bookId: String, itemId: String) async throws -> ReadChapterData {
-        chapter(try await client.readChapter(mode: mode, book: bookId, item: itemId), source: mode)
+        try await chapter(mode: mode, bookId: bookId, itemId: itemId, refresh: false)
+    }
+
+    func chapter(mode: ModeID, bookId: String, itemId: String, refresh: Bool) async throws -> ReadChapterData {
+        chapter(try await client.readChapter(mode: mode, book: bookId, item: itemId, refresh: refresh), source: mode)
     }
 
     // MARK: - Comic
@@ -912,7 +930,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             images: wire.images.compactMap { img in
                 guard let url = URL(string: img.url) else { return nil }
                 return ReadChapterImage(index: img.index, url: url, ratio: img.ratio)
-            }
+            },
+            bookStatus: wire.bookStatus
         )
     }
 

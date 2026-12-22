@@ -791,7 +791,8 @@ final class MockMediaRepository: MediaRepository {
             title: titles[safeIdx],
             wordCount: 3180,
             paragraphs: paragraphs,
-            tocTitles: titles
+            tocTitles: titles,
+            bookStatus: (book.badge == "已完结" || book.badge == "连载中") ? book.badge : ""
         )
     }
 

@@ -729,6 +729,8 @@ struct CoreReadChapter: Codable, Sendable, Hashable {
     @Lenient var locked: Bool = false
     @Lenient var notice: String = ""
     @Lenient var images: [CoreReadImage] = []
+    /// "已完结" or "连载中" when the source reports it; empty when unknown (#1319).
+    @Lenient var bookStatus: String = ""
 }
 
 struct CoreReadProgress: Codable, Sendable, Hashable {

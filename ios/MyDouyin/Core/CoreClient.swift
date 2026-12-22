@@ -170,7 +170,8 @@ final class CoreClient: Sendable {
     }
 
     /// `episodesOnly` asks for what a player needs, the episodes and where to resume (#1148).
-    func detail(card: CoreMediaCard, episodesOnly: Bool = false) async throws -> CoreDetail {
+    /// `refresh` asks the core to bypass cached catalog/metadata where supported (#1319).
+    func detail(card: CoreMediaCard, episodesOnly: Bool = false, refresh: Bool = false) async throws -> CoreDetail {
         var extraJSON = ""
         if !card.extra.isEmpty {
             extraJSON = String(decoding: try CoreJSON.encoder().encode(card.extra), as: UTF8.self)
@@ -181,6 +182,7 @@ final class CoreClient: Sendable {
             "extra": extraJSON,
         ]
         if episodesOnly { query["episodesOnly"] = "1" }
+        if refresh { query["refresh"] = "1" }
         return try await get(["modes", card.source.rawValue, "detail"], query: query)
     }
 
@@ -374,9 +376,11 @@ final class CoreClient: Sendable {
     // MARK: - Fanqie & Hongguo
 
     /// A reader mode's chapter (番茄, or a plugin declaring `reader`). An empty `item` is where
-    /// the book was left, else its first chapter.
-    func readChapter(mode: ModeID, book: String, item: String = "") async throws -> CoreReadChapter {
-        try await get(["modes", mode.rawValue, "chapter"], query: ["book": book, "item": item])
+    /// the book was left, else its first chapter. Pass `refresh: true` to force a live catalog check (#1319).
+    func readChapter(mode: ModeID, book: String, item: String = "", refresh: Bool = false) async throws -> CoreReadChapter {
+        var query = ["book": book, "item": item]
+        if refresh { query["refresh"] = "1" }
+        return try await get(["modes", mode.rawValue, "chapter"], query: query)
     }
 
     func saveReadProgress(mode: ModeID, _ progress: CoreReadProgress) async throws {
