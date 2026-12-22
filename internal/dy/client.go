@@ -2879,31 +2879,33 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 		}
 		defer func() { err = heldBack(err, path, q) }()
 		var b []byte
+		usedPage := false
 		for try := 0; try < 2 && len(b) == 0; try++ {
 			if c.onPage() {
 				var err error
 				if b, err = c.pageGet(path, q); err != nil {
 					return nil, false, err
 				}
+				usedPage = true
 				break
 			}
 			h, err := c.guardHeaders(path, c.now())
 			if err == nil {
 				if b, err = c.call("GET", path, q, "", h); err != nil {
-					if !errors.Is(err, ErrVerify) || c.web == nil {
+					_, gateway := errors.AsType[*GatewayForbiddenError](err)
+					if (!errors.Is(err, ErrVerify) && !gateway) || c.web == nil {
 						return nil, false, err
 					}
 					// Douyin holds back every reply the client asks once it wants
 					// its verification (2026-12-06: 6 of 6, verifyFp or not), and
-					// gives them to the page that passed it, in this run or one
-					// before: the page is asked, and only held back there too is
-					// it ErrVerify, the verification shown (#256). A captcha
-					// that comes up in the hidden page is no harm: pageGet tells
-					// it, and verify shows a page of its own.
-					c.KeepReplyPage()
+					// refuses logins lacking UIFID with 403 (#862), while giving
+					// them to the page that passed it: the page is asked, and only
+					// held back there too is it ErrVerify, the verification shown
+					// (#256, #1325). KeepReplyPage is set only once the page answers.
 					if b, err = c.pageGet(path, q); err != nil {
 						return nil, false, err
 					}
+					usedPage = true
 					break
 				}
 			} else if !errors.Is(err, errNoGuard) {
@@ -2912,10 +2914,10 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 			if len(b) == 0 && try == 0 {
 				if err := c.RefreshGuard(); err != nil {
 					if c.web != nil {
-						c.KeepReplyPage()
 						if b, err = c.pageGet(path, q); err != nil {
 							return nil, false, err
 						}
+						usedPage = true
 						break
 					}
 					return nil, false, err
@@ -2923,26 +2925,33 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 			}
 		}
 		if len(b) == 0 && c.web != nil {
-			c.KeepReplyPage()
 			var err error
 			if b, err = c.pageGet(path, q); err != nil {
 				return nil, false, err
 			}
+			usedPage = true
 		}
 		if len(b) == 0 {
 			return nil, false, errors.New("抖音没给回复，可能要重新扫码登录")
 		}
 		var r struct {
 			status
-			List    []comment `json:"comments"`
-			Cursor  int       `json:"cursor"`
-			HasMore int       `json:"has_more"`
+			List       []comment       `json:"comments"`
+			Cursor     int             `json:"cursor"`
+			HasMore    int             `json:"has_more"`
+			VerifyData json.RawMessage `json:"verify_data"`
 		}
 		if err := json.Unmarshal(b, &r); err != nil {
 			return nil, false, fmt.Errorf("dy: %s: %w", path, err)
 		}
+		if hasVerifyData(r.VerifyData) || r.Code == 2154 {
+			return nil, false, ErrVerify
+		}
 		if r.Code != 0 {
 			return nil, false, fmt.Errorf("dy: %s: status %d", path, r.Code)
+		}
+		if usedPage {
+			c.KeepReplyPage()
 		}
 		out := make([]Comment, len(r.List))
 		for i, x := range r.List {
@@ -2952,6 +2961,16 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 		cursor = r.Cursor
 		return out, more, nil
 	})
+}
+
+func hasVerifyData(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	switch s {
+	case "", "null", `""`, "false", "0", "{}", "[]":
+		return false
+	default:
+		return true
+	}
 }
 
 // Tab is a category of 精选, as its row of tabs names them.

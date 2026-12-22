@@ -573,6 +573,11 @@ final class CoreClient: Sendable {
         try await send("POST", ["auth", mode.rawValue, "logout"], body: [String: String]())
     }
 
+    /// Tells the core the user passed a local verification challenge (`POST /api/v1/auth/{mode}/verified`).
+    func verified(mode: ModeID) async throws {
+        try await send("POST", ["auth", mode.rawValue, "verified"], body: [String: String]())
+    }
+
     // MARK: - Settings & native
 
     func settings() async throws -> CoreSettings {

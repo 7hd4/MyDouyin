@@ -1438,6 +1438,15 @@ final class AppStore {
         return state
     }
 
+    /// Forces the hidden reverse-bridge WebView to reload Douyin afresh and notifies Core that
+    /// local verification passed (`POST /api/v1/auth/{mode}/verified`, #761 / #1325).
+    func markVerified(_ mode: ModeID) async throws {
+        if mode == .douyin {
+            bridge?.reloadDouyinPage()
+        }
+        try await client().verified(mode: mode)
+    }
+
     // MARK: - Library & History
 
     func recordHistory(_ card: MediaCard) {
