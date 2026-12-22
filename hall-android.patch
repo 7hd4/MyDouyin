@@ -49,7 +49,7 @@
          PhoneHairlineDivider(Modifier)
 --- /dev/null
 +++ b/tv/android/app/src/main/java/dev/margbug/mydouyin/tv/ui/HallScreen.kt
-@@ -0,0 +1,516 @@
+@@ -0,0 +1,515 @@
 +package dev.margbug.mydouyin.tv.ui
 +
 +import android.util.Log
@@ -147,7 +147,6 @@
 +    val base = HALL_SUPABASE_URL.trim().trimEnd('/')
 +    val key = HALL_SUPABASE_ANON_KEY.trim()
 +    if (base.isEmpty() || key.isEmpty()) return null
-+    if (base.contains("YOUR-PROJECT") || key.contains("sb_publishable_DGNiTxVSbUgESfRLyqM5sQ_BH39-uCx")) return null
 +    return base to key
 +}
 +
