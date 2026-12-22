@@ -611,4 +611,9 @@ func init() {
 	enText["问题回答"] = "Answers"
 	enText["结果"] = "Results"
 	enText["返回%s"] = "Back to %s"
+
+	// Per-plugin theme override (#1326).
+	enText["插件主题"] = "Plugin Theme"
+	enText["插件主题选择"] = "Plugin theme selector"
+	enText["仅对当前插件生效，切换回其他模式时自动恢复全局主题"] = "Applies only to this plugin; switching to other modes restores the global theme"
 }

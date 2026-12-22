@@ -467,11 +467,7 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 	if p == nil {
 		return
 	}
-	if p.hasCap(plugin.CapSettings) {
-		if _, ok := p.inst.(plugin.Configurable); ok {
-			a.pluginSettingsTopRight(c, p)
-		}
-	}
+	a.pluginSettingsTopRight(c, p)
 	if p.hasCap(plugin.CapComicSources) {
 		a.pluginComicTopRight(c, p)
 	}
