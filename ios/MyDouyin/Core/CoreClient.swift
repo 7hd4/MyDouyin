@@ -538,6 +538,18 @@ final class CoreClient: Sendable {
         try await send("POST", ["hongguo", "sync"], body: [String: String]())
     }
 
+    // MARK: - Douyin share to friends
+
+    func douyinShareFriends() async throws -> [CoreDouyinShareFriend] {
+        try await (get(["douyin", "share", "friends"]) as CoreDouyinShareFriendsResponse).friends
+    }
+
+    /// Sends a Douyin video or live room card to a friend or group chat; uses an extended timeout
+    /// because Go's `ShareTo` drives the site's share panel via the native WebView bridge.
+    func shareDouyinVideo(_ request: CoreDouyinShareRequest) async throws -> CoreDouyinShareResult {
+        try await send("POST", ["douyin", "share"], body: request, timeout: 110)
+    }
+
     // MARK: - Accounts
 
     func authStatus() async throws -> CoreAuthStatus {

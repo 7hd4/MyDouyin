@@ -56,6 +56,9 @@ type dyAPI interface {
 	SetFollowed(uid, secUID string, on bool) (int, error)
 	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
 	Chats() ([]dy.Chat, error)
+	ShareFriends() ([]dy.Sharee, error)
+	ShareTo(v dy.Video, to dy.Sharee, dry bool) error
+	SendDirectMessage(ch dy.Chat, text string) (dy.Message, error)
 }
 
 type dyQRStage int

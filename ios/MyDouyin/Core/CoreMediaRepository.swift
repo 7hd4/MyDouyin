@@ -1,6 +1,30 @@
 import Foundation
 import UIKit
 
+/// A Douyin friend or group chat offered by Douyin's in-app share panel.
+struct DouyinShareFriendItem: Identifiable, Hashable, Sendable {
+    let id: String
+    let uid: String
+    let name: String
+    let nickname: String
+    let avatarURL: URL?
+    let rawAvatarURL: String
+    let isGroup: Bool
+    let artworkMood: ArtworkMood
+
+    var cacheKey: String {
+        (isGroup ? "g:" : "u:") + id
+    }
+}
+
+/// Outcome of sending a Douyin video share card to a friend or group chat.
+struct DouyinShareSendResult: Hashable, Sendable {
+    let ok: Bool
+    let unconfirmed: Bool
+    let noteError: String
+    let message: String
+}
+
 /// The app's data, fetched from the Go core: the async counterpart of `MediaRepository`.
 protocol AsyncMediaRepository: Sendable {
     func modeStatuses() async throws -> [ModeID: ModeStatusInfo]
@@ -32,6 +56,18 @@ protocol AsyncMediaRepository: Sendable {
     /// The core's settings over `local`, which keeps what only the iOS app has (appearance, reader).
     func settings(local: AppSettings) async throws -> AppSettings
     func saveSettings(_ settings: AppSettings) async throws -> AppSettings
+    func douyinShareFriends() async throws -> [DouyinShareFriendItem]
+    func shareDouyinVideo(videoId: String, to friend: DouyinShareFriendItem, note: String) async throws -> DouyinShareSendResult
+}
+
+extension AsyncMediaRepository {
+    func douyinShareFriends() async throws -> [DouyinShareFriendItem] {
+        await MainActor.run { MockMediaRepository.shared.douyinShareFriends() }
+    }
+
+    func shareDouyinVideo(videoId: String, to friend: DouyinShareFriendItem, note: String) async throws -> DouyinShareSendResult {
+        DouyinShareSendResult(ok: true, unconfirmed: false, noteError: "", message: "")
+    }
 }
 
 /// `AsyncMediaRepository` over `CoreClient`: wire DTOs in, domain models out.
@@ -313,6 +349,43 @@ final class CoreMediaRepository: AsyncMediaRepository {
         let base = try await client.settings()
         let saved = try await client.saveSettings(Self.coreSettings(from: settings, base: base))
         return Self.appSettings(from: saved, local: settings)
+    }
+
+    func douyinShareFriends() async throws -> [DouyinShareFriendItem] {
+        try await client.douyinShareFriends().map(douyinShareFriend)
+    }
+
+    func shareDouyinVideo(videoId: String, to friend: DouyinShareFriendItem, note: String) async throws -> DouyinShareSendResult {
+        let avatar = friend.rawAvatarURL.isEmpty ? client.rawImageURL(friend.avatarURL) : friend.rawAvatarURL
+        let result = try await client.shareDouyinVideo(CoreDouyinShareRequest(
+            videoId: videoId,
+            targetId: friend.id,
+            name: friend.name,
+            avatar: avatar,
+            group: friend.isGroup,
+            note: note
+        ))
+        return DouyinShareSendResult(
+            ok: result.ok,
+            unconfirmed: result.unconfirmed,
+            noteError: result.noteError,
+            message: result.message
+        )
+    }
+
+    func douyinShareFriend(_ wire: CoreDouyinShareFriend) -> DouyinShareFriendItem {
+        let avatarURL = resolveCardImageURL(wire.avatar, source: ModeID.douyin.rawValue)
+        let rawAvatar = client.rawImageURL(avatarURL)
+        return DouyinShareFriendItem(
+            id: wire.id,
+            uid: wire.uid,
+            name: wire.name.isEmpty ? (wire.nickname.isEmpty ? "抖音用户" : wire.nickname) : wire.name,
+            nickname: wire.nickname,
+            avatarURL: avatarURL,
+            rawAvatarURL: rawAvatar,
+            isGroup: wire.group,
+            artworkMood: Self.mood(seed: "douyin-friend/\(wire.group ? "g" : "u")/\(wire.id)")
+        )
     }
 
     // MARK: - Cards
