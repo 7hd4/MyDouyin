@@ -249,7 +249,13 @@ data class ReplyThread(
 )
 
 /** A [VerifyChallenge] being shown, and what to run once it is passed. */
-internal data class VerificationUi(val mode: Mode, val challenge: VerifyChallenge, val retry: () -> Unit, val passing: Boolean = false)
+internal data class VerificationUi(
+    val mode: Mode,
+    val challenge: VerifyChallenge,
+    val retry: () -> Unit,
+    val passing: Boolean = false,
+    val onDismiss: () -> Unit = {},
+)
 
 /** Reply threads of one comment list, keyed by [replyThreadKey]; a new [sessionKey] starts empty. */
 data class ReplyThreads(val sessionKey: String = "", val threads: Map<String, ReplyThread> = emptyMap())
@@ -3416,8 +3422,22 @@ class AppViewModel internal constructor(
                 ensureActive()
                 val code = if (e is CoreException) "HTTP_${e.status}" else e.javaClass.simpleName
                 playback.diagnostics.record("play_resolve $code")
+                val detail = errorOf(e)
+                if (detail.code == "need_verify" && detail.verify != null) {
+                    startVerificationWithDismiss(
+                        request.source,
+                        detail.verify,
+                        onDismiss = {
+                            playback.failSwitch(detail.message)
+                            if (playback.session == null) intent(UiIntent.ClosePlayer)
+                        },
+                    ) {
+                        resolve(request, startAtSec, seekFromEndMs, beforeOpen)
+                    }
+                    return@launch
+                }
                 showError(e)
-                playback.failSwitch(errorOf(e).message)
+                playback.failSwitch(detail.message)
                 if (playback.session == null) intent(UiIntent.ClosePlayer)
                 return@launch
             }
@@ -5295,6 +5315,18 @@ class AppViewModel internal constructor(
         loadDmThread(refresh = false)
     }
 
+    /** Opens a video shared or sent inside Douyin 私信 (#1324), detaching any background embedded feed first. */
+    fun openDmVideo(card: MediaCard, list: List<MediaCard> = listOf(card)) {
+        val normalized = if (card.source.id.isBlank()) card.copy(source = Mode.DOUYIN) else card
+        val queue = list.map { if (it.source.id.isBlank()) it.copy(source = Mode.DOUYIN) else it }.ifEmpty { listOf(normalized) }
+        if (embeddedFeedKey != null && remote is RemoteState.Browse) {
+            resolveJob?.cancel()
+            clearPrefetched()
+            playback.close()
+        }
+        openCard(normalized, queue)
+    }
+
     fun refreshDmThread() = loadDmThread(refresh = true)
 
     /** Back to the inbox, which reads what the conversation left (core keeps the last read for a while). */
@@ -5476,8 +5508,19 @@ class AppViewModel internal constructor(
         verification = VerificationUi(m, challenge, retry)
     }
 
+    private fun startVerificationWithDismiss(
+        m: Mode,
+        challenge: VerifyChallenge,
+        onDismiss: () -> Unit,
+        retry: () -> Unit,
+    ) {
+        verification = VerificationUi(m, challenge, retry, onDismiss = onDismiss)
+    }
+
     fun closeVerification() {
+        val v = verification
         verification = null
+        v?.onDismiss?.invoke()
     }
 
     /** The page answered the held-back read: the core keeps the page's cookies and reads through it, then [VerificationUi.retry]. */

@@ -147,6 +147,8 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/douyin/dms/{id}", c.dyDMThread)
 	mode("GET /api/v1/douyin/share/friends", c.dyShareFriends)
 	mode("POST /api/v1/douyin/share", c.dyShareToFriend)
+	mux.HandleFunc("GET /api/v1/douyin/dms/video/{id}", c.dyDMVideo)
+	mux.HandleFunc("GET /api/v1/douyin/dms/picture/{id}", c.dyDMPicture)
 	mode("GET /api/v1/auth/status", c.authStatus)
 	mode("POST /api/v1/auth/{mode}/qr/start", c.qrStart)
 	mode("GET /api/v1/auth/{mode}/qr/poll", c.qrPoll)
