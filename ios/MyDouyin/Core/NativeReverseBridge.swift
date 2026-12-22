@@ -299,6 +299,11 @@ final class NativeReverseBridge: NSObject {
         return view
     }
 
+    /// Loads Douyin's page afresh for the next eval: the hidden one may still hold the captcha of a read it was refused.
+    func reloadDouyinPage() {
+        if let pageKey, WebLoginSite.matching(pageKey) == .douyin { self.pageKey = nil }
+    }
+
     private func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()

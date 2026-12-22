@@ -724,6 +724,7 @@ final class CommentsSheetController: UIViewController {
                 next.isLoading = false
                 next.errorMessage = PlaybackEngine.message(for: error)
                 self.scopes[scope] = next
+                _ = self.offerDouyinVerification(for: error) { [weak self] in self?.loadPage(for: scope, reset: reset) }
             }
             guard let self else { return }
             self.refreshHeaderTabs(animated: false)
@@ -773,12 +774,37 @@ final class CommentsSheetController: UIViewController {
                 var next = self.scopes[scope] ?? ScopeState()
                 next.loadingRepliesForParent.remove(commentId)
                 self.scopes[scope] = next
-                ToastPresenter.show(PlaybackEngine.message(for: error), in: self)
+                if !self.offerDouyinVerification(for: error, retry: { [weak self] in self?.expandReplies(for: commentId) }) {
+                    ToastPresenter.show(PlaybackEngine.message(for: error), in: self)
+                }
             }
             if scope == self.activeScope {
                 self.reloadCommentRow(commentId)
             }
         }
+    }
+
+    /// Offers Douyin's verification for a read it held back, then runs `retry` once it is passed.
+    private func offerDouyinVerification(for error: Error, retry: @escaping () -> Void) -> Bool {
+        guard case .server(_, let detail) = error as? CoreClientError,
+              detail.code == "need_verify", let challenge = detail.verify,
+              WebLoginSite.matching(challenge.pageUrl) == .douyin, !challenge.probeUrl.isEmpty,
+              presentedViewController == nil, viewIfLoaded?.window != nil else { return false }
+        let alert = UIAlertController(
+            title: "抖音需要验证",
+            message: "按页面里的提示完成验证，通过后会自动关闭并重新加载。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "去验证", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let page = DouyinVerificationViewController(challenge: challenge, store: self.store, onPassed: retry)
+            let nav = UINavigationController(rootViewController: page)
+            nav.modalPresentationStyle = .fullScreen
+            self.present(nav, animated: true)
+        })
+        present(alert, animated: true)
+        return true
     }
 
     private func collapseReplies(for commentId: String) {
