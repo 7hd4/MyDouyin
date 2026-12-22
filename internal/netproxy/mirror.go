@@ -14,19 +14,19 @@ import (
 	"time"
 )
 
-// releaseHost and releasePath are where MyDouyin publishes its signed
-// release files (Cloudflare R2). When R2 is unreachable (e.g. domain hold,
-// DNS poisoning, or reset/blackhole on mainland networks, #87, #446, #1317),
-// GET requests for verified release files walk an ordered mirror chain:
+// releaseHost and releasePath name MyDouyin's release files. The host itself
+// only redirects them to GitHub Releases (docs/_redirects), and a redirect
+// target gets no fallback, so GET requests for verified release files skip it
+// and walk an ordered mirror chain (#87, #446, #1317):
 //
-//  1. Primary R2 (https://dl.chinacareindex.com/mydouyin/<name>, or MYDOUYIN_RELEASE_BASE)
+//  1. MYDOUYIN_RELEASE_BASE, when set
 //  2. Optional extra mirrors from MYDOUYIN_RELEASE_MIRRORS (comma-separated base URLs)
 //  3. Direct GitHub Releases (https://github.com/<repo>/releases/...)
 //  4. Mainland-China reachable GitHub release proxy mirrors prefixing the exact
 //     GitHub release URL (only for release assets/manifests verified by MyGo
 //     Ed25519 signature or SHA-256 checksum).
 const (
-	releaseHost           = "dl.chinacareindex.com"
+	releaseHost           = "mydouyin.pages.dev"
 	legacyReleaseHost     = "dl.imclawd.tech"
 	releasePath           = "/mydouyin/"
 	envReleaseBase        = "MYDOUYIN_RELEASE_BASE"
@@ -225,7 +225,7 @@ func ReleaseBaseURLs(defaultURL string) []string {
 }
 
 // WithReleaseMirror wraps rt so GET requests for known release files walk an
-// ordered, sticky, timeout-bounded mirror chain (R2 primary -> env mirrors ->
+// ordered, sticky, timeout-bounded mirror chain (env base -> env mirrors ->
 // direct GitHub Releases -> mainland-China GitHub release proxy mirrors).
 func WithReleaseMirror(rt http.RoundTripper) http.RoundTripper {
 	return &releaseMirror{
@@ -462,14 +462,10 @@ func releaseMirrorCandidates(u *url.URL) (string, []mirrorCandidate) {
 		cands = append(cands, c)
 	}
 
-	// 1. Primary R2 (or MYDOUYIN_RELEASE_BASE override)
+	// 1. MYDOUYIN_RELEASE_BASE
 	if base, ok := parseReleaseBase(os.Getenv(envReleaseBase)); ok {
 		pu := joinReleaseBase(base, name, u.RawQuery)
 		add(mirrorCandidate{id: "primary", label: pu.Host, url: pu})
-	} else {
-		pu := *u
-		pu.Host = releaseHost
-		add(mirrorCandidate{id: "primary", label: pu.Host, url: &pu})
 	}
 
 	// 2. Optional extra mirrors via MYDOUYIN_RELEASE_MIRRORS

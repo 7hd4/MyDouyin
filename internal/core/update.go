@@ -29,7 +29,7 @@ import (
 // retried on GitHub (netproxy.WithReleaseMirror).
 
 // releaseBase is where the release files are; tests point it elsewhere.
-var releaseBase = "https://dl.chinacareindex.com/mydouyin/"
+var releaseBase = "https://mydouyin.pages.dev/mydouyin/"
 
 var updateProxy netproxy.Resolver
 

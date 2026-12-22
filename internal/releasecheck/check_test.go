@@ -55,8 +55,6 @@ func TestMirrorCacheAndRefresh(t *testing.T) {
 				return nil, r.Context().Err()
 			}
 			switch r.URL.String() {
-			case "https://dl.chinacareindex.com/mydouyin/companion-latest.json":
-				return response(404, ""), nil
 			case "https://github.com/margbug01/MyDouyin/releases/latest/download/companion-latest.json":
 				return response(200, `{"version":"1.2.3","packages":{}}`), nil
 			default:
@@ -80,8 +78,8 @@ func TestMirrorCacheAndRefresh(t *testing.T) {
 			}
 			return delta
 		}
-		if d := check("/", "1.2.3", 2); d != 2 {
-			t.Fatalf("initial check made %d calls, want 2 (primary 404 + github 200)", d)
+		if d := check("/", "1.2.3", 1); d != 1 {
+			t.Fatalf("initial check made %d calls, want 1 (github 200)", d)
 		}
 		if d := check("/", "1.2.3", 0); d != 0 {
 			t.Fatalf("cached check made %d calls, want 0", d)
@@ -113,8 +111,6 @@ func TestReleaseCheckFallsBackToChinaGitHubMirror(t *testing.T) {
 				t.Errorf("%s missing Cache-Control: no-cache", r.URL)
 			}
 			switch r.URL.Host {
-			case "dl.chinacareindex.com":
-				return nil, errors.New("dial tcp [::1]:443: connect: connection refused")
 			case "github.com":
 				<-r.Context().Done()
 				return nil, r.Context().Err()

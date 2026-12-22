@@ -22,10 +22,8 @@ import (
 )
 
 const (
-	// DefaultMarketURL is the official MyDouyin Plugin Market index on R2 CDN.
-	DefaultMarketURL = "https://dl.chinacareindex.com/mydouyin/plugins/index.json"
-	// GitHubMarketURL is the official GitHub plugin repository index fallback.
-	GitHubMarketURL = "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/index.json"
+	// DefaultMarketURL is the official MyDouyin Plugin Market index.
+	DefaultMarketURL = "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/index.json"
 
 	officialPluginsRawPrefix = "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/"
 	officialPluginsCDNPrefix = "https://cdn.jsdelivr.net/gh/margbug01/mydouyin-plugins@main/"
@@ -43,10 +41,10 @@ var (
 )
 
 func officialMarketIndexURLs() []string {
-	urls := make([]string, 0, 2+len(marketGitHubProxies)+1)
-	urls = append(urls, DefaultMarketURL, GitHubMarketURL)
+	urls := make([]string, 0, 1+len(marketGitHubProxies)+1)
+	urls = append(urls, DefaultMarketURL)
 	for _, pfx := range marketGitHubProxies {
-		urls = append(urls, pfx+GitHubMarketURL)
+		urls = append(urls, pfx+DefaultMarketURL)
 	}
 	urls = append(urls, officialPluginsCDNPrefix+"index.json")
 	return urls
@@ -256,7 +254,7 @@ func SeedMarketItems() []MarketItem {
 			Capabilities:  dpCaps,
 			Tags:          []string{"官方精选", "AI 找片", "竖屏短剧", "追剧周表", "弹幕"},
 			TagsEn:        []string{"Official", "AI Finder", "Short Dramas", "Schedule", "Danmaku"},
-			DownloadURL:   "https://dl.chinacareindex.com/mydouyin/plugins/dongpian.mdp",
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/dongpian-" + dpVer + ".mdp",
 			Official:      true,
 			IconPNG:       dpPNG,
 		},
@@ -518,7 +516,7 @@ func FetchMarket(ctx context.Context, client *http.Client, extraSources []string
 	var firstExtraErr error
 	for _, src := range extraSources {
 		src = strings.TrimSpace(src)
-		if src == "" || src == DefaultMarketURL || src == GitHubMarketURL {
+		if src == "" || src == DefaultMarketURL {
 			continue
 		}
 		idx, err := FetchMarketIndex(ctx, hc, src)

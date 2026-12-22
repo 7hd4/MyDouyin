@@ -227,10 +227,6 @@ func TestUpdateCheckFallsBackToGitHubWhenPrimaryR2Stalls(t *testing.T) {
 	oldClient := updateClient
 	updateClient = &http.Client{
 		Transport: netproxy.WithReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host == "dl.chinacareindex.com" {
-				<-req.Context().Done()
-				return nil, req.Context().Err()
-			}
 			switch strings.TrimPrefix(req.URL.Path, "/margbug01/MyDouyin/releases/latest/download/") {
 			case "SHA256SUMS":
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(sums.String())), Request: req}, nil
@@ -442,10 +438,6 @@ func TestUpdateMobileMirrorFallbackUsesMobileLatestReleaseTag(t *testing.T) {
 	oldClient := updateClient
 	updateClient = &http.Client{
 		Transport: netproxy.WithReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host == "dl.chinacareindex.com" {
-				<-req.Context().Done()
-				return nil, req.Context().Err()
-			}
 			mu.Lock()
 			githubPaths = append(githubPaths, req.URL.Path)
 			mu.Unlock()
@@ -559,8 +551,6 @@ func TestUpdateFallsBackToChinaGitHubMirrorWhenR2AndDirectGitHubFail(t *testing.
 			hosts = append(hosts, req.URL.Host)
 			mu.Unlock()
 			switch req.URL.Host {
-			case "dl.chinacareindex.com":
-				return nil, fmt.Errorf("dial tcp [::1]:443: connect: connection refused")
 			case "github.com":
 				<-req.Context().Done()
 				return nil, req.Context().Err()
@@ -614,12 +604,12 @@ func TestUpdateFallsBackToChinaGitHubMirrorWhenR2AndDirectGitHubFail(t *testing.
 		t.Fatalf("mirror APK download = %+v, len=%d err=%v", d, len(data), err)
 	}
 
-	// Follow-up APK download should reuse sticky wget.la directly (4 total HTTP calls).
+	// Follow-up APK download should reuse sticky wget.la directly (3 total HTTP calls).
 	mu.Lock()
 	gotHosts := append([]string(nil), hosts...)
 	mu.Unlock()
-	if len(gotHosts) != 4 || gotHosts[0] != "dl.chinacareindex.com" || gotHosts[1] != "github.com" || gotHosts[2] != "wget.la" || gotHosts[3] != "wget.la" {
-		t.Fatalf("mirror host sequence = %v, want [dl.chinacareindex.com github.com wget.la wget.la]", gotHosts)
+	if len(gotHosts) != 3 || gotHosts[0] != "github.com" || gotHosts[1] != "wget.la" || gotHosts[2] != "wget.la" {
+		t.Fatalf("mirror host sequence = %v, want [github.com wget.la wget.la]", gotHosts)
 	}
 }
 

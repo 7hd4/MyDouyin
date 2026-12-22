@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -24,18 +26,18 @@ type funcRT func(*http.Request) (*http.Response, error)
 
 func (f funcRT) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func TestReleaseMirrorRetriesOnGitHub(t *testing.T) {
+func TestReleaseMirrorFetchesFromGitHub(t *testing.T) {
 	for _, tc := range []struct{ url, want string }{
-		{"https://dl.chinacareindex.com/mydouyin/update-windows-amd64.json", "https://github.com/margbug01/MyDouyin/releases/latest/download/update-windows-amd64.json"},
-		{"https://dl.chinacareindex.com/mydouyin/mydouyin-0.2.76-to-0.2.77-windows-amd64.delta", "https://github.com/margbug01/MyDouyin/releases/latest/download/mydouyin-0.2.76-to-0.2.77-windows-amd64.delta"},
-		{"https://dl.chinacareindex.com/mydouyin/mydouyin-0.3.19-windows-amd64.tar.gz", "https://github.com/margbug01/MyDouyin/releases/latest/download/mydouyin-0.3.19-windows-amd64.tar.gz"},
-		{"https://dl.chinacareindex.com/mydouyin/tvbox-engine.json", "https://github.com/margbug01/xiugou-tv/releases/latest/download/tvbox-engine.json"},
-		{"https://dl.chinacareindex.com/mydouyin/SHA256SUMS", "https://github.com/margbug01/MyDouyin/releases/latest/download/SHA256SUMS"},
-		{"https://dl.chinacareindex.com/mydouyin/mobile-latest.json", "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json"},
-		{"https://dl.chinacareindex.com/mydouyin/mydouyin-tv-0.4.0-arm64-v8a.apk", "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-tv-0.4.0-arm64-v8a.apk"},
-		{"https://dl.chinacareindex.com/mydouyin/mydouyin-tv-api22-0.4.0-armeabi-v7a.apk", "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-tv-api22-0.4.0-armeabi-v7a.apk"},
-		{"https://dl.chinacareindex.com/mydouyin/mydouyin-ios-0.4.0-unsigned.ipa", "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-ios-0.4.0-unsigned.ipa"},
-		{"https://dl.chinacareindex.com/mydouyin/hg-playback.json", ""},
+		{"https://mydouyin.pages.dev/mydouyin/update-windows-amd64.json", "https://github.com/margbug01/MyDouyin/releases/latest/download/update-windows-amd64.json"},
+		{"https://mydouyin.pages.dev/mydouyin/mydouyin-0.2.76-to-0.2.77-windows-amd64.delta", "https://github.com/margbug01/MyDouyin/releases/latest/download/mydouyin-0.2.76-to-0.2.77-windows-amd64.delta"},
+		{"https://mydouyin.pages.dev/mydouyin/mydouyin-0.3.19-windows-amd64.tar.gz", "https://github.com/margbug01/MyDouyin/releases/latest/download/mydouyin-0.3.19-windows-amd64.tar.gz"},
+		{"https://mydouyin.pages.dev/mydouyin/tvbox-engine.json", "https://github.com/margbug01/xiugou-tv/releases/latest/download/tvbox-engine.json"},
+		{"https://mydouyin.pages.dev/mydouyin/SHA256SUMS", "https://github.com/margbug01/MyDouyin/releases/latest/download/SHA256SUMS"},
+		{"https://mydouyin.pages.dev/mydouyin/mobile-latest.json", "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json"},
+		{"https://mydouyin.pages.dev/mydouyin/mydouyin-tv-0.4.0-arm64-v8a.apk", "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-tv-0.4.0-arm64-v8a.apk"},
+		{"https://mydouyin.pages.dev/mydouyin/mydouyin-tv-api22-0.4.0-armeabi-v7a.apk", "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-tv-api22-0.4.0-armeabi-v7a.apk"},
+		{"https://mydouyin.pages.dev/mydouyin/mydouyin-ios-0.4.0-unsigned.ipa", "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-ios-0.4.0-unsigned.ipa"},
+		{"https://mydouyin.pages.dev/mydouyin/hg-playback.json", ""},
 	} {
 		f := &fakeRT{}
 		req, _ := http.NewRequest(http.MethodGet, tc.url, nil)
@@ -46,14 +48,15 @@ func TestReleaseMirrorRetriesOnGitHub(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || resp.StatusCode != 200 || len(f.got) != 2 || f.got[1] != tc.want {
-			t.Errorf("%s: err=%v requests=%v, want retry on %s", tc.url, err, f.got, tc.want)
+		if err != nil || resp.StatusCode != 200 || len(f.got) != 1 || f.got[0] != tc.want {
+			t.Errorf("%s: err=%v requests=%v, want only %s", tc.url, err, f.got, tc.want)
 		}
 	}
 }
 
 func TestReleaseMirrorFallsBackWhenPrimaryStallsOrReturnsHTTPError(t *testing.T) {
-	const target = "https://dl.chinacareindex.com/mydouyin/SHA256SUMS"
+	t.Setenv(envReleaseBase, "https://"+releaseHost+releasePath)
+	const target = "https://mydouyin.pages.dev/mydouyin/SHA256SUMS"
 	const mirror = "https://github.com/margbug01/MyDouyin/releases/latest/download/SHA256SUMS"
 
 	t.Run("blackholed primary does not starve GitHub mirror under caller deadline", func(t *testing.T) {
@@ -94,7 +97,7 @@ func TestReleaseMirrorFallsBackWhenPrimaryStallsOrReturnsHTTPError(t *testing.T)
 	})
 
 	t.Run("primary header timeout does not cancel streaming response body after 200 OK", func(t *testing.T) {
-		const apk = "https://dl.chinacareindex.com/mydouyin/mydouyin-tv-0.3.1-armeabi-v7a.apk"
+		const apk = "https://mydouyin.pages.dev/mydouyin/mydouyin-tv-0.3.1-armeabi-v7a.apk"
 		rt := WithReleaseMirror(funcRT(func(req *http.Request) (*http.Response, error) {
 			pr, pw := io.Pipe()
 			go func() {
@@ -132,8 +135,8 @@ func TestReleaseMirrorFallsBackWhenPrimaryStallsOrReturnsHTTPError(t *testing.T)
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ok")), Request: req}, nil
 		}))
 		for _, u := range []string{
-			"https://dl.chinacareindex.com/mydouyin/SHA256SUMS",
-			"https://dl.chinacareindex.com/mydouyin/update-linux-amd64.json",
+			"https://mydouyin.pages.dev/mydouyin/SHA256SUMS",
+			"https://mydouyin.pages.dev/mydouyin/update-linux-amd64.json",
 		} {
 			req, _ := http.NewRequest(http.MethodGet, u, nil)
 			resp, err := rt.RoundTrip(req)
@@ -161,13 +164,13 @@ func TestReleaseMirrorFallsBackWhenPrimaryStallsOrReturnsHTTPError(t *testing.T)
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ok")), Request: req}, nil
 		}))
 		for _, u := range []string{
-			"https://dl.chinacareindex.com/mydouyin/update-windows-amd64.json",
-			"https://dl.chinacareindex.com/mydouyin/mobile-latest.json",
-			"https://dl.chinacareindex.com/mydouyin/SHA256SUMS",
-			"https://dl.chinacareindex.com/mydouyin/mobile-latest.json",
-			"https://dl.chinacareindex.com/mydouyin/mydouyin-0.3.12-windows-amd64.tar.gz",
-			"https://dl.chinacareindex.com/mydouyin/mydouyin-tv-0.4.0-arm64-v8a.apk",
-			"https://dl.chinacareindex.com/mydouyin/mydouyin-ios-0.4.0-unsigned.ipa",
+			"https://mydouyin.pages.dev/mydouyin/update-windows-amd64.json",
+			"https://mydouyin.pages.dev/mydouyin/mobile-latest.json",
+			"https://mydouyin.pages.dev/mydouyin/SHA256SUMS",
+			"https://mydouyin.pages.dev/mydouyin/mobile-latest.json",
+			"https://mydouyin.pages.dev/mydouyin/mydouyin-0.3.12-windows-amd64.tar.gz",
+			"https://mydouyin.pages.dev/mydouyin/mydouyin-tv-0.4.0-arm64-v8a.apk",
+			"https://mydouyin.pages.dev/mydouyin/mydouyin-ios-0.4.0-unsigned.ipa",
 		} {
 			req, _ := http.NewRequest(http.MethodGet, u, nil)
 			resp, err := rt.RoundTrip(req)
@@ -184,7 +187,7 @@ func TestReleaseMirrorFallsBackWhenPrimaryStallsOrReturnsHTTPError(t *testing.T)
 				t.Fatalf("manifest request %d missing no-cache headers: %+v", i, sawHeaders[i])
 			}
 		}
-		if sawHeaders[1].url != "https://dl.chinacareindex.com/mydouyin/mobile-latest.json" {
+		if sawHeaders[1].url != "https://mydouyin.pages.dev/mydouyin/mobile-latest.json" {
 			t.Fatalf("mobile-latest.json primary url = %s", sawHeaders[1].url)
 		}
 		if sawHeaders[4].url != "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json" {
@@ -199,7 +202,8 @@ func TestReleaseMirrorFallsBackWhenPrimaryStallsOrReturnsHTTPError(t *testing.T)
 }
 
 func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
-	const target = "https://dl.chinacareindex.com/mydouyin/mobile-latest.json"
+	t.Setenv(envReleaseBase, "https://"+releaseHost+releasePath)
+	const target = "https://mydouyin.pages.dev/mydouyin/mobile-latest.json"
 	const wantGH = "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json"
 	const wantProxy1 = "https://wget.la/" + wantGH
 	const wantProxy2 = "https://gh-proxy.org/" + wantGH
@@ -267,7 +271,7 @@ func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
 		}
 
 		// Follow-up APK download should go straight to sticky gh-proxy.org.
-		const apk = "https://dl.chinacareindex.com/mydouyin/mydouyin-tv-0.4.11-arm64-v8a.apk"
+		const apk = "https://mydouyin.pages.dev/mydouyin/mydouyin-tv-0.4.11-arm64-v8a.apk"
 		const wantAPKProxy = "https://gh-proxy.org/https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-tv-0.4.11-arm64-v8a.apk"
 		req2, _ := http.NewRequest(http.MethodGet, apk, nil)
 		resp2, err := rt.RoundTrip(req2)
@@ -372,7 +376,7 @@ func TestReleaseMirrorEnvBaseAndCustomMirrors(t *testing.T) {
 	t.Setenv(envReleaseBase, "https://r2-alt.example.com/mydouyin")
 	t.Setenv(envReleaseMirrors, "https://m1.example.com/files/, https://m2.example.com/rel , invalid-url")
 
-	const orig = "https://dl.chinacareindex.com/mydouyin/update-darwin-arm64.json"
+	const orig = "https://mydouyin.pages.dev/mydouyin/update-darwin-arm64.json"
 	var saw []struct{ url, cc, pragma string }
 	rt := WithReleaseMirror(funcRT(func(req *http.Request) (*http.Response, error) {
 		saw = append(saw, struct{ url, cc, pragma string }{
@@ -410,7 +414,7 @@ func TestReleaseMirrorEnvBaseAndCustomMirrors(t *testing.T) {
 		}
 	}
 
-	gotBaseURLs := ReleaseBaseURLs("https://dl.chinacareindex.com/mydouyin/hg-playback.json")
+	gotBaseURLs := ReleaseBaseURLs("https://mydouyin.pages.dev/mydouyin/hg-playback.json")
 	wantBaseURLs := []string{
 		"https://r2-alt.example.com/mydouyin/hg-playback.json",
 		"https://m1.example.com/files/hg-playback.json",
@@ -433,11 +437,49 @@ func TestReleaseMirrorRewritesLegacyImclawdHost(t *testing.T) {
 		t.Fatalf("legacy host RoundTrip failed: resp=%v err=%v got=%v", resp, err, got)
 	}
 	resp.Body.Close()
-	if len(got) != 1 || got[0] != "https://dl.chinacareindex.com/mydouyin/mobile-latest.json" {
-		t.Fatalf("legacy host requests = %v, want rewrite to dl.chinacareindex.com", got)
+	if len(got) != 1 || got[0] != "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json" {
+		t.Fatalf("legacy host requests = %v, want GitHub", got)
 	}
 	baseURLs := ReleaseBaseURLs("https://dl.imclawd.tech/mydouyin/hg-playback.json")
-	if len(baseURLs) != 1 || baseURLs[0] != "https://dl.chinacareindex.com/mydouyin/hg-playback.json" {
-		t.Fatalf("legacy ReleaseBaseURLs = %v, want rewrite to dl.chinacareindex.com", baseURLs)
+	if len(baseURLs) != 1 || baseURLs[0] != "https://mydouyin.pages.dev/mydouyin/hg-playback.json" {
+		t.Fatalf("legacy ReleaseBaseURLs = %v, want rewrite to mydouyin.pages.dev", baseURLs)
+	}
+}
+
+// The website redirects https://mydouyin.pages.dev/mydouyin/<file> for install
+// scripts and badges; it must send each file where the client fetches it.
+func TestSiteRedirectsMatchReleaseMirrors(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/_redirects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := func(path string) string {
+		for _, line := range strings.Split(string(raw), "\n") {
+			f := strings.Fields(line)
+			if len(f) != 3 || f[0] == "#" {
+				continue
+			}
+			if prefix, ok := strings.CutSuffix(f[0], "*"); ok {
+				if splat, ok := strings.CutPrefix(path, prefix); ok {
+					return strings.Replace(f[1], ":splat", splat, 1)
+				}
+			} else if path == f[0] {
+				return f[1]
+			}
+		}
+		return ""
+	}
+	for _, name := range []string{
+		"mobile-latest.json", "mydouyin-tv-0.4.11-universal.apk", "mydouyin-tv-api22-0.4.11-universal.apk",
+		"mydouyin-ios-0.4.11-unsigned.ipa", "companion-latest.json", "update-windows-amd64.json",
+		"mydouyin-setup-0.3.32-amd64.exe", "SHA256SUMS", "tvbox-engine.json", "hg-playback.json",
+	} {
+		want := ""
+		if gh := githubMirror(&url.URL{Host: releaseHost, Path: releasePath + name}); gh != nil {
+			want = gh.String()
+		}
+		if got := site(releasePath + name); got != want {
+			t.Errorf("%s: site redirects to %q, client fetches %q", name, got, want)
+		}
 	}
 }
