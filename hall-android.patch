@@ -275,7 +275,7 @@
 +                ) {
 +                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
 +                        Text(
-+                            text = "MyDouyin 聚合大厅",
++                            text = "MyDouyin",
 +                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold),
 +                            color = HallText,
 +                            maxLines = 1,
