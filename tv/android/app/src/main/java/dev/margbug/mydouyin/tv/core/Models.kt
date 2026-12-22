@@ -252,6 +252,44 @@ data class DmInbox(val conversations: List<DmConversation> = emptyList())
 @Serializable
 data class DmThread(val conversation: DmConversation, val messages: List<DmMessage> = emptyList())
 
+/** A friend or group chat offered by Douyin's share panel (#1340). */
+@Serializable
+data class DouyinShareFriend(
+    val id: String,
+    val uid: String = "",
+    val name: String = "",
+    val nickname: String = "",
+    val avatar: String = "",
+    val group: Boolean = false,
+) {
+    /** Stable key separating a user ID from a group short ID. */
+    val cacheKey: String get() = if (group) "g|$id" else "u|$id"
+}
+
+/** `GET /api/v1/douyin/share/friends`. */
+@Serializable
+data class DouyinShareFriends(val friends: List<DouyinShareFriend> = emptyList())
+
+/** `POST /api/v1/douyin/share`. */
+@Serializable
+data class DouyinShareRequest(
+    val videoId: String,
+    val targetId: String,
+    val name: String,
+    val avatar: String = "",
+    val group: Boolean = false,
+    val note: String = "",
+)
+
+/** Returned by `POST /api/v1/douyin/share`. */
+@Serializable
+data class DouyinShareResult(
+    val ok: Boolean = false,
+    val unconfirmed: Boolean = false,
+    val noteError: String = "",
+    val message: String = "",
+)
+
 @Serializable
 data class ChannelTab(val id: String, val title: String, val kind: ChannelKind = ChannelKind.SHELVES)
 

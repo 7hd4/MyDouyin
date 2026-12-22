@@ -213,6 +213,14 @@ class CoreClient(
     suspend fun dmThread(id: String, refresh: Boolean): DmThread =
         get(v1("douyin", "dms", id).apply { if (refresh) addQueryParameter("refresh", "1") })
 
+    /** Friends and group chats Douyin's share panel offers (#1340). */
+    suspend fun douyinShareFriends(): List<DouyinShareFriend> =
+        get<DouyinShareFriends>(v1("douyin", "share", "friends")).friends
+
+    /** Sends a Douyin video or live room share card to a friend or group chat (#1340). */
+    suspend fun shareDouyinVideo(request: DouyinShareRequest): DouyinShareResult =
+        post(v1("douyin", "share"), request)
+
     suspend fun feed(mode: Mode, channel: String, cursor: String = "", filter: Map<String, String> = emptyMap()): FeedPage =
         get(
             v1("modes", mode.id, "feed")
