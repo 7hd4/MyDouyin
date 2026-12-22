@@ -564,7 +564,7 @@ func TestUpdateFallsBackToChinaGitHubMirrorWhenR2AndDirectGitHubFail(t *testing.
 			case "github.com":
 				<-req.Context().Done()
 				return nil, req.Context().Err()
-			case "gh-proxy.org":
+			case "wget.la":
 				switch {
 				case strings.HasSuffix(req.URL.Path, "/mobile-latest.json"):
 					return &http.Response{
@@ -614,12 +614,12 @@ func TestUpdateFallsBackToChinaGitHubMirrorWhenR2AndDirectGitHubFail(t *testing.
 		t.Fatalf("mirror APK download = %+v, len=%d err=%v", d, len(data), err)
 	}
 
-	// Follow-up APK download should reuse sticky gh-proxy.org directly (4 total HTTP calls).
+	// Follow-up APK download should reuse sticky wget.la directly (4 total HTTP calls).
 	mu.Lock()
 	gotHosts := append([]string(nil), hosts...)
 	mu.Unlock()
-	if len(gotHosts) != 4 || gotHosts[0] != "dl.chinacareindex.com" || gotHosts[1] != "github.com" || gotHosts[2] != "gh-proxy.org" || gotHosts[3] != "gh-proxy.org" {
-		t.Fatalf("mirror host sequence = %v, want [dl.chinacareindex.com github.com gh-proxy.org gh-proxy.org]", gotHosts)
+	if len(gotHosts) != 4 || gotHosts[0] != "dl.chinacareindex.com" || gotHosts[1] != "github.com" || gotHosts[2] != "wget.la" || gotHosts[3] != "wget.la" {
+		t.Fatalf("mirror host sequence = %v, want [dl.chinacareindex.com github.com wget.la wget.la]", gotHosts)
 	}
 }
 

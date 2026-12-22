@@ -201,8 +201,8 @@ func TestReleaseMirrorFallsBackWhenPrimaryStallsOrReturnsHTTPError(t *testing.T)
 func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
 	const target = "https://dl.chinacareindex.com/mydouyin/mobile-latest.json"
 	const wantGH = "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json"
-	const wantProxy1 = "https://gh-proxy.org/" + wantGH
-	const wantProxy2 = "https://gh-proxy.com/" + wantGH
+	const wantProxy1 = "https://wget.la/" + wantGH
+	const wantProxy2 = "https://gh-proxy.org/" + wantGH
 
 	t.Run("primary refused and direct GitHub blackholed fall back to China mirror within bounded time", func(t *testing.T) {
 		var got []string
@@ -214,7 +214,7 @@ func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
 			case "github.com":
 				<-req.Context().Done()
 				return nil, req.Context().Err()
-			case "gh-proxy.org":
+			case "wget.la":
 				if req.Header.Get("Cache-Control") != "no-cache" || req.Header.Get("Pragma") != "no-cache" {
 					t.Errorf("China mirror missing no-cache headers: cc=%q pragma=%q", req.Header.Get("Cache-Control"), req.Header.Get("Pragma"))
 				}
@@ -247,9 +247,9 @@ func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
 		rt := WithReleaseMirror(funcRT(func(req *http.Request) (*http.Response, error) {
 			got = append(got, req.URL.String())
 			switch req.URL.Host {
-			case releaseHost, "github.com", "gh-proxy.org":
+			case releaseHost, "github.com", "wget.la":
 				return nil, errors.New("connection refused")
-			case "gh-proxy.com":
+			case "gh-proxy.org":
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ok")), Request: req}, nil
 			default:
 				return nil, errors.New("unexpected host " + req.URL.Host)
@@ -266,9 +266,9 @@ func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
 			t.Fatalf("manifest attempts = %v, want 4th attempt %s", got, wantProxy2)
 		}
 
-		// Follow-up APK download should go straight to sticky gh-proxy.com.
+		// Follow-up APK download should go straight to sticky gh-proxy.org.
 		const apk = "https://dl.chinacareindex.com/mydouyin/mydouyin-tv-0.4.11-arm64-v8a.apk"
-		const wantAPKProxy = "https://gh-proxy.com/https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-tv-0.4.11-arm64-v8a.apk"
+		const wantAPKProxy = "https://gh-proxy.org/https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-tv-0.4.11-arm64-v8a.apk"
 		req2, _ := http.NewRequest(http.MethodGet, apk, nil)
 		resp2, err := rt.RoundTrip(req2)
 		if err != nil || resp2.StatusCode != 200 {
@@ -285,7 +285,7 @@ func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
 		var got []string
 		m := WithReleaseMirror(funcRT(func(req *http.Request) (*http.Response, error) {
 			got = append(got, req.URL.Host)
-			if req.URL.Host == "gh-proxy.org" {
+			if req.URL.Host == "wget.la" {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ok")), Request: req}, nil
 			}
 			return nil, errors.New("unreachable")
@@ -311,8 +311,8 @@ func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
 			t.Fatalf("sticky fetch: %v", err)
 		}
 		resp2.Body.Close()
-		if len(got) != 1 || got[0] != "gh-proxy.org" {
-			t.Fatalf("sticky fetch hosts = %v, want [gh-proxy.org]", got)
+		if len(got) != 1 || got[0] != "wget.la" {
+			t.Fatalf("sticky fetch hosts = %v, want [wget.la]", got)
 		}
 
 		// Advance past stickyMirrorTTL: primary is probed again.
@@ -324,8 +324,8 @@ func TestReleaseMirrorMultiMirrorChainAndChinaFallback(t *testing.T) {
 			t.Fatalf("post-TTL fetch: %v", err)
 		}
 		resp3.Body.Close()
-		if len(got) != 3 || got[0] != releaseHost || got[2] != "gh-proxy.org" {
-			t.Fatalf("post-TTL fetch hosts = %v, want [%s github.com gh-proxy.org]", got, releaseHost)
+		if len(got) != 3 || got[0] != releaseHost || got[2] != "wget.la" {
+			t.Fatalf("post-TTL fetch hosts = %v, want [%s github.com wget.la]", got, releaseHost)
 		}
 	})
 

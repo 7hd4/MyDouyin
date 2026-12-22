@@ -438,6 +438,7 @@ footer = (
     "\n\n---\n"
     "iOS 未签名 `.ipa` 适用于 TrollStore / SideStore / AltStore / Sideloadly 侧载安装。\n"
     f"Cloudflare R2 加速源：`{url}/mobile-latest.json`\n"
+    f"国内非 CF 备用直连（无代理可用）：`https://wget.la/https://github.com/{gh_repo}/releases/download/mobile-latest/mydouyin-tv-{ver}-universal.apk`（官网 [多线路下载](https://mydouyin.pages.dev/#install) 支持一键切换）\n"
 )
 notes_file.write_text(header + body + footer, encoding="utf-8")
 rolling_file.write_text(

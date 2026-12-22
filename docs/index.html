@@ -1253,6 +1253,33 @@
       transition: color 0.2s;
     }
     .os-tab:hover { color: var(--ink-2); }
+    .mirror-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: -8px 0 20px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+    .mirror-bar-label { font-weight: 600; color: var(--ink-2); margin-right: 2px; }
+    .mirror-btn {
+      padding: 4px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 550;
+      cursor: pointer;
+      transition: border-color 0.18s, background 0.18s, color 0.18s;
+    }
+    .mirror-btn:hover { border-color: var(--ink-3); color: var(--ink); }
+    .mirror-btn[aria-pressed="true"] {
+      border-color: var(--accent, #fe2c55);
+      background: rgba(254, 44, 85, 0.1);
+      color: var(--accent, #fe2c55);
+    }
     .os-tab[aria-selected="true"] { color: var(--ink); }
     .os-tab[aria-selected="true"]::after {
       content: "";
@@ -2285,6 +2312,14 @@
             <button type="button" class="os-tab" id="ostab-ios" data-os="ios" role="tab" aria-selected="false" tabindex="-1" data-i18n="osTabIos">iOS 侧载（IPA）</button>
           </div>
 
+          <div class="mirror-bar" role="group" aria-label="切换下载线路">
+            <span class="mirror-bar-label">下载线路</span>
+            <button type="button" class="mirror-btn" data-mirror="r2" aria-pressed="true">国内主源（R2）</button>
+            <button type="button" class="mirror-btn" data-mirror="wgetla" aria-pressed="false">非 CF 备用（wget.la）</button>
+            <button type="button" class="mirror-btn" data-mirror="ghproxy" aria-pressed="false">GitHub 加速（gh-proxy）</button>
+            <button type="button" class="mirror-btn" data-mirror="github" aria-pressed="false">GitHub 官方源</button>
+          </div>
+
           <div class="os-panels">
           <div class="os-pane" data-os-pane="mac" role="tabpanel" aria-labelledby="ostab-mac" tabindex="0">
             <div class="os-pane-inner">
@@ -2375,9 +2410,9 @@
               <div class="cmd-box">
                 <div class="cmd-head">
                   <span data-i18n="winPsLabel">PowerShell 一键安装命令</span>
-                  <button type="button" class="copy-btn" data-copy="irm https://dl.chinacareindex.com/mydouyin/install.ps1 | iex" data-i18n="copyBtn">复制命令</button>
+                  <button type="button" class="copy-btn" id="winPsCopyBtn" data-copy="irm https://dl.chinacareindex.com/mydouyin/install.ps1 | iex" data-i18n="copyBtn">复制命令</button>
                 </div>
-                <pre class="code">irm https://dl.chinacareindex.com/mydouyin/install.ps1 | iex</pre>
+                <pre class="code" id="winPsCode">irm https://dl.chinacareindex.com/mydouyin/install.ps1 | iex</pre>
                 <ol class="install-steps">
                   <li data-i18n="winS1">下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或 yt-dlp；看红果缺 HEVC 解码器时，在播放器里一键安装微软免费扩展。</li>
                   <li data-i18n="winS2">首次运行若触发 SmartScreen 提示，点击「更多信息 › 仍要运行」；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</li>
@@ -3146,21 +3181,82 @@
       const isWin = !isAndroid && !isIOS && /Windows/i.test(ua);
       let isWinArm64 = isWin && /\b(?:ARM64|AArch64)\b/i.test(ua);
       const cfBase = "https://dl.chinacareindex.com/mydouyin/";
-      let latestUrls = {
-        macDmg: cfBase + "mydouyin-0.3.20-arm64.dmg",
-        macIntel: cfBase + "mydouyin-0.3.20-amd64.dmg",
-        macTar: cfBase + "mydouyin-0.3.20-darwin-arm64.tar.gz",
-        winExe: cfBase + "mydouyin-setup-0.3.20-amd64.exe",
-        winArmExe: cfBase + "mydouyin-setup-0.3.20-arm64.exe",
-        winTar: cfBase + "mydouyin-0.3.20-windows-amd64.tar.gz",
-        winArmTar: cfBase + "mydouyin-0.3.20-windows-arm64.tar.gz",
-        androidUniversal: cfBase + "mydouyin-tv-0.4.0-universal.apk",
-        androidArm64: cfBase + "mydouyin-tv-0.4.0-arm64-v8a.apk",
-        androidArmv7: cfBase + "mydouyin-tv-0.4.0-armeabi-v7a.apk",
-        androidApi22: cfBase + "mydouyin-tv-api22-0.4.0-universal.apk",
-        iosIpa: cfBase + "mydouyin-ios-0.4.0-unsigned.ipa",
-        sha: cfBase + "SHA256SUMS"
+      const ghDesktopBase = "https://github.com/margbug01/MyDouyin/releases/latest/download/";
+      const ghMobileBase = "https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/";
+      let currentMirror = "r2";
+      function mirrorAssetUrl(fileName, isMobile) {
+        const enc = encodeURIComponent(fileName);
+        if (currentMirror === "r2") return cfBase + enc;
+        const gh = (isMobile ? ghMobileBase : ghDesktopBase) + enc;
+        if (currentMirror === "wgetla") return "https://wget.la/" + gh;
+        if (currentMirror === "ghproxy") return "https://gh-proxy.com/" + gh;
+        return gh;
+      }
+      function extractFileName(elId, fallback) {
+        const el = document.getElementById(elId);
+        if (!el) return fallback;
+        const href = el.getAttribute("href") || "";
+        const last = href.split("/").pop();
+        return last ? decodeURIComponent(last) : fallback;
+      }
+      const assetFiles = {
+        macDmg: extractFileName("dlMacDmg", "mydouyin-0.3.20-arm64.dmg"),
+        macIntel: extractFileName("dlMacIntel", "mydouyin-0.3.20-amd64.dmg"),
+        macTar: extractFileName("dlMacTar", "mydouyin-0.3.20-darwin-arm64.tar.gz"),
+        winExe: extractFileName("dlWinExe", "mydouyin-setup-0.3.20-amd64.exe"),
+        winArmExe: extractFileName("dlWinArmExe", "mydouyin-setup-0.3.20-arm64.exe"),
+        winTar: extractFileName("dlWinTar", "mydouyin-0.3.20-windows-amd64.tar.gz"),
+        winArmTar: extractFileName("dlWinArmTar", "mydouyin-0.3.20-windows-arm64.tar.gz"),
+        androidUniversal: extractFileName("dlAndroidUniversal", "mydouyin-tv-0.4.0-universal.apk"),
+        androidArm64: extractFileName("dlAndroidArm64", "mydouyin-tv-0.4.0-arm64-v8a.apk"),
+        androidArmv7: extractFileName("dlAndroidArmv7", "mydouyin-tv-0.4.0-armeabi-v7a.apk"),
+        androidApi22: extractFileName("dlAndroidApi22", "mydouyin-tv-api22-0.4.0-universal.apk"),
+        iosIpa: extractFileName("dlIosIpa", "mydouyin-ios-0.4.0-unsigned.ipa"),
+        sha: "SHA256SUMS"
       };
+      let latestUrls = {};
+      function applyMirrorUrls() {
+        const map = [
+          ["macDmg", "dlMacDmg", false],
+          ["macIntel", "dlMacIntel", false],
+          ["macTar", "dlMacTar", false],
+          ["winExe", "dlWinExe", false],
+          ["winArmExe", "dlWinArmExe", false],
+          ["winTar", "dlWinTar", false],
+          ["winArmTar", "dlWinArmTar", false],
+          ["androidUniversal", "dlAndroidUniversal", true],
+          ["androidArm64", "dlAndroidArm64", true],
+          ["androidArmv7", "dlAndroidArmv7", true],
+          ["androidApi22", "dlAndroidApi22", true],
+          ["iosIpa", "dlIosIpa", true],
+          ["sha", "dlSha1", false]
+        ];
+        map.forEach(([key, elId, isMobile]) => {
+          const url = mirrorAssetUrl(assetFiles[key], isMobile);
+          latestUrls[key] = url;
+          const el = document.getElementById(elId);
+          if (el) el.href = url;
+        });
+        ["dlSha2", "dlSha3"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.href = latestUrls.sha;
+        });
+        const psCmd = "irm " + mirrorAssetUrl("install.ps1", false) + " | iex";
+        const psCode = document.getElementById("winPsCode");
+        const psCopy = document.getElementById("winPsCopyBtn");
+        if (psCode) psCode.textContent = psCmd;
+        if (psCopy) psCopy.dataset.copy = psCmd;
+        document.querySelectorAll(".mirror-btn").forEach((b) => {
+          b.setAttribute("aria-pressed", String(b.dataset.mirror === currentMirror));
+        });
+        applyOSPrimaryCTA();
+      }
+      document.querySelectorAll(".mirror-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          currentMirror = b.dataset.mirror || "r2";
+          applyMirrorUrls();
+        });
+      });
 
       function selectOSTab(os) {
         if (!osOrder.includes(os)) return;
@@ -3277,16 +3373,15 @@
           const wtar = find(/windows-amd64\.tar\.gz$/i);
           const armWtar = find(/windows-arm64\.tar\.gz$/i);
           const sha = find(/^SHA256SUMS$/i);
-          const cfUrl = (asset) => cfBase + encodeURIComponent(asset.name);
-          if (dmg) { latestUrls.macDmg = cfUrl(dmg); document.getElementById("dlMacDmg").href = cfUrl(dmg); document.getElementById("macDmgFile").textContent = dmg.name; }
-          if (intel) { latestUrls.macIntel = cfUrl(intel); document.getElementById("dlMacIntel").href = cfUrl(intel); document.getElementById("macIntelFile").textContent = intel.name; }
-          if (mtar) { latestUrls.macTar = cfUrl(mtar); document.getElementById("dlMacTar").href = cfUrl(mtar); document.getElementById("macTarFile").textContent = mtar.name; }
-          if (exe) { latestUrls.winExe = cfUrl(exe); document.getElementById("dlWinExe").href = cfUrl(exe); document.getElementById("winExeFile").textContent = exe.name; }
-          if (armExe) { latestUrls.winArmExe = cfUrl(armExe); document.getElementById("dlWinArmExe").href = cfUrl(armExe); document.getElementById("winArmExeFile").textContent = armExe.name; }
-          if (wtar) { latestUrls.winTar = cfUrl(wtar); document.getElementById("dlWinTar").href = cfUrl(wtar); document.getElementById("winTarFile").textContent = wtar.name; }
-          if (armWtar) { latestUrls.winArmTar = cfUrl(armWtar); document.getElementById("dlWinArmTar").href = cfUrl(armWtar); document.getElementById("winArmTarFile").textContent = armWtar.name; }
-          if (sha) { latestUrls.sha = cfUrl(sha); document.getElementById("dlSha1").href = cfUrl(sha); document.getElementById("dlSha2").href = cfUrl(sha); const sha3 = document.getElementById("dlSha3"); if (sha3) sha3.href = cfUrl(sha); }
-          applyOSPrimaryCTA();
+          if (dmg) { assetFiles.macDmg = dmg.name; document.getElementById("macDmgFile").textContent = dmg.name; }
+          if (intel) { assetFiles.macIntel = intel.name; document.getElementById("macIntelFile").textContent = intel.name; }
+          if (mtar) { assetFiles.macTar = mtar.name; document.getElementById("macTarFile").textContent = mtar.name; }
+          if (exe) { assetFiles.winExe = exe.name; document.getElementById("winExeFile").textContent = exe.name; }
+          if (armExe) { assetFiles.winArmExe = armExe.name; document.getElementById("winArmExeFile").textContent = armExe.name; }
+          if (wtar) { assetFiles.winTar = wtar.name; document.getElementById("winTarFile").textContent = wtar.name; }
+          if (armWtar) { assetFiles.winArmTar = armWtar.name; document.getElementById("winArmTarFile").textContent = armWtar.name; }
+          if (sha) { assetFiles.sha = sha.name; }
+          applyMirrorUrls();
         })
         .catch(() => {});
 
@@ -3301,24 +3396,22 @@
           const armv7 = find(/^mydouyin-tv-[0-9.]+-armeabi-v7a\.apk$/i);
           const api22 = find(/^mydouyin-tv-api22-[0-9.]+-universal\.apk$/i);
           const ipa = find(/^mydouyin-ios-[0-9.]+-unsigned\.ipa$/i);
-          const cfUrl = (asset) => cfBase + encodeURIComponent(asset.name);
           const verMatch = (uni && uni.name.match(/mydouyin-tv-([0-9.]+)-/)) || (ipa && ipa.name.match(/mydouyin-ios-([0-9.]+)-/));
           if (verMatch) {
             document.getElementById("mobileReleaseTag").textContent = "mobile-v" + verMatch[1];
           }
           if (uni) {
-            latestUrls.androidUniversal = cfUrl(uni);
-            document.getElementById("dlAndroidUniversal").href = cfUrl(uni);
+            assetFiles.androidUniversal = uni.name;
             document.getElementById("andUniFile").textContent = uni.name;
             const adbCmd = "adb install " + uni.name;
             document.getElementById("adbCode").textContent = adbCmd;
             document.getElementById("copyAdbBtn").dataset.copy = adbCmd;
           }
-          if (arm64) { latestUrls.androidArm64 = cfUrl(arm64); document.getElementById("dlAndroidArm64").href = cfUrl(arm64); document.getElementById("andArm64File").textContent = arm64.name; }
-          if (armv7) { latestUrls.androidArmv7 = cfUrl(armv7); document.getElementById("dlAndroidArmv7").href = cfUrl(armv7); document.getElementById("andArmv7File").textContent = armv7.name; }
-          if (api22) { latestUrls.androidApi22 = cfUrl(api22); document.getElementById("dlAndroidApi22").href = cfUrl(api22); document.getElementById("andApi22File").textContent = api22.name; }
-          if (ipa) { latestUrls.iosIpa = cfUrl(ipa); document.getElementById("dlIosIpa").href = cfUrl(ipa); document.getElementById("iosIpaFile").textContent = ipa.name; }
-          applyOSPrimaryCTA();
+          if (arm64) { assetFiles.androidArm64 = arm64.name; document.getElementById("andArm64File").textContent = arm64.name; }
+          if (armv7) { assetFiles.androidArmv7 = armv7.name; document.getElementById("andArmv7File").textContent = armv7.name; }
+          if (api22) { assetFiles.androidApi22 = api22.name; document.getElementById("andApi22File").textContent = api22.name; }
+          if (ipa) { assetFiles.iosIpa = ipa.name; document.getElementById("iosIpaFile").textContent = ipa.name; }
+          applyMirrorUrls();
         })
         .catch(() => {});
 
@@ -3333,6 +3426,7 @@
       document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 
       syncThemeChrome();
+      applyMirrorUrls();
       selectOSTab(isAndroid ? "android" : isIOS ? "ios" : isWin ? "win" : "mac");
       applyLang(currentLang);
       syncHashMode();

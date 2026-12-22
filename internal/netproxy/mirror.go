@@ -44,7 +44,10 @@ func isReleaseHost(host string) bool {
 // defaultGitHubProxyMirrors are mainland-China reachable reverse proxies for
 // GitHub Releases. Callers verify every downloaded release file via Ed25519
 // signature or SHA-256 checksum, so the transport mirror is untrusted.
+// wget.la runs on a non-Cloudflare mainland OpenResty node so a Cloudflare-wide
+// outage or ISP block still leaves a working no-proxy upgrade route.
 var defaultGitHubProxyMirrors = []string{
+	"https://wget.la/",
 	"https://gh-proxy.org/",
 	"https://gh-proxy.com/",
 	"https://hk.gh-proxy.org/",

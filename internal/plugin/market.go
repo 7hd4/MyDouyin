@@ -37,9 +37,9 @@ const (
 )
 
 var (
-	marketMirrorMu        sync.Mutex
-	marketHostSkipUntil   = map[string]time.Time{}
-	marketGitHubProxies   = []string{"https://gh-proxy.org/", "https://gh-proxy.com/"}
+	marketMirrorMu      sync.Mutex
+	marketHostSkipUntil = map[string]time.Time{}
+	marketGitHubProxies = []string{"https://wget.la/", "https://gh-proxy.org/", "https://gh-proxy.com/"}
 )
 
 func officialMarketIndexURLs() []string {
