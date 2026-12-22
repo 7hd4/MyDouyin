@@ -135,6 +135,8 @@ class Mode private constructor(
     }
 }
 
+const val LAYOUT_FEED = "feed"
+
 @Serializable
 data class ModeInfo(
     val id: Mode,
@@ -150,7 +152,10 @@ data class ModeInfo(
     val capabilities: List<String> = emptyList(),
     val iconUrl: String = "",
     val isPlugin: Boolean = false,
-)
+    val layout: String = "",
+) {
+    val isFeedLayout: Boolean get() = layout.equals(LAYOUT_FEED, ignoreCase = true)
+}
 
 @Serializable
 data class ModesResponse(val modes: List<ModeInfo> = emptyList())

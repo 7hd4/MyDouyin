@@ -686,22 +686,26 @@ internal fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimi
 internal enum class PhoneCardRoute { DYNAMIC_POST, CREATOR, LIVE_PLAYER, DETAIL, SHORT_FEED, READER, LONG_PLAYER }
 
 /**
- * Text-readable card sources: the built-in novel modes plus reader plugins.
- * Static, top-level variant for phoneCardRouteFor (which cannot reach the
- * ViewModel's dynamic capabilities); "weread" is both the legacy builtin id
- * and the preinstalled reader plugin id, so the plugin path is covered.
+ * Text-readable novel sources: the built-in novel modes plus book-reader plugins.
+ * Q&A / article feed plugins (`layout == "feed"`, e.g. MyZhihu) are NOT novel readers
+ * and route through [isFeedLayoutMode] to the vertical Zhihu Q&A detail screen instead.
  */
 internal fun isReadableSource(source: Mode): Boolean =
-    source == Mode.FANQIE || source == Mode.WEREAD || source.id == "weread" || source.id == "mywxread" ||
-        source.id == "zhihu" || source.id == "myzhihu"
+    source == Mode.FANQIE || source == Mode.WEREAD || source.id == "weread" || source.id == "mywxread"
+
+/** Single-column Q&A / article feed plugins (`layout: "feed"`, e.g. MyZhihu). */
+internal fun isFeedLayoutMode(source: Mode, info: ModeInfo? = null): Boolean =
+    info?.isFeedLayout == true || source.id == "zhihu" || source.id == "myzhihu"
 
 internal fun MediaCard.isVideoContentKind(): Boolean =
     extra["contentKind"]?.jsonPrimitive?.contentOrNull.equals("video", ignoreCase = true)
 
-internal fun phoneCardRouteFor(card: MediaCard): PhoneCardRoute = when {
-    card.isDynamicPostCard -> PhoneCardRoute.DYNAMIC_POST
+internal fun phoneCardRouteFor(card: MediaCard, modeInfo: ModeInfo? = null): PhoneCardRoute = when {
     card.isUserCard -> PhoneCardRoute.CREATOR
     card.isLive || card.source == Mode.LIVE -> PhoneCardRoute.LIVE_PLAYER
+    isFeedLayoutMode(card.source, modeInfo) ->
+        if (card.isVideoContentKind()) PhoneCardRoute.LONG_PLAYER else PhoneCardRoute.DETAIL
+    card.isDynamicPostCard -> PhoneCardRoute.DYNAMIC_POST
     card.isCollection -> PhoneCardRoute.DETAIL
     card.source == Mode.DOUYIN || card.source == Mode.TIKTOK || card.source == Mode.HONGGUO -> PhoneCardRoute.SHORT_FEED
     isReadableSource(card.source) && card.isVideoContentKind() -> PhoneCardRoute.LONG_PLAYER
@@ -2639,6 +2643,8 @@ class AppViewModel internal constructor(
     /** 界面显隐与防烧屏 and 四象限自定义手势 of the phone swipe feed (#1032). */
     internal val phoneOverlay = PhoneOverlayPrefs(modePreferences)
 
+    internal fun isFeedLayoutMode(source: Mode = mode): Boolean = isFeedLayoutMode(source, modeInfo(source))
+
     /** A touch tap (iOS `AppRouter.openCard`): anything playable plays at once; the detail page comes from collections or the long-press 「查看详情」. */
     internal fun openCardForPhone(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
         if (card.reservationOnly()) {
@@ -2649,7 +2655,7 @@ class AppViewModel internal constructor(
         if (isComicMode(card.source) && !card.isUserCard && !card.isDynamicPostCard) {
             return openDetail(card)
         }
-        val route = if (liveJoinsShortFeed(card, list)) PhoneCardRoute.SHORT_FEED else phoneCardRouteFor(card)
+        val route = if (liveJoinsShortFeed(card, list)) PhoneCardRoute.SHORT_FEED else phoneCardRouteFor(card, modeInfo(card.source))
         if (route == PhoneCardRoute.SHORT_FEED || route == PhoneCardRoute.LONG_PLAYER || route == PhoneCardRoute.LIVE_PLAYER) {
             parkBackgroundAudio(card.source)
         }
@@ -2670,7 +2676,7 @@ class AppViewModel internal constructor(
                 playQueuedCard()
             }
             PhoneCardRoute.LONG_PLAYER -> {
-                val cards = list.filter { phoneCardRouteFor(it) == PhoneCardRoute.LONG_PLAYER }.ifEmpty { listOf(card) }
+                val cards = list.filter { phoneCardRouteFor(it, modeInfo(it.source)) == PhoneCardRoute.LONG_PLAYER }.ifEmpty { listOf(card) }
                 playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
                 playOrigin = card
                 if (opensAtSeriesResume(card)) playSeriesAtResume(card) else play(requestFor(card), live = false)
@@ -2876,7 +2882,8 @@ class AppViewModel internal constructor(
 
     fun openDetail(card: MediaCard) {
         // Dynamic posts and photo notes have no episodes to play: open the post sheet directly (#1100, #1134).
-        if (card.isDynamicPostCard) return openDynamicPost(card)
+        // Feed-layout plugins (MyZhihu) render pins/answers/articles inside the Zhihu detail screen instead.
+        if (card.isDynamicPostCard && !isFeedLayoutMode(card.source)) return openDynamicPost(card)
         beginPhoneRoute()
         val ui = DetailUi(card)
         detail = ui
@@ -3014,6 +3021,7 @@ class AppViewModel internal constructor(
         when {
             card.isUserCard -> openCreator(card)
             isComicMode(card.source) -> openComicReader(card)
+            isFeedLayoutMode(card.source) && !card.isVideoContentKind() -> openDetail(card)
             isReadableSource(card.source) && !card.isVideoContentKind() -> openReader(card)
             openActionFor(card) == OpenAction.DETAIL -> {
                 playOrigin = card
@@ -3206,6 +3214,7 @@ class AppViewModel internal constructor(
                 routes = det.routes,
             )
         }
+        if (isFeedLayoutMode(card.source) && !card.isVideoContentKind()) return
         if (isReadableSource(card.source) && !card.isVideoContentKind()) return openReader(card, if (resume) "" else ep?.id.orEmpty())
         playOrigin = card
         val req = PlayRequest(card.source, card.id, routeId = route?.id.orEmpty(), episodeIndex = episodeIndex, episodeId = ep?.id.orEmpty(), extra = card.extra)
