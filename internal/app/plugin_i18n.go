@@ -476,6 +476,8 @@ func init() {
 	enText["发帖"] = "Post"
 	enText["发布中…"] = "Posting…"
 	enText["推文已发布"] = "Post published"
+	enText["复制帖子链接"] = "Copy post link"
+	enText["已复制帖子链接"] = "Post link copied"
 	enText["已复制推文链接"] = "Post link copied"
 	enText["热门趋势"] = "Trending"
 	enText["趋势 · 全球"] = "Trending · Worldwide"
