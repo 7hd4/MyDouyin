@@ -196,12 +196,21 @@ func (a *app) pluginSettingsTopRight(c *ui.Context, p *pluginApp) {
 		return
 	}
 	on := p.settings.open
-	btn := ui.ButtonBase(c.Key("pl-" + p.id + "-settings-btn")).Height(32).PaddingX(12).Gap(6).Radius(16).
+	winW, _ := a.roomSize(c)
+	compact := winW > 0 && winW < 600
+	btn := ui.ButtonBase(c.Key("pl-" + p.id + "-settings-btn")).Height(32).Radius(16).
 		AlignItems(ui.Center).FocusRing(false).Label(tl("插件设置"))
+	if compact {
+		btn.Width(32).Center()
+	} else {
+		btn.PaddingX(12).Gap(6)
+	}
 	btn.Background(onOff(on || btn.Hovered(), pal.pillHoverBg, pal.pillBg)).
 		Border(1, onOff(on, pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
 		ui.Icon(c, iconSettings).Size(14, 14).TextColor(onOff(on, pal.accent, pal.text))
-		ui.Text(c, tl("插件设置")).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
+		if !compact {
+			ui.Text(c, tl("插件设置")).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
+		}
 	})
 	if btn.Clicked() {
 		p.settings.open = !p.settings.open
