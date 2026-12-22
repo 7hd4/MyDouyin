@@ -163,6 +163,7 @@ import dev.margbug.mydouyin.tv.remote.ModalKind
 import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.ShortPhase
+import dev.margbug.mydouyin.tv.remote.TvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.BottomScrim
@@ -1081,9 +1082,13 @@ private fun PlayerChrome(
                 } else {
                     KeyHint("左/右", "快退快进 · 按住加速")
                     KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放") { vm.onKey(KeyInput(RemoteKey.PLAY_PAUSE)) }
-                    if (s.episodes.size > 1) KeyHint("上/下", "上下集")
-                    else if ((vm.playbackQueue?.cards?.size ?: 0) > 1) KeyHint("上/下", "切换视频")
-                    KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                    if (vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR) {
+                        KeyHint("上/下 / 菜单", "功能栏") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                    } else {
+                        if (s.episodes.size > 1) KeyHint("上/下", "上下集")
+                        else if ((vm.playbackQueue?.cards?.size ?: 0) > 1) KeyHint("上/下", "切换视频")
+                        KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                    }
                 }
             }
         }
@@ -1179,10 +1184,36 @@ internal fun drawerTabs(
     add(DrawerTab.SLEEP)
 }
 
+/** Closes the TV bottom drawer when ↑/↓ hits its vertical edge in toggle-control-bar mode (#1316). */
+private fun Modifier.bottomDrawerVerticalEdgeDismiss(
+    enabled: Boolean,
+    focusManager: androidx.compose.ui.focus.FocusManager,
+    onEdge: () -> Unit,
+): Modifier = if (!enabled) {
+    this
+} else {
+    onKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+        val direction = when (e.key) {
+            Key.DirectionUp -> FocusDirection.Up
+            Key.DirectionDown -> FocusDirection.Down
+            else -> return@onKeyEvent false
+        }
+        if (!focusManager.moveFocus(direction) && e.nativeKeyEvent.repeatCount == 0) {
+            onEdge()
+        }
+        true
+    }
+}
+
 @Composable
 private fun LoadingPlayerDrawer(vm: AppViewModel, modifier: Modifier) {
     val isTv = LocalIsTv.current
     val first = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val canToggleByUpDown = isTv &&
+        (vm.remote as? RemoteState.LongPlayer)?.live == false &&
+        vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR
     BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
     val focusTrap = if (isTv) {
         Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
@@ -1197,6 +1228,7 @@ private fun LoadingPlayerDrawer(vm: AppViewModel, modifier: Modifier) {
                 bottom = if (isTv) TvDims.overscanV else 16.dp,
                 top = 36.dp,
             )
+            .bottomDrawerVerticalEdgeDismiss(canToggleByUpDown, focusManager) { vm.intent(UiIntent.BottomDrawerEdge) }
             .then(focusTrap),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1255,6 +1287,8 @@ private fun BottomDrawer(
 ) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
+    val focusManager = LocalFocusManager.current
+    val canToggleByUpDown = isTv && !s.isLive && vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR
     val effectiveAudioTracks = if (s.audioTracks.size > 1) s.audioTracks else pb.embeddedAudioTracks
     val tabs = drawerTabs(s, touch = !isTv, embeddedAudioTracks = pb.embeddedAudioTracks)
     var tab by rememberSaveable { mutableStateOf(initialTab ?: tabs.firstOrNull() ?: DrawerTab.SPEED) }
@@ -1283,9 +1317,33 @@ private fun BottomDrawer(
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF2000000), Color.Black)))
             .then(touchTapAbsorb)
             .then(padding)
+            .bottomDrawerVerticalEdgeDismiss(canToggleByUpDown, focusManager) { vm.intent(UiIntent.BottomDrawerEdge) }
             .then(focusTrap),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (isTv && !s.isLive) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(4.dp),
+                modifier = Modifier.focusRestorer(),
+            ) {
+                if (s.episodes.size > 1) {
+                    item(key = "prev-episode") {
+                        PillButton("上一集", { if (vm.stepEpisode(-1)) picked() }, leading = Glyph.Rewind)
+                    }
+                    item(key = "next-episode") {
+                        PillButton("下一集", { if (vm.stepEpisode(+1)) picked() }, leading = Glyph.FastForward)
+                    }
+                }
+                item(key = "up-down-key-behavior") {
+                    PillButton(
+                        "上下键：${vm.tvUpDownKeyBehavior.shortLabel}",
+                        vm::cycleTvUpDownKeyBehavior,
+                        selected = vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR,
+                    )
+                }
+            }
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer(first) else Modifier) {
             items(tabs) { t ->
                 val text = when (t) {

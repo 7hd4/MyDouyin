@@ -139,8 +139,11 @@ import dev.margbug.mydouyin.tv.remote.RemoteMachine
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.ShortPhase
 import dev.margbug.mydouyin.tv.remote.Transition
+import dev.margbug.mydouyin.tv.remote.TvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.remote.UiIntent
+import dev.margbug.mydouyin.tv.remote.loadTvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.remote.openActionFor
+import dev.margbug.mydouyin.tv.remote.saveTvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.DeepLink
 import dev.margbug.mydouyin.tv.ui.phone.DouyinGridAspect
 import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
@@ -1399,6 +1402,16 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_TV_SHORT_PROGRESS_HIDDEN, tvShortProgressHidden).apply()
     }
 
+    /** Configurable D-pad Up/Down behavior during TV VOD/plugin playback (#1316). */
+    var tvUpDownKeyBehavior by mutableStateOf(loadTvUpDownKeyBehavior(modePreferences))
+        private set
+
+    fun chooseTvUpDownKeyBehavior(behavior: TvUpDownKeyBehavior) {
+        tvUpDownKeyBehavior = saveTvUpDownKeyBehavior(modePreferences, behavior)
+    }
+
+    fun cycleTvUpDownKeyBehavior() = chooseTvUpDownKeyBehavior(TvUpDownKeyBehavior.next(tvUpDownKeyBehavior))
+
     var interfaceMode by mutableStateOf(InterfaceMode.fromId(modePreferences.getString(PREF_INTERFACE_MODE, null)))
         private set
 
@@ -1834,7 +1847,7 @@ class AppViewModel internal constructor(
             return true
         }
         if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) showPlayerChrome()
-        return apply(RemoteMachine.onKey(remote, input))
+        return apply(RemoteMachine.onKey(remote, input, tvUpDownKeyBehavior))
     }
 
     /** Back inside a pane with its own depth (disk folders, the pairing pad, the T9 letter picker, single-mode search, 批量删除) steps back there first. */
@@ -3565,17 +3578,22 @@ class AppViewModel internal constructor(
         playEpisode(prev.episode.index, seekFromEndMs = overflowMs.coerceAtLeast(0L))
     }
 
-    private fun episodeStep(delta: Int) {
-        val s = playback.session ?: return
+    internal fun stepEpisode(delta: Int): Boolean {
+        val s = playback.session ?: return false
         // A swipe while an episode still loads steps on from that one, the page on screen.
         val from = pendingEpisode(s, episodeSwitch.hop, playback.switching)?.index ?: s.currentEpisodeIndex
         val pos = s.episodes.indexOfFirst { it.index == from }
         val next = s.episodes.getOrNull(pos + delta)
         if (next == null) {
             showToast(if (delta > 0) "已经是最后一集" else "已经是第一集")
-            return
+            return false
         }
         playEpisode(next.index)
+        return true
+    }
+
+    private fun episodeStep(delta: Int) {
+        stepEpisode(delta)
     }
 
     internal fun updateSleepSettings(settings: SleepSettings) {
